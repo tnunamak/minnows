@@ -975,7 +975,7 @@
       "provider": "opencode",
       "model": "opencode/deepseek-v4.1-flash-free",
       "account": "opencode",
-      "status": "free_as_of_2026-10-15",
+      "status": "free_as_of_2099-01-01",
       "cost_usd": 0,
       "authentication": {
         "state": "none_observed_owner_smoke",
@@ -1308,7 +1308,7 @@
       "provider": "opencode",
       "model": "opencode-go/glm-5.3",
       "account": "opencode",
-      "status": "prepaid_as_of_2026-11-26",
+      "status": "prepaid_as_of_2099-01-01",
       "cost_usd": 0,
       "authentication": {
         "state": "none_observed_owner_smoke",
