@@ -197,6 +197,9 @@ def test_resolve_local_inputs_decline_and_unlisted_skips_are_refused(pool):
         result, _ = pool.cli('resolve', 'review.audit', *pool.args(), '--destinations', pool.cfg,
                              '--purpose', 'review', '--inputs', 'github', '--skip-destination', why)
         assert result.returncode != 0 and 'unavailable' in result.stderr
+    missing, _ = pool.cli('resolve', 'review.audit', *pool.args(), '--destinations', pool.cfg,
+                          '--purpose', 'review', '--inputs', 'github', '--skip-destination')
+    assert missing.returncode != 0 and '--skip-destination' in missing.stderr
 
 
 def test_resolve_shows_capacity_from_the_chosen_probe(pool, tmp_path):
@@ -245,7 +248,8 @@ def test_a_named_model_resolve_uses_free_destination_unless_skipped(pool):
     assert full['model_alternative']['arm']['model'] == 'gpt-6-luna'
     compact = compact_resolve(pool, '--inputs', 'github', *named_model(pool))
     assert compact['target'] == full['target']
-    assert 'pool: free,' in json.dumps(compact)
+    assert compact['reason'] == full['reason']
+    assert compact['reason'].startswith('pool: free,')
     assert 'alternative' not in compact_resolve(pool, '--inputs', 'local', *named_model(pool))
 
 
