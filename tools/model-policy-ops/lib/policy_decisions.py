@@ -661,6 +661,9 @@ def execute_locked(args, policy, stack):
         routing_block['destination'] = destinations.not_considered(dest_meta['state'])
     if not route:
         return_value['destination_skip'] = destinations.resolve_skip(dest_entries, dest_meta, args.purpose, args.op)
+        alternative = destinations.resolve_alternative(dest_entries, dest_meta, args.purpose, args.op, facts, decision_id, available, available_meta['state'])
+        if alternative:
+            return_value['destination_alternative'] = alternative  # advisory: no target, ranking or judgment reads it
     if routing_block:
         # Descriptive only: added once the destination is decided, so no ranking, target or judgment can depend on it.
         rows, state, _ = observation_store.read_observations(args.observations)

@@ -1282,6 +1282,16 @@ task. A destination receipt has no model target, so an older CLI that reads it s
 audits, closes and follows it up, but replaying it with the base flags fails because
 `request` has the new keys.
 
+
+`resolve` is an explicit model choice and never consults a destination, but it tells the caller
+when one would also fit. If a destination with a `target` is listed for the purpose and op and
+the launch facts (`--inputs local`, `--urgent`, `--sensitive`) do not decline it, the result has
+`destination_alternative`: `{name, target, brief_first_line, clientRequestId, capacity, how}`.
+`target` is present only when the live catalog lists it; `capacity` is always `not_probed`. The
+default one-line output carries it as `alternative`, for example "the dot also fits this job at no
+cost: delegate_task target=... clientRequestId=... mode=async first line of task: ...". It is
+advice only: the resolved model, the receipt's `destination_skip` and every ranking stay as they are.
+
 ### Calibrate
 
 ```bash

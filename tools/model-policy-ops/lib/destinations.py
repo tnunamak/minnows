@@ -180,6 +180,39 @@ def validate_target(entry, where):
             raise ValueError(f'{where}.request_id_pattern must be a regular expression') from None
 
 
+def dispatch_for(entry, root):
+    """A destination's dispatch facts for one root decision ID (pure: no probe, no write). `entry` must carry `target`."""
+    pattern = entry.get('request_id_pattern')
+    return {'target': dict(entry['target']), 'root_decision_id': root,
+            'brief_first_line': entry['brief_token'].replace(ROOT, root),
+            'root_accepted': pattern is None or re.fullmatch(pattern, root) is not None}
+
+
+def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None):
+    """Advisory only: the first dispatchable destination `resolve` did not consult that is listed for this purpose and op and that
+    the launch facts do not decline, as `route` would dispatch it. It reads no capacity, so `capacity` says `not_probed`."""
+    if meta['state'] != 'loaded':
+        return None
+    for entry in entries:
+        if 'target' not in entry or eligibility(entry, purpose, op) is not None or fact_reasons(facts, entry):
+            continue
+        dispatch = dispatch_for(entry, decision_id)
+        if not dispatch['root_accepted']:
+            continue
+        name = entry['name']
+        # A caller that names its model often passes no catalog; the target is then offered unchecked rather than withheld.
+        unchecked = available_state == 'missing'
+        found = unchecked or catalog_target(available, dispatch['target'])
+        how = (f'To send this job to {name} instead of the resolved model, call delegate_task with this target, clientRequestId, '
+               'mode async, and a task whose first line is brief_first_line.') if found else (
+               f'To send this job to {name} instead of the resolved model: its target is not in the live catalog, so submit by hand '
+               f'with a task whose first line is brief_first_line (see its how_to {entry["how_to"]}).')
+        return {'name': name, **({'target': dispatch['target']} if found else {}), 'brief_first_line': dispatch['brief_first_line'],
+                'clientRequestId': decision_id, 'capacity': 'not_probed',
+                **({'catalog': 'unchecked' if unchecked else 'listed'} if found else {}), 'how': how}
+    return None
+
+
 def not_considered(state):
     """`routing.destination` when no destination config was read: the state says why none was considered."""
     return {'chosen': 'model', 'considered': [], 'not_considered': f'destinations_{state}'}
@@ -569,10 +602,7 @@ def decide(entries, *, purpose, facts, skip, reason, request_id, simulate, indep
                                   'handoff': 'typed submit command and contract; the router calls nothing and returns no model target'}
             if 'target' in entry:
                 root = (lineage or (lambda name: (None, 0)))(entry['name'])[0] or request_id
-                pattern = entry.get('request_id_pattern')
-                offer['_dispatch'] = {'target': dict(entry['target']), 'root_decision_id': root,
-                                      'brief_first_line': entry['brief_token'].replace(ROOT, root),
-                                      'root_accepted': pattern is None or re.fullmatch(pattern, root) is not None}
+                offer['_dispatch'] = dispatch_for(entry, root)
             return block | {'chosen': entry['name'], 'considered': considered}, offer
         considered.append({'name': entry['name'], 'state': 'unavailable', 'capacity': capacity})
     probed = [row for row in considered if row['state'] in ('unavailable', 'evaluation_required')]
