@@ -379,6 +379,15 @@ def line_reason(result: dict) -> str:
     return text
 
 
+def alternative_text(alternative: dict) -> str:
+    """One plain sentence for the compact line: a destination also fits an explicit resolve. The caller's choice is never changed."""
+    if "target" not in alternative:
+        return alternative["how"]
+    command = (f"delegate_task target={json.dumps(alternative['target'], separators=(',', ':'))} "
+               f"clientRequestId={alternative['clientRequestId']} mode=async first line of task: {alternative['brief_first_line']}")
+    return f"the {alternative['name']} also fits this job at no cost: {command}"
+
+
 def line_decision(result: dict, receipts: Path, *, recorded: bool) -> dict:
     """The default route/resolve output: one small line with what a caller needs to dispatch. Full record: --json."""
     brief = brief_decision(result, receipts, recorded=recorded)
@@ -389,6 +398,9 @@ def line_decision(result: dict, receipts: Path, *, recorded: bool) -> dict:
     for key in ("critical_path", "pacing", "waiting", "data_policy", "simulation", "simulated_target", "historical_non_actionable"):
         if key in brief:
             line[key] = brief[key]
+    alternative = result.get("destination_alternative")
+    if alternative:
+        line["alternative"] = alternative_text(alternative)
     if result.get("target") is None and "destination_offer" in brief:
         line["destination_offer"] = brief["destination_offer"]   # needed only for a hand submit
     selection = result.get("selection") or {}
