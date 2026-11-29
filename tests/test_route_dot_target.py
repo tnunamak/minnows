@@ -224,3 +224,18 @@ def test_a_named_model_resolve_keeps_the_model_and_the_compact_line_offers_the_d
     for part in ('pool', 'acpRegistry', 'res-alt-0001', 'mode=async', '[pool-decision:res-alt-0001]'):
         assert part in compact['alternative']
     assert 'alternative' not in compact_resolve(pool, '--inputs', 'local', *named_model(pool))
+
+
+def test_a_named_model_resolve_with_no_catalog_still_offers_the_destination_command(pool):
+    """Callers that name their model often pass no --available; the target is then offered unchecked, not withheld."""
+    pool.write()
+    args = [str(a) for a in pool.args()]
+    i = args.index('--available')
+    del args[i:i + 2]
+    flags = ['--destinations', str(pool.cfg), '--purpose', 'review', '--decision-id', 'res-alt-0001', '--inputs', 'github', *map(str, named_model(pool))]
+    result, out = pool.cli('resolve', 'review.audit', *args, *flags)
+    assert result.returncode == 0, result.stderr
+    alt = out['destination_alternative']
+    assert alt['target'] == TARGET and alt['catalog'] == 'unchecked'
+    # Without a catalog resolve emits no model target (as before); the explicit resolution itself is unchanged.
+    assert out['destination_skip']['reason'] == 'explicit_resolution' and out['selection']['arm']['model'] == 'gpt-6-luna'

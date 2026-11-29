@@ -188,7 +188,7 @@ def dispatch_for(entry, root):
             'root_accepted': pattern is None or re.fullmatch(pattern, root) is not None}
 
 
-def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available):
+def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None):
     """Advisory only: the first dispatchable destination `resolve` did not consult that is listed for this purpose and op and that
     the launch facts do not decline, as `route` would dispatch it. It reads no capacity, so `capacity` says `not_probed`."""
     if meta['state'] != 'loaded':
@@ -200,13 +200,16 @@ def resolve_alternative(entries, meta, purpose, op, facts, decision_id, availabl
         if not dispatch['root_accepted']:
             continue
         name = entry['name']
-        found = catalog_target(available, dispatch['target'])
+        # A caller that names its model often passes no catalog; the target is then offered unchecked rather than withheld.
+        unchecked = available_state == 'missing'
+        found = unchecked or catalog_target(available, dispatch['target'])
         how = (f'To send this job to {name} instead of the resolved model, call delegate_task with this target, clientRequestId, '
                'mode async, and a task whose first line is brief_first_line.') if found else (
                f'To send this job to {name} instead of the resolved model: its target is not in the live catalog, so submit by hand '
                f'with a task whose first line is brief_first_line (see its how_to {entry["how_to"]}).')
         return {'name': name, **({'target': dispatch['target']} if found else {}), 'brief_first_line': dispatch['brief_first_line'],
-                'clientRequestId': decision_id, 'capacity': 'not_probed', 'how': how}
+                'clientRequestId': decision_id, 'capacity': 'not_probed',
+                **({'catalog': 'unchecked' if unchecked else 'listed'} if found else {}), 'how': how}
     return None
 
 
