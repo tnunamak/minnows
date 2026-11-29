@@ -2,9 +2,14 @@
 
 The destination here is configured like a local ACP worker pool: instance `pool`, driver `acpRegistry`, model `pool`.
 """
+import json
+import os
+import subprocess
+import sys
+
 import pytest
 
-from test_route import world  # noqa: F401  (fixture)
+from test_route import NOW, REPO, world  # noqa: F401  (fixture)
 from test_route_destinations import capacity, config, entry, failing, nonnull_targets, route, simulate
 
 TARGET = {'providerInstanceId': 'pool', 'driverKind': 'acpRegistry', 'model': 'pool'}
@@ -147,3 +152,90 @@ def test_an_unverified_funded_destination_gets_no_hand_submit_offer_either(world
             return set(value) | set().union(*map(keys, value.values()), set())
         return set().union(*map(keys, value), set()) if isinstance(value, list) else set()
     assert not keys(out) & {'submit', 'how_to', 'dispatch'}
+
+
+# ---- resolve names a destination that would also fit (advisory) -------------------------------------------------------
+
+
+def resolve(world, *extra, cfg=None, op='review.audit'):
+    flags = ['--destinations', cfg or world.cfg, '--purpose', 'review', '--decision-id', 'res-alt-0001']
+    result, out = world.cli('resolve', op, *world.args(), *flags, *extra)
+    assert result.returncode == 0, result.stderr
+    return out
+
+
+def named_model(world):
+    """The caller names provider, model and effort itself."""
+    return ('--override', 'provider=codex', '--override', 'model=gpt-6-luna', '--override', 'effort=medium', '--reason', 'named by the caller')
+
+
+def test_resolve_offers_the_destination_beside_the_unchanged_model(pool):
+    out = resolve(pool, '--inputs', 'github')
+    alt = out['destination_alternative']
+    assert alt['name'] == 'pool' and alt['target'] == TARGET
+    assert alt['brief_first_line'] == '[pool-decision:res-alt-0001]' and alt['clientRequestId'] == 'res-alt-0001'
+    assert alt['how'] == ('To send this job to pool instead of the resolved model, call delegate_task with this target, '
+                          'clientRequestId, mode async, and a task whose first line is brief_first_line.')
+    assert out['target'] is not None and out['target'] != TARGET and out['launch_ready'] is True
+    assert out['destination_skip']['destinations'] == [{'name': 'pool', 'listed_for_purpose': True}]
+    absent = resolve(pool, '--inputs', 'github', cfg=pool.tmp / 'absent.json')
+    assert 'destination_alternative' not in absent and absent['target'] == out['target'], 'the resolved model is the same'
+
+
+def test_resolve_alternative_is_declined_by_launch_facts(pool):
+    assert 'destination_alternative' not in resolve(pool, '--inputs', 'local')
+    assert 'destination_alternative' not in resolve(pool, '--inputs', 'github', '--urgent')
+    assert 'destination_alternative' not in resolve(pool, '--inputs', 'github', '--sensitive')
+
+
+def test_resolve_alternative_needs_the_op_in_scope(pool, tmp_path):
+    cfg = config(tmp_path, pool_entry(tmp_path, op_scope={'review': ['review.other']}), name='scoped.json')
+    out = resolve(pool, '--inputs', 'github', cfg=cfg)
+    assert 'destination_alternative' not in out
+    assert out['destination_skip']['destinations'][0]['not_eligible'] == 'op_not_in_scope'
+
+
+def test_resolve_alternative_without_the_target_in_the_catalog_has_no_target(world, tmp_path):
+    world.cfg = config(tmp_path, pool_entry(tmp_path))
+    alt = resolve(world, '--inputs', 'github')['destination_alternative']
+    assert 'target' not in alt and alt['brief_first_line'] == '[pool-decision:res-alt-0001]'
+    assert 'instead of the resolved model' in alt['how'] and 'not in the live catalog' in alt['how']
+
+
+def compact_resolve(world, *extra):
+    """The default one-line output, without the harness's --json."""
+    world.write()
+    flags = ['resolve', 'review.audit', *map(str, world.args()), '--destinations', str(world.cfg), '--purpose', 'review',
+             '--decision-id', 'res-alt-0001', *map(str, extra)]
+    result = subprocess.run([sys.executable, str(REPO / 'tests/pinned_clock_cli.py'), *flags], capture_output=True, text=True,
+                            env=dict(os.environ, XDG_CONFIG_HOME=str(world.tmp / 'xdg'), PINNED_NOW=NOW))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.count('\n') == 1
+    return json.loads(result.stdout)
+
+
+def test_a_named_model_resolve_keeps_the_model_and_the_compact_line_offers_the_destination(pool):
+    full = resolve(pool, '--inputs', 'github', *named_model(pool))
+    assert full['target']['model'] == 'gpt-6-luna' and full['target'] != TARGET and full['launch_ready'] is True
+    assert full['destination_alternative']['target'] == TARGET
+    compact = compact_resolve(pool, '--inputs', 'github', *named_model(pool))
+    assert compact['target'] == full['target'], "the caller's named model is never overridden"
+    assert compact['alternative'].startswith('the pool also fits this job at no cost: delegate_task ')
+    for part in ('pool', 'acpRegistry', 'res-alt-0001', 'mode=async', '[pool-decision:res-alt-0001]'):
+        assert part in compact['alternative']
+    assert 'alternative' not in compact_resolve(pool, '--inputs', 'local', *named_model(pool))
+
+
+def test_a_named_model_resolve_with_no_catalog_still_offers_the_destination_command(pool):
+    """Callers that name their model often pass no --available; the target is then offered unchecked, not withheld."""
+    pool.write()
+    args = [str(a) for a in pool.args()]
+    i = args.index('--available')
+    del args[i:i + 2]
+    flags = ['--destinations', str(pool.cfg), '--purpose', 'review', '--decision-id', 'res-alt-0001', '--inputs', 'github', *map(str, named_model(pool))]
+    result, out = pool.cli('resolve', 'review.audit', *args, *flags)
+    assert result.returncode == 0, result.stderr
+    alt = out['destination_alternative']
+    assert alt['target'] == TARGET and alt['catalog'] == 'unchecked'
+    # Without a catalog resolve emits no model target (as before); the explicit resolution itself is unchanged.
+    assert out['destination_skip']['reason'] == 'explicit_resolution' and out['selection']['arm']['model'] == 'gpt-6-luna'
