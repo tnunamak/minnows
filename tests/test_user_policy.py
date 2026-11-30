@@ -54,7 +54,7 @@ def route_fails(world, *flags):
 
 def test_no_overlay_means_substitution_is_off(world):
     out = world.route('review.audit')   # the default path (under the test XDG_CONFIG_HOME) is absent
-    assert pick(out) == ('codex', 'gpt-6.1-sol') and 'quota_substitution' not in out['routing']
+    assert pick(out) == ('codex', 'gpt-6.2-sol') and 'quota_substitution' not in out['routing']
     assert out['routing']['user_policy'] is None and out['effective_policy_sha256'] == out['policy_sha256']
     assert not world.state.exists()
 
@@ -144,7 +144,7 @@ def test_no_user_policy_ignores_a_present_overlay(world):
     write(world, OVERLAY, 'xdg/model-policy/user-policy.json')
     assert pick(world.route('review.audit'))[0] == 'claudeAgent', 'the default-path overlay applies'
     out = world.route('review.audit', '--no-user-policy')
-    assert pick(out) == ('codex', 'gpt-6.1-sol') and out['routing']['user_policy'] is None
+    assert pick(out) == ('codex', 'gpt-6.2-sol') and out['routing']['user_policy'] is None
     write(world, {'schema_version': 1, 'routing': {'candidates': []}}, 'xdg/model-policy/user-policy.json')
     assert world.route('review.audit', '--no-user-policy')['routing']['user_policy'] is None, 'a bad overlay is not even read'
 

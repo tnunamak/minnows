@@ -10,14 +10,14 @@ contaminate pricing or benchmark evidence.
 
 | | |
 |---|---|
-| **This version** | [data-model-choice-policy-v0.2.12](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.12) — unreleased; published by CI after merge to main |
+| **This version** | [data-model-choice-policy-v0.2.13](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.13) — unreleased; published by CI after merge to main |
 | **Latest** | [releases](https://github.com/tnunamak/minnows/releases?q=data-model-choice-policy&expanded=true) |
 | **Facts catalog** | [model-catalog](../model-catalog/) — pin is `catalog_ref` in the policy file |
 
 ```bash
 ./scripts/fetch-data-pack.sh model-choice-policy
 # or
-TAG=data-model-choice-policy-v0.2.12
+TAG=data-model-choice-policy-v0.2.13
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
@@ -136,20 +136,28 @@ not silently route by model name.
 | Op | Provider / model / effort |
 |----|---------------------------|
 | `recover.report` | claude / haiku-5-5 / medium |
-| `fanout.explore` | codex / gpt-6.1-sol / medium |
+| `fanout.explore` | codex / gpt-6.2-sol / medium |
 | `fanout.dollar-tight` | codex / gpt-6-luna / medium |
 | `docs.lookup` | claude / haiku-5-5 / medium |
 | `implement.standard` | claude / opus-5-5 / medium |
 | `implement.quota-tight` | claude / sonnet-5-5 / medium |
 | `implement.oracle-bounded` | codex / gpt-6-luna / high |
 | `implement.accuracy-first` | claude / opus-5-5 / high |
-| `review.audit` | codex / gpt-6.1-sol / high |
+| `review.audit` | codex / gpt-6.2-sol / high |
 | `review.rule-check` | validated typed destination when configured; fallback claude / haiku-5-5 / medium |
 | `advisor.deep` | claude / opus-5-5 / high |
-| `ui.computer-use` | codex / gpt-6.1-sol / medium |
+| `ui.computer-use` | codex / gpt-6.2-sol / medium |
 | `grok.explore-only` | grok / grok-4.7 / medium |
 
 ## Changelog
+
+### v0.2.13 — 2026-11-30
+
+- Move `fanout.explore` (medium), `review.audit` (high) and `ui.computer-use` (medium) from codex/gpt-6.1-sol to **codex/gpt-6.2-sol**, and swap the GPT-6.1 Sol candidate arms in `implement.standard`, `implement.quota-tight`, `implement.accuracy-first` and `advisor.deep` for GPT-6.2 Sol. This applies the owner's tier rule (`ai/AGENTS.md` rule 1): the newest GA model in the Sol tier. Before this change, no agent could route to GPT-6.2 Sol through the pack.
+- Evidence is mixed, so confidence drops. GPT-6.2 Sol has the same API price ($2 / $10 per M tokens) and Codex credit rate as GPT-6.1 Sol. Same-snapshot boards read 2026-11-30 (catalog v0.5.19): ARC-AGI-2 is lower than GPT-6.1 Sol at every effort (high 85.8% vs 91.7%, medium 82.9% vs 86.7%); ARC-AGI-3 is higher; official Terminal-Bench 4.1 at max, the only effort listed, is a tie at about half the run cost. OpenAI claims the model is smarter and more efficient; that claim is not borne out on ARC-AGI-2. `fanout.explore` and `review.audit` drop from evidence confidence medium to low (basis `tier_rule_newest_ga_sol_mixed_boards`); `ui.computer-use` was already low. The numbers in the earlier known-gap lines are for GPT-6.1 Sol and stay as a record of that model. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage, so those scores may be understated. Terminal-Bench is version 4.1 on the board now, not comparable with the 4.0 readings elsewhere in this pack. To undo the move for one op, set its `expands_to.model` back to `gpt-6.1-sol`; the catalog still lists it.
+- The `implement.quota-tight` arm was `task_benchmark_prior` on a GPT-6.1 Sol Terminal-Bench reading. It is now `unvalidated` with the prior removed, because the prior does not transfer to a new model.
+- GPT-6.1 Sol is not retired: the OpenAI model page and the Codex catalog (labelled "Previous generation") still list it, and it stays selectable by explicit flag.
+- Catalog pin: **v0.5.19**, which adds GPT-6.2 Sol.
 
 ### v0.2.12 — 2026-11-26
 

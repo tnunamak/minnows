@@ -207,16 +207,16 @@ Public benchmarks measure other people's tasks, so use them to narrow the choice
 |---|---|---|---|---|---|---|
 | Coding | GPT-6 Luna | ● | ◐ low (1 of 4) | ◐ medium (3 of 4) | ◐ high (3 of 4) | ◐ xhigh (1 of 4) |
 | Coding | GPT-6.1 Terra | · | · | · | · | · |
-| Coding | GPT-6.1 Sol | ◐ GPT-6 Luna xhigh (1 of 2) | ◐ low (2 of 4) | ◐ medium (1 of 2) | ← high (2 of 2) | ← xhigh (2 of 2) |
-| Coding | GPT-6 Astra | ✕ GPT-6 Luna max (2 of 2) | ✕ GPT-6.1 Sol medium (2 of 2) | ✕ GPT-6.1 Sol high (2 of 2) | ◐ high (9 of 10) | ← xhigh (10 of 10) |
+| Coding | GPT-6.2 Sol | · | · | · | · | · |
+| Coding | GPT-6 Astra | ✕ GPT-6 Luna max (2 of 2) | ◐ low (2 of 10) | ◐ medium (7 of 10) | ◐ high (9 of 10) | ← xhigh (10 of 10) |
 | Knowledge work | GPT-6 Luna | ● | ● | ◐ xhigh (1 of 2) | ◐ medium (1 of 2) | ● |
 | Knowledge work | GPT-6.1 Terra | · | · | · | · | · |
-| Knowledge work | GPT-6.1 Sol | · | · | · | · | · |
+| Knowledge work | GPT-6.2 Sol | · | · | · | · | · |
 | Knowledge work | GPT-6 Astra | ✕ GPT-6 Luna max (1 of 1) | ● | ← medium (2 of 2) | ◐ medium (1 of 2) | ◐ xhigh (1 of 2) |
 | Agent workflows | GPT-6 Luna | ● | ● | ● | ◐ high (5 of 7) | ● |
 | Agent workflows | GPT-6.1 Terra | · | · | · | · | · |
-| Agent workflows | GPT-6.1 Sol | ◐ GPT-6 Luna max (3 of 4) | ◐ GPT-6 Luna max (1 of 4) | ◐ medium (2 of 4) | ◐ high (2 of 4) | ◐ medium (4 of 8) |
-| Agent workflows | GPT-6 Astra | ✕ GPT-6.1 Sol medium (4 of 4) | ✕ GPT-6.1 Sol high (4 of 4) | ✕ GPT-6.1 Sol xhigh (4 of 4) | ✕ GPT-6.1 Sol max (4 of 4) | ◐ GPT-6.1 Sol max (13 of 17) |
+| Agent workflows | GPT-6.2 Sol | · | · | · | · | · |
+| Agent workflows | GPT-6 Astra | ● | ◐ low (1 of 7) | ◐ medium (5 of 7) | ◐ high (5 of 7) | ◐ xhigh (6 of 7) |
 
 ✕ *model effort (n of n)*: that cheaper setting scores as well on every benchmark they share. ← *effort*: the same, for a lower effort of this model. ◐ *(k of n)*: cheaper and as good on k of the n benchmarks they share. ○: not yet compared with other models.
 
@@ -228,43 +228,28 @@ Public benchmarks measure other people's tasks, so use them to narrow the choice
 | Coding | FrontierCode 1.1 Extended | [`performance/openai-gpt-6-astra-launch-2026-09.json`](performance/openai-gpt-6-astra-launch-2026-09.json) · vendor table | C | GPT-6 Astra |
 | Coding | FrontierCode v1.1 (Main) | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | GPT-6 Astra |
 | Coding | FrontierCode v1.1 (Main) | [`performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json`](performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json) · vendor table | C | GPT-6 Astra, GPT-6 Luna |
-| Coding | SciCode | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Coding | SciCode | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
+| Coding | SciCode | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Coding | SciCode | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
+| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
 | Coding | Terminal-Bench 4.0 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | GPT-6 Astra |
-| Coding | Terminal-Bench 4.0 | [`performance/third-party-board-roster-refresh-2026-10-07.json`](performance/third-party-board-roster-refresh-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Coding | Terminal-Bench 4.0 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
+| Coding | Terminal-Bench 4.0 | [`performance/third-party-board-roster-refresh-2026-10-07.json`](performance/third-party-board-roster-refresh-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
 | Coding | Terminal-Bench 4.0 | [`performance/openai-gpt-6-astra-launch-2026-09.json`](performance/openai-gpt-6-astra-launch-2026-09.json) · vendor table | C | GPT-6 Astra |
-| Coding | Code Migration (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Coding | IOI (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Coding | ProgramBench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Coding | SWE-bench Multimodal (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Coding | Vibe Code Bench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
 | Knowledge work | Agents' Last Exam | [`performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json`](performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json) · vendor table | C | GPT-6 Astra, GPT-6 Luna |
 | Knowledge work | GDPval-AA v2.1 | [`performance/anthropic-haiku5-5-digitized-2026-10.json`](performance/anthropic-haiku5-5-digitized-2026-10.json) · vendor table | C | GPT-6 Luna |
 | Knowledge work | GDPval-AA v2.1 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | GPT-6 Astra |
-| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | AutomationBench | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Agent workflows | AutomationBench | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
+| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
+| Agent workflows | AutomationBench | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Agent workflows | AutomationBench | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
 | Agent workflows | AutomationBench | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | GPT-6 Astra |
 | Agent workflows | AutomationBench | [`performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json`](performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json) · vendor table | C | GPT-6 Astra, GPT-6 Luna |
-| Agent workflows | BioMysteryBench | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | gdp.pdf | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Agent workflows | gdp.pdf | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna, GPT-6.1 Sol |
-| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | Harvey Legal Agent Benchmark | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
+| Agent workflows | gdp.pdf | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Agent workflows | gdp.pdf | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
+| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | GPT-6 Astra, GPT-6 Luna |
+| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra |
 | Agent workflows | OSWorld 2.0 (partial score) | [`performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json`](performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json) · vendor table | C | GPT-6 Astra, GPT-6 Luna |
 | Agent workflows | OSWorld 2.1 (partial score) | [`performance/anthropic-haiku5-5-digitized-2026-10.json`](performance/anthropic-haiku5-5-digitized-2026-10.json) · vendor table | C | GPT-6 Luna |
-| Agent workflows | Terminal-Bench Science 0.1 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | CyberBench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | EMB (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | Vals Finance Agent v2 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | Legal Research Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | SRE Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
-| Agent workflows | Tax Agent Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | GPT-6 Astra, GPT-6.1 Sol |
 
 </details>
 
@@ -287,7 +272,7 @@ For independently run comparisons across many more models, including speed and l
 | | |
 |---|---|
 | **Latest release** | [data-model-catalog releases](https://github.com/tnunamak/minnows/releases?q=data-model-catalog&expanded=true) — open the newest, hit **Assets → Download** |
-| **This version** | [data-model-catalog-v0.5.18](https://github.com/tnunamak/minnows/releases/tag/data-model-catalog-v0.5.18) — published by CI on push to main |
+| **This version** | [data-model-catalog-v0.5.19](https://github.com/tnunamak/minnows/releases/tag/data-model-catalog-v0.5.19) — published by CI on push to main |
 | **All data packs** | [data/README.md](../README.md) |
 | **Machine index** | [data/index.json](../index.json) on `main` |
 | **Schemas** | [SCHEMA.md](SCHEMA.md) · [schemas/](schemas/) |
@@ -296,14 +281,14 @@ For independently run comparisons across many more models, including speed and l
 ### Full pack
 
 ```bash
-TAG=data-model-catalog-v0.5.18
+TAG=data-model-catalog-v0.5.19
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
 
 # or
 ./scripts/fetch-data-pack.sh model-catalog
-./scripts/fetch-data-pack.sh model-catalog v0.5.18
+./scripts/fetch-data-pack.sh model-catalog v0.5.19
 ```
 
 ### Local

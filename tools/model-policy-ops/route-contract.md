@@ -514,20 +514,20 @@ has a harness match.
 
 | Op (primary) | Candidate | Basis | Reason |
 |---|---|---|---|
-| implement.quota-tight (claude-sonnet-5-5 medium) | gpt-6.1-sol medium | task_benchmark_prior | AA TB4 at medium, 48.0 vs 29.8. The implementation board is cited for this op |
+| implement.quota-tight (claude-sonnet-5-5 medium) | gpt-6.2-sol medium | unvalidated | Was `task_benchmark_prior` on GPT-6.1 Sol's AA TB4 reading at medium (48.0 vs 29.8); the prior does not transfer to GPT-6.2 Sol, which has no stored Artificial Analysis Terminal-Bench row |
 | fanout.dollar-tight (gpt-6-luna medium) | claude-sonnet-5-5 medium | task_benchmark_prior | AutomationBench at medium, 54.9 vs 40.5. This board is cited for fanout ops |
-| review.audit (gpt-6.1-sol high) | claude-opus-5-5 high | unvalidated | Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2). No audit-quality board |
+| review.audit (gpt-6.2-sol high) | claude-opus-5-5 high | unvalidated | Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2). No audit-quality board |
 | | claude-sonnet-5-5 high | unvalidated | No comparable evidence |
-| implement.standard (claude-opus-5-5 medium) | gpt-6.1-sol medium | unvalidated | Weaker: Vals TB4 55.1 vs 65.2 |
+| implement.standard (claude-opus-5-5 medium) | gpt-6.2-sol medium | unvalidated | Weaker (GPT-6.1 Sol reading): Vals TB4 55.1 vs 65.2 |
 | implement.oracle-bounded (gpt-6-luna high) | claude-sonnet-5-5 medium | unvalidated | No board at matched efforts. Requires `proof_class: oracle` |
-| fanout.explore (gpt-6.1-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed boards: AutomationBench 61.2 vs 62.6, GDPval-AA higher |
+| fanout.explore (gpt-6.2-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed boards: AutomationBench 61.2 vs 62.6, GDPval-AA higher |
 | | claude-sonnet-5-5 medium | unvalidated | Weaker: AutomationBench 54.9 vs 62.6 |
 | recover.report, docs.lookup (claude-haiku-5-5 medium) | claude-sonnet-5-5 medium | unvalidated | TB4 does not measure docs or recovery work (task transfer) |
-| advisor.deep, implement.accuracy-first (claude-opus-5-5 high) | gpt-6.1-sol high | unvalidated | Weaker on the aggregate index (50.2 vs 53.6) |
-| ui.computer-use (gpt-6.1-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed and borderline: AutomationBench 61.2 vs 62.6 |
+| advisor.deep, implement.accuracy-first (claude-opus-5-5 high) | gpt-6.2-sol high | unvalidated | Weaker on the aggregate index (GPT-6.1 Sol reading: 50.2 vs 53.6) |
+| ui.computer-use (gpt-6.2-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed and borderline: AutomationBench 61.2 vs 62.6 |
 
-The two `task_benchmark_prior` substitutes cost more than their primaries. They
-protect quality, not quota.
+The `task_benchmark_prior` substitute (fanout.dollar-tight) costs more than its primary. It
+protects quality, not quota.
 
 ## Changelog
 

@@ -152,7 +152,7 @@ def test_nested_quota_preserves_ids_and_relevance(setup):
     assert decision['quota']['state'] == 'mapping_required'
 
 
-@pytest.mark.parametrize('flags', [('--override', 'model=gpt-6.1-sol'), ('--override', 'effort=xhigh'), ('--override', 'account=claude-one'), ('--no-op',)])
+@pytest.mark.parametrize('flags', [('--override', 'model=gpt-6.2-sol'), ('--override', 'effort=xhigh'), ('--override', 'account=claude-one'), ('--no-op',)])
 def test_override_reason_required(setup, flags):
     op = None if '--no-op' in flags else 'implement.standard'
     result, _ = resolve(setup, op, *flags) if op else run('resolve', '--no-op')
@@ -161,10 +161,10 @@ def test_override_reason_required(setup, flags):
 
 
 def test_reasoned_override_no_op_and_xhigh(setup):
-    _, d = resolve(setup, 'implement.standard', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'effort=xhigh', '--reason', 'bounded implementation with independent review')
-    assert d['target'] == {'providerInstanceId': 'codex-one', 'model': 'gpt-6.1-sol', 'options': {'reasoningEffort': 'xhigh'}}
+    _, d = resolve(setup, 'implement.standard', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'effort=xhigh', '--reason', 'bounded implementation with independent review')
+    assert d['target'] == {'providerInstanceId': 'codex-one', 'model': 'gpt-6.2-sol', 'options': {'reasoningEffort': 'xhigh'}}
     _, a, q, r = setup
-    result, d = run('resolve', '--no-op', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'effort=medium', '--reason', 'new task shape', '--available', a, '--receipts', r)
+    result, d = run('resolve', '--no-op', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'effort=medium', '--reason', 'new task shape', '--available', a, '--receipts', r)
     assert result.returncode == 0 and d['policy_context']['id'] is None
 
 

@@ -46,6 +46,48 @@
         ]
        }
       ],
+      "slug": "gpt-6.2-sol"
+     },
+     {
+      "options": [
+       {
+        "id": "reasoningEffort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": true,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": false,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultra",
+          "isDefault": false,
+          "label": "Ultra"
+         }
+        ]
+       }
+      ],
       "slug": "gpt-6.1-sol"
      },
      {
