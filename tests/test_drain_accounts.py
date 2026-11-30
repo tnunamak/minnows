@@ -50,7 +50,7 @@ def test_without_an_entry_a_high_projection_substitutes_away(world):
 def test_an_active_entry_keeps_the_projected_account(world):
     drained(world, drain_of())
     out = world.route('review.audit')
-    assert pick(out) == ('codex', 'gpt-6.1-sol')
+    assert pick(out) == ('codex', 'gpt-6.2-sol')
     assert block(out)['substituted'] is False and active(out) == {}, 'the drained account is not constrained'
     assert out['routing']['chosen']['pace'] == 'on_track' and out['launch_ready'] is True
     assert out['routing']['rank_keys'][:4] == ['eligibility', 'prefer', 'price_class (normal qualified free before paid work)', 'drain_account']
@@ -149,7 +149,7 @@ def test_exhausted_quota_still_removes_the_drained_account(world):
 
 def test_an_override_is_not_changed_by_an_entry(world):
     drained(world, {'claude-alt': ENTRY})
-    out = world.route('review.audit', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'account=codex',
+    out = world.route('review.audit', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'account=codex',
                       '--reason', 'caller intent')
     assert out['target']['providerInstanceId'] == 'codex'
 

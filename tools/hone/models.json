@@ -95,6 +95,18 @@
         "note": "accuracy-first Codex tier; different-lineage judge/maker for cross-provider pairs"
       }
     },
+    "gpt-6.2-sol": {
+      "provider": "codex",
+      "id": "gpt-6.2-sol",
+      "short": "gpt-6.2-sol",
+      "lineage": "openai",
+      "pricing": { "in": 2.0, "out": 10.0, "cache_read": 0.1 },
+      "quota_pool": "openai-sub",
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "tier_rank": 4,
+      "status": "active",
+      "calibration": null
+    },
     "gpt-6.1-sol": {
       "provider": "codex",
       "id": "gpt-6.1-sol",

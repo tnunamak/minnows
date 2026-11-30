@@ -5388,6 +5388,76 @@
       "retrieved_at": "2026-11-26",
       "kind": "vendor_docs",
       "notes": "Freshness re-read for data/model-catalog/pricing/anthropic-api-2026-07.json. Direct curl (-L -A Mozilla/5.0) of the page's .md rendering; pricing table parsed with python and compared figure-by-figure (0 mismatches). Pricing as read: Input $2/MTok, Output $10/MTok, 5m cache write $2.50/MTok, 1h cache write $4/MTok, Cache read $0.10/MTok, Batch API 50% off. IMPORTANT: this page's Cache read value is now $0.10/MTok, matching the pricing page's model table cell and caching prose (0.05x base) — the 2026-10-07 entry recorded this cell still showing $0.20 as a docs inconsistency; it is now resolved and the stored claude-sonnet-5-5 cache_read_per_m of 0.1 is confirmed by both pages. Also re-confirmed: released 2026-09-28, retirement not sooner than 2027-09-28, 1M context, 128K max output (300K on Message Batches beta), default effort high, knowledge cutoff Jun 2026."
+    },
+    {
+      "id": "openai-api-model-page-gpt-6-2-sol-2026-11-30",
+      "url": "https://developers.openai.com/api/docs/models/gpt-6.2-sol",
+      "title": "GPT-6.2 Sol model page (OpenAI API docs)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "vendor_docs",
+      "notes": "Direct fetch 2026-11-30. Model id gpt-6.2-sol; 'Our go-to model for everyday work, from coding to powering agents at scale'. Reasoning label Highest, speed Fast; text and image input, text output. 1,050,000-token context window, 922,000 max input, 128,000 max output, knowledge cutoff Jun 01, 2026. Standard short-context price $2.00 input, $0.10 cached input, $2.50 cache write (30 minutes; 12-hour write $5.00), $10.00 output per 1M tokens; above 272K input tokens input and cache rates double and output is 1.5x; Batch 50%; Fast mode 2x; Ultrafast 3x through 2027-02-28, then 6x. 'The API rejects requests that set reasoning effort to none.' The page does not list the other valid effort values or a default effort. No benchmark numbers on the page. Page lists a Google Cloud private preview."
+    },
+    {
+      "id": "openai-api-pricing-2026-11-30",
+      "url": "https://developers.openai.com/api/docs/pricing",
+      "title": "OpenAI API pricing, Standard tab (GPT-6.2 Sol and GPT-6.1 Sol rows)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "vendor_docs",
+      "notes": "Read 2026-11-30 by direct curl of the page's embedded table data. Standard short-context rows (input / output / cached input / 30m write / 12h write, USD per 1M tokens): gpt-6.2-sol 2.00 / 10.00 / 0.10 / 2.50 / 5.00; gpt-6.1-sol 2.00 / 10.00 / 0.10 / 2.50 / 5.00 (identical); gpt-6.2-astra 8.00 / 40.00 / 0.40 / 10.00 / 20.00; gpt-6-astra 10.00 / 50.00 / 1.00 / 12.50 / 25.00. Fast tab: gpt-6.2-sol 4.00 / 20.00 / 0.20 / 5.00 / 10.00. The GPT-6.1 Sol row is still listed, so OpenAI has not retired it."
+    },
+    {
+      "id": "codex-models-cache-0-172-0-2026-11-30",
+      "url": "https://github.com/tnunamak/minnows/tree/main/data/model-catalog",
+      "title": "Codex model catalog cache (live, auth-scoped host output, codex-cli 0.172.0)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "other",
+      "notes": "Not a public URL (the url field reuses the repo, as in the codex-debug-models-0-165-0-2026-10-28 precedent). Local ~/.codex/models_cache.json on this host, codex-cli 0.172.0, fetched 2026-11-30T22:49Z: gpt-6.2-sol 'GPT-6.2-Sol', description 'Fast, go-to model for coding and everyday work.', default_reasoning_level low, levels low/medium/high/xhigh/max/ultra, context_window 500000, visibility list. gpt-6.1-sol is still listed with description 'Previous generation model for coding and everyday work.' (same levels, default low). `codex exec -m gpt-6.2-sol` and `codex exec -m gpt-6.1-sol` each completed one low-effort call on this host on 2026-11-30."
+    },
+    {
+      "id": "openai-gpt-6-2-astra-sol-launch-2026-11-17",
+      "url": "https://openai.com/index/introducing-gpt-6-2-astra-sol/",
+      "title": "Introducing GPT-6.2 Astra and Sol (OpenAI)",
+      "publisher": "OpenAI",
+      "published": "2026-11-17",
+      "retrieved_at": "2026-11-30",
+      "kind": "vendor_blog",
+      "notes": "Page text read 2026-11-30 (benchmark charts are images and were not read; no chart values stored). Vendor claims, not independently measured: 'Compared with GPT-6.1 Sol, GPT-6.2 Sol is smarter, more efficient, and lets you complete more tasks on the same paid plan'; GDPval v2 (OpenAI internal) up 5.3 points from GPT-6.1 Sol; 'GPT-6.2 Sol keeps GPT-6.1 Sol's API token prices'; GPT-6.2 Astra API prices $8 / $0.40 / $40 per M tokens (20% below GPT-6 Astra). Charts named on the page: Artificial Analysis Intelligence Index v5.0.1, BenchCAD 2.1, Core AutomationBench 1.0.6, SecureSWE PatchBench. Both models meet the Critical cybersecurity threshold and the High biological and chemical threshold."
+    },
+    {
+      "id": "arcprize-leaderboard-2026-11-30",
+      "url": "https://arcprize.org/leaderboard",
+      "title": "ARC Prize leaderboard (arcprize.org)",
+      "publisher": "ARC Prize leaderboard",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "third_party_eval",
+      "notes": "Direct curl 2026-11-30 of the client-rendered page's embedded JSON (modelId rows with v1/v2/v3 Semi_Private evaluations). Parsed rows for GPT-6.2 Sol and GPT-6.1 Sol at five efforts; GPT-6.2 Astra rows are on the board but were not stored. Release date column for GPT-6.2 Sol: 2026-11-17."
+    },
+    {
+      "id": "tbench-official-leaderboard-2026-11-30",
+      "url": "https://www.tbench.ai/leaderboard",
+      "title": "Terminal-Bench official leaderboard (tbench.ai)",
+      "publisher": "Terminal-Bench official leaderboard",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "third_party_eval",
+      "notes": "Direct curl 2026-11-30 of the page's embedded rows (67 rows, board updated_at 2026-11-26T08:11Z). Each row: model with effort, agent harness, accuracy with a 95% half-width, total run cost, 330 trials. GPT-6.2 Sol row dated 2026-11-17."
+    },
+    {
+      "id": "seal-swebench-pro-2026-11-30",
+      "url": "https://labs.scale.com/leaderboard/swe_bench_pro_public",
+      "title": "Scale SEAL SWE-Bench Pro public leaderboard (labs.scale.com)",
+      "publisher": "Scale SEAL SWE-Bench Pro public leaderboard",
+      "published": null,
+      "retrieved_at": "2026-11-30",
+      "kind": "third_party_eval",
+      "notes": "Direct curl 2026-11-30 (HTTP 200, 154 KB). The static page carries the benchmark description and news items; the newest models named are GPT-5.4, Claude Opus 4.6, Opus 4.5 and Gemini 3.1 Pro. No GPT-6.x, GPT-6.2, Claude 5 or Gemini 4 string appears. The score table is client-rendered and was not parsed."
     }
   ]
 }

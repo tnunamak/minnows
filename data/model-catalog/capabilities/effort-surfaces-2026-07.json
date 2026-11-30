@@ -3,7 +3,7 @@
   "id": "effort-surfaces-2026-07",
   "schema_version": 1,
   "kind": "capabilities",
-  "retrieved_at": "2026-10-13",
+  "retrieved_at": "2026-11-30",
   "source_urls": [
     "https://platform.claude.com/docs/en/build-with-claude/effort",
     "https://code.claude.com/docs/en/model-config",
@@ -1622,6 +1622,63 @@
         "anthropic-models-overview-2026-09-28"
       ],
       "notes": "Claude Code and Claude apps default to medium per the launch post; the API default is high and is stored on its own surface. Effort levels: low, medium, high, xhigh, max. Adaptive thinking is on by default. Claude Code is named explicitly in the launch post as an app surface. Context 1M tokens; max output 128K. Retirement not sooner than 2027-09-28."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "surface": "codex_cli",
+      "valid_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ],
+      "default_effort": "low",
+      "unsupported_behavior": "hard_fail",
+      "aliases": {},
+      "modes": [
+        {
+          "mode_id": "standard"
+        },
+        {
+          "mode_id": "fast",
+          "notes": "Speed tier; separate from reasoning effort."
+        }
+      ],
+      "source_ids": [
+        "codex-models-cache-0-172-0-2026-11-30"
+      ],
+      "notes": "Local Codex model cache (codex-cli 0.172.0, 2026-11-30) lists gpt-6.2-sol with default_reasoning_level low and levels low/medium/high/xhigh/max/ultra, the same as gpt-6.1-sol. A `codex exec -m gpt-6.2-sol` low-effort call completed on this host. Auth-scoped host evidence; the vendor docs state no fixed default. Max and Ultra depend on plan and settings, as for GPT-6.1 Sol."
+    },
+    {
+      "provider": "openai",
+      "model": "gpt-6.2-sol",
+      "surface": "api",
+      "valid_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default_effort": "medium",
+      "unsupported_behavior": "hard_fail",
+      "aliases": {},
+      "modes": [
+        {
+          "mode_id": "standard"
+        },
+        {
+          "mode_id": "fast",
+          "notes": "Fast processing is a speed tier priced separately; not an effort level."
+        }
+      ],
+      "source_ids": [
+        "openai-api-model-page-gpt-6-2-sol-2026-11-30"
+      ],
+      "notes": "UNVERIFIED beyond one fact: the API model page (2026-11-30) says requests that set reasoning effort to none are rejected. It lists no other valid values and no default. The valid_efforts and default_effort here are copied from gpt-6.1-sol as a provisional assumption and are not confirmed for gpt-6.2-sol. Fast is a priced speed tier (2x), not an effort level."
     },
     {
       "provider": "openai",

@@ -1,9 +1,9 @@
 {
   "id": "model-choice-policy",
   "schema_version": 1,
-  "policy_version": "0.2.12",
-  "generated_at": "2026-11-26",
-  "catalog_ref": "data-model-catalog-v0.5.18",
+  "policy_version": "0.2.13",
+  "generated_at": "2026-11-30",
+  "catalog_ref": "data-model-catalog-v0.5.19",
   "doctrine": [
     "Task-shaped operating points, not cheap/default/max ladders",
     "Enumerate and explain; no silent auto-routing",
@@ -77,7 +77,7 @@
       "constraint_family": "latency-sensitive",
       "expands_to": {
         "provider": "codex",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "effort": "medium",
         "mode": "standard"
       },
@@ -85,16 +85,18 @@
         "cost_basis": "low",
         "quota_basis": "low",
         "expected_strength": "good_breadth_for_parallel_scouts",
-        "evidence_confidence": "medium",
+        "evidence_confidence": "low",
         "frontier_status": "likely_efficient",
-        "basis": "independent_board_same_snapshot"
+        "basis": "tier_rule_newest_ga_sol_mixed_boards"
       },
       "evidence_refs": [
         "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
         "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
         "catalog://performance/vals-ai-index-finance-agent-2026-10-06",
         "catalog://performance/openai-gpt-6-1-sol-launch-2026-09",
-        "catalog://pricing/openai-api-2026-07"
+        "catalog://pricing/openai-api-2026-07",
+        "catalog://performance/arcprize-leaderboard-2026-11-30",
+        "catalog://performance/tbench-ai-official-2026-11-30"
       ],
       "use_when": [
         "Parallel exploration lanes",
@@ -114,7 +116,8 @@
       "known_gaps": [
         "Re-checked 2026-10-07 against same-snapshot AA rows (grade B): GPT-6.1 Sol medium scores 62.6% on AutomationBench at $0.196 per task, against Opus 5.5 medium 61.2% at $0.638 and Sonnet 5.5 medium 54.9% at $0.262. Opus leads on GDPval-AA (1586 vs 1433) at about three times the cost.",
         "No bounded code-navigation benchmark exists; AA's agentic evals are the closest proxy. Fall back to Opus 5.5 medium by explicit flags if scouts return wrong locations.",
-        "Moved claude-opus-5-5/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16)."
+        "Moved claude-opus-5-5/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16).",
+        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -337,15 +340,18 @@
       "candidates": [
         {
           "provider": "codex",
-          "model": "gpt-6.1-sol",
+          "model": "gpt-6.2-sol",
           "effort": "medium",
           "basis": "unvalidated",
           "evidence_refs": [
             "catalog://performance/vals-ai-terminal-bench-4-2026-10-06",
-            "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29"
+            "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
+            "catalog://performance/arcprize-leaderboard-2026-11-30",
+            "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker: Vals TB4 55.1 vs 65.2"
+            "Weaker: Vals TB4 55.1 vs 65.2",
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -408,24 +414,20 @@
       "candidates": [
         {
           "provider": "codex",
-          "model": "gpt-6.1-sol",
+          "model": "gpt-6.2-sol",
           "effort": "medium",
-          "basis": "task_benchmark_prior",
+          "basis": "unvalidated",
           "evidence_refs": [
             "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
-            "catalog://performance/artificial-analysis-claude-sonnet-5-5-2026-09-28"
+            "catalog://performance/artificial-analysis-claude-sonnet-5-5-2026-09-28",
+            "catalog://performance/arcprize-leaderboard-2026-11-30",
+            "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
             "The board harness is not T3, Claude Code or Codex",
-            "Costs more quota than the primary"
-          ],
-          "prior": {
-            "board": "AA Terminal-Bench 4.0",
-            "board_cited_for_op": true,
-            "effort_matched": true,
-            "harness_matched": false,
-            "note": "48.0 vs 29.8 at medium (pack gap text, 2026-10-07)"
-          }
+            "Costs more quota than the primary",
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
+          ]
         },
         {
           "provider": "codex",
@@ -556,15 +558,18 @@
       "candidates": [
         {
           "provider": "codex",
-          "model": "gpt-6.1-sol",
+          "model": "gpt-6.2-sol",
           "effort": "high",
           "basis": "unvalidated",
           "evidence_refs": [
             "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
-            "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09"
+            "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
+            "catalog://performance/arcprize-leaderboard-2026-11-30",
+            "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker on the aggregate index (50.2 vs 53.6)"
+            "Weaker on the aggregate index (50.2 vs 53.6)",
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -587,7 +592,7 @@
       "constraint_family": "accuracy-first",
       "expands_to": {
         "provider": "codex",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "effort": "high",
         "mode": "standard"
       },
@@ -595,9 +600,9 @@
         "cost_basis": "medium",
         "quota_basis": "medium",
         "expected_strength": "independent_audit_style_review",
-        "evidence_confidence": "medium",
+        "evidence_confidence": "low",
         "frontier_status": "unknown_locally",
-        "basis": "ties_gpt_6_astra_on_independent_boards_at_high"
+        "basis": "tier_rule_newest_ga_sol_mixed_boards"
       },
       "evidence_refs": [
         "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
@@ -606,7 +611,9 @@
         "catalog://performance/vals-ai-terminal-bench-4-2026-10-06",
         "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
         "catalog://pricing/openai-api-2026-07",
-        "catalog://pricing/codex-credits-2026-07"
+        "catalog://pricing/codex-credits-2026-07",
+        "catalog://performance/arcprize-leaderboard-2026-11-30",
+        "catalog://performance/tbench-ai-official-2026-11-30"
       ],
       "use_when": [
         "Independent review of another agent's work",
@@ -624,7 +631,8 @@
         "Re-checked 2026-10-07: at high effort, the op's setting, GPT-6.1 Sol ties GPT-6 Astra on the independent boards that report high: AA Intelligence Index 50.2 vs 50.9 ($0.32 vs $1.73 per task) and ARC-AGI-2 91.7% vs 92.1% ($0.135 vs $0.668 per task). At max, Astra leads by 1 to 4 points on AA's per-eval rows and the Vals Index (63.1% vs 61.2%), and the two tie on tbench.ai Terminal-Bench 4.0 (58.2%). Vals Terminal-Bench 4.0, which does not state effort, has Astra at 59.6% and GPT-6.1 Sol at 55.1%. Under the pack's cost model ($100 per missed defect, no detection), the 0.4-point ARC-AGI-2 gap at high is worth $0.40 per task, which is less than Astra's $0.53 extra cost per task. GPT-6.1 Sol high is therefore the strongest evidenced different-vendor arm for its cost. Astra stays available by explicit flag.",
         "Different vendor from the Claude makers (implement.standard, implement.accuracy-first). Opus 5.5 scores higher on coding boards but would check its own vendor's work.",
         "No independent benchmark measures audit recall; a seeded-defect local eval would decide between the tied models.",
-        "GPT-6 Luna is not a candidate: it scores 13.6% to 16.4% on independent Terminal-Bench 4.0 runs."
+        "GPT-6 Luna is not a candidate: it scores 13.6% to 16.4% on independent Terminal-Bench 4.0 runs.",
+        "Moved codex/gpt-6.1-sol/high -> codex/gpt-6.2-sol/high on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -714,15 +722,18 @@
       "candidates": [
         {
           "provider": "codex",
-          "model": "gpt-6.1-sol",
+          "model": "gpt-6.2-sol",
           "effort": "high",
           "basis": "unvalidated",
           "evidence_refs": [
             "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29",
-            "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09"
+            "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
+            "catalog://performance/arcprize-leaderboard-2026-11-30",
+            "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker on the aggregate index (50.2 vs 53.6)"
+            "Weaker on the aggregate index (50.2 vs 53.6)",
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -745,7 +756,7 @@
       "constraint_family": "balanced",
       "expands_to": {
         "provider": "codex",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.2-sol",
         "effort": "medium",
         "mode": "standard"
       },
@@ -764,7 +775,9 @@
         "catalog://performance/openai-gpt-6-sol-luna-launch-curves-2026-09",
         "catalog://pricing/openai-api-2026-07",
         "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
-        "catalog://performance/anthropic-haiku5-5-digitized-2026-10"
+        "catalog://performance/anthropic-haiku5-5-digitized-2026-10",
+        "catalog://performance/arcprize-leaderboard-2026-11-30",
+        "catalog://performance/tbench-ai-official-2026-11-30"
       ],
       "use_when": [
         "UI / browser / OSWorld-style computer use",
@@ -782,7 +795,8 @@
       "known_gaps": [
         "Re-checked 2026-10-07: on AA AutomationBench (same snapshot, grade B) GPT-6.1 Sol medium scores 62.6% at $0.196 per task, against Opus 5.5 medium 61.2% ($0.638), Sonnet 5.5 medium 54.9% ($0.262), GPT-6 Luna medium 40.5% and Haiku 5.5 medium 28.6%.",
         "OSWorld still has no harness shared across vendors: Anthropic reports OSWorld 2.1 (Haiku 5.5 medium 53.3%, Sonnet 5.5 medium 66.0%) and OpenAI reports OSWorld 2.0 (GPT-6 Sol medium 54.0%). AutomationBench is workflow automation, not GUI control, so confidence stays low until a local computer-use eval runs.",
-        "Moved codex/gpt-6-astra/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16)."
+        "Moved codex/gpt-6-astra/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16).",
+        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
