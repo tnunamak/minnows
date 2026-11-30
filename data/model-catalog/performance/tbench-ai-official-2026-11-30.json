@@ -11,7 +11,7 @@
   "source_ids": [
     "tbench-official-leaderboard-2026-11-30"
   ],
-  "notes": "Official Terminal-Bench 4.0 leaderboard (tbench.ai) read 2026-11-30: 67 rows, board updated_at 2026-11-26. Each model runs in its own vendor harness (Codex for GPT, Claude Code for Claude), so rows are comparable:false between harnesses. Every stored row is max effort: the board lists GPT-6.2 Sol at max only. Cost is the total for a full run. The board's older rows have moved since the 2026-09-22 read (GPT-6 Astra max 60.3% now, 58.2% then; GPT-5.6 Sol max 38.5% now, 37.3% then), so compare only rows inside this snapshot.",
+  "notes": "Official Terminal-Bench 4.1 leaderboard (tbench.ai, dataset 4-1-0) read 2026-11-30: 67 rows, board updated_at 2026-11-26. Each model runs in its own vendor harness (Codex for GPT, Claude Code for Claude), so rows are comparable:false between harnesses. Every stored row is max effort: the board lists GPT-6.2 Sol at max only. Cost is the total for a full run. The board is now version 4.1 (it read 4.0 on 2026-10-07), and its older rows were re-scored (GPT-6 Astra max 60.3% now, 58.2% on 4.0; GPT-5.6 Sol max 38.5% now, 37.3% on 4.0). Compare only rows inside this snapshot, never with a 4.0 row from another file, AA or Vals.",
   "claims": [
     {
       "models": [
@@ -27,7 +27,7 @@
         "quality",
         "cost"
       ],
-      "statement": "Terminal-Bench 4.0 official board, max effort, Codex harness: GPT-6.2 Sol 61.5% ± 2.8 at $349 total (rank 7) vs GPT-6.1 Sol 60.9% ± 3.0 at $634; Opus 5.5 max 65.8% ± 3.1 at $4719 in Claude Code. The Sol gap (0.6 points) is inside both intervals; the full-run cost is 45 percent lower for GPT-6.2 Sol.",
+      "statement": "Terminal-Bench 4.1 official board, max effort, Codex harness: GPT-6.2 Sol 61.5% ± 2.8 at $349 total (rank 7) vs GPT-6.1 Sol 60.9% ± 3.0 at $634; Opus 5.5 max 65.8% ± 3.1 at $4719 in Claude Code. The Sol gap (0.6 points) is inside both intervals; the full-run cost is 45 percent lower for GPT-6.2 Sol.",
       "implication": "At max effort GPT-6.2 Sol ties GPT-6.1 Sol on coding-agent work at about half the run cost. The board has no low, medium or high row for GPT-6.2 Sol, so the effort the pack uses (medium, high) is not measured here. Opus 5.5 still leads by 4.2 points at max.",
       "source_id": "tbench-official-leaderboard-2026-11-30"
     }
@@ -35,7 +35,7 @@
   "scores": [
     {
       "model": "claude-opus-5-5",
-      "metric": "Terminal-Bench 4.0",
+      "metric": "Terminal-Bench 4.1",
       "score": 0.6576,
       "unit": "accuracy",
       "effort": "max",
@@ -45,10 +45,10 @@
       "evidence_grade": "B",
       "observed_at": "2026-11-30",
       "task_family": "coding",
-      "metric_id": "terminal-bench-4-0",
-      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "metric_id": "terminal-bench-4-1",
+      "comparability_group": "terminal-bench-4-1-tbench-ai-official-2026-11-30",
       "comparable": false,
-      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "snapshot_id": "tbench-ai-terminal-bench-4-1-2026-11-30",
       "cost": {
         "value": 4718.65,
         "unit": "other",
@@ -62,7 +62,7 @@
     },
     {
       "model": "gpt-6.2-sol",
-      "metric": "Terminal-Bench 4.0",
+      "metric": "Terminal-Bench 4.1",
       "score": 0.6152,
       "unit": "accuracy",
       "effort": "max",
@@ -72,10 +72,10 @@
       "evidence_grade": "B",
       "observed_at": "2026-11-30",
       "task_family": "coding",
-      "metric_id": "terminal-bench-4-0",
-      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "metric_id": "terminal-bench-4-1",
+      "comparability_group": "terminal-bench-4-1-tbench-ai-official-2026-11-30",
       "comparable": false,
-      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "snapshot_id": "tbench-ai-terminal-bench-4-1-2026-11-30",
       "cost": {
         "value": 349.16,
         "unit": "other",
@@ -89,7 +89,7 @@
     },
     {
       "model": "gpt-6.1-sol",
-      "metric": "Terminal-Bench 4.0",
+      "metric": "Terminal-Bench 4.1",
       "score": 0.6091,
       "unit": "accuracy",
       "effort": "max",
@@ -99,10 +99,10 @@
       "evidence_grade": "B",
       "observed_at": "2026-11-30",
       "task_family": "coding",
-      "metric_id": "terminal-bench-4-0",
-      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "metric_id": "terminal-bench-4-1",
+      "comparability_group": "terminal-bench-4-1-tbench-ai-official-2026-11-30",
       "comparable": false,
-      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "snapshot_id": "tbench-ai-terminal-bench-4-1-2026-11-30",
       "cost": {
         "value": 634.24,
         "unit": "other",
@@ -116,7 +116,7 @@
     },
     {
       "model": "gpt-6-astra",
-      "metric": "Terminal-Bench 4.0",
+      "metric": "Terminal-Bench 4.1",
       "score": 0.603,
       "unit": "accuracy",
       "effort": "max",
@@ -126,10 +126,10 @@
       "evidence_grade": "B",
       "observed_at": "2026-11-30",
       "task_family": "coding",
-      "metric_id": "terminal-bench-4-0",
-      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "metric_id": "terminal-bench-4-1",
+      "comparability_group": "terminal-bench-4-1-tbench-ai-official-2026-11-30",
       "comparable": false,
-      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "snapshot_id": "tbench-ai-terminal-bench-4-1-2026-11-30",
       "cost": {
         "value": 3267.18,
         "unit": "other",
@@ -143,7 +143,7 @@
     },
     {
       "model": "gpt-6.1-terra",
-      "metric": "Terminal-Bench 4.0",
+      "metric": "Terminal-Bench 4.1",
       "score": 0.5333,
       "unit": "accuracy",
       "effort": "max",
@@ -153,10 +153,10 @@
       "evidence_grade": "B",
       "observed_at": "2026-11-30",
       "task_family": "coding",
-      "metric_id": "terminal-bench-4-0",
-      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "metric_id": "terminal-bench-4-1",
+      "comparability_group": "terminal-bench-4-1-tbench-ai-official-2026-11-30",
       "comparable": false,
-      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "snapshot_id": "tbench-ai-terminal-bench-4-1-2026-11-30",
       "cost": {
         "value": 874.44,
         "unit": "other",

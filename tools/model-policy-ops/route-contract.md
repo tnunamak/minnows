@@ -514,7 +514,7 @@ has a harness match.
 
 | Op (primary) | Candidate | Basis | Reason |
 |---|---|---|---|
-| implement.quota-tight (claude-sonnet-5-5 medium) | gpt-6.2-sol medium | unvalidated | Was `task_benchmark_prior` on GPT-6.1 Sol's AA TB4 reading at medium (48.0 vs 29.8); the prior does not transfer to GPT-6.2 Sol, which no board lists yet |
+| implement.quota-tight (claude-sonnet-5-5 medium) | gpt-6.2-sol medium | unvalidated | Was `task_benchmark_prior` on GPT-6.1 Sol's AA TB4 reading at medium (48.0 vs 29.8); the prior does not transfer to GPT-6.2 Sol, which has no stored Artificial Analysis Terminal-Bench row |
 | fanout.dollar-tight (gpt-6-luna medium) | claude-sonnet-5-5 medium | task_benchmark_prior | AutomationBench at medium, 54.9 vs 40.5. This board is cited for fanout ops |
 | review.audit (gpt-6.2-sol high) | claude-opus-5-5 high | unvalidated | Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2). No audit-quality board |
 | | claude-sonnet-5-5 high | unvalidated | No comparable evidence |

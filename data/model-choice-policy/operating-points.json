@@ -117,7 +117,7 @@
         "Re-checked 2026-10-07 against same-snapshot AA rows (grade B): GPT-6.1 Sol medium scores 62.6% on AutomationBench at $0.196 per task, against Opus 5.5 medium 61.2% at $0.638 and Sonnet 5.5 medium 54.9% at $0.262. Opus leads on GDPval-AA (1586 vs 1433) at about three times the cost.",
         "No bounded code-navigation benchmark exists; AA's agentic evals are the closest proxy. Fall back to Opus 5.5 medium by explicit flags if scouts return wrong locations.",
         "Moved claude-opus-5-5/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16).",
-        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.0 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30."
+        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -351,7 +351,7 @@
           ],
           "known_gaps": [
             "Weaker: Vals TB4 55.1 vs 65.2",
-            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.0 at max (2026-11-30)."
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -426,7 +426,7 @@
           "known_gaps": [
             "The board harness is not T3, Claude Code or Codex",
             "Costs more quota than the primary",
-            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.0 at max (2026-11-30)."
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -569,7 +569,7 @@
           ],
           "known_gaps": [
             "Weaker on the aggregate index (50.2 vs 53.6)",
-            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.0 at max (2026-11-30)."
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -632,7 +632,7 @@
         "Different vendor from the Claude makers (implement.standard, implement.accuracy-first). Opus 5.5 scores higher on coding boards but would check its own vendor's work.",
         "No independent benchmark measures audit recall; a seeded-defect local eval would decide between the tied models.",
         "GPT-6 Luna is not a candidate: it scores 13.6% to 16.4% on independent Terminal-Bench 4.0 runs.",
-        "Moved codex/gpt-6.1-sol/high -> codex/gpt-6.2-sol/high on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.0 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30."
+        "Moved codex/gpt-6.1-sol/high -> codex/gpt-6.2-sol/high on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -733,7 +733,7 @@
           ],
           "known_gaps": [
             "Weaker on the aggregate index (50.2 vs 53.6)",
-            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.0 at max (2026-11-30)."
+            "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
         {
@@ -796,7 +796,7 @@
         "Re-checked 2026-10-07: on AA AutomationBench (same snapshot, grade B) GPT-6.1 Sol medium scores 62.6% at $0.196 per task, against Opus 5.5 medium 61.2% ($0.638), Sonnet 5.5 medium 54.9% ($0.262), GPT-6 Luna medium 40.5% and Haiku 5.5 medium 28.6%.",
         "OSWorld still has no harness shared across vendors: Anthropic reports OSWorld 2.1 (Haiku 5.5 medium 53.3%, Sonnet 5.5 medium 66.0%) and OpenAI reports OSWorld 2.0 (GPT-6 Sol medium 54.0%). AutomationBench is workflow automation, not GUI control, so confidence stays low until a local computer-use eval runs.",
         "Moved codex/gpt-6-astra/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16).",
-        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.0 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30."
+        "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
