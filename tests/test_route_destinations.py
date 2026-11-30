@@ -650,7 +650,7 @@ def test_partly_unknown_maker_still_needs_the_destination_judgment(world, tmp_pa
 
 
 def test_all_known_maker_runs_keep_the_destination_without_a_judgment_reason(world, tmp_path):
-    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.1-sol', {'reasoningEffort': 'medium'}))
+    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.2-sol', {'reasoningEffort': 'medium'}))
     out = route(world, vendor_world(world, tmp_path, 'other-vendor'), '--purpose', 'review', '--inputs', 'github', '--maker', 'mk')
     assert out['destination'] == 'worker' and 'destination_independence_unknown' not in reason_map(out)
     out = route(world, vendor_world(world, tmp_path, 'codex'), '--purpose', 'review', '--inputs', 'github', '--maker', 'mk')
@@ -1012,12 +1012,12 @@ def test_sensitive_and_parent_skip_never_bypass(typed_world, tmp_path, flags, ke
 
 
 def test_vendor_independence_is_not_assumed_for_a_typed_worker(typed_world, tmp_path):
-    out = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.1-sol')
+    out = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.2-sol')
     assert out['destination'] == 'typed' and 'vendor' not in {k: v for k, v in out['destination_offer'].items() if v}
     assert 'destination_independence_unknown' in [r['code'] for r in out['routing']['judgment_reasons']] and out['routing']['judgment_required'] is True
-    same = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.1-sol', vendor='codex')
+    same = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.2-sol', vendor='codex')
     assert 'destination' not in same and dest(same)['considered'][0]['state'] == 'declined_by_independence'
-    other = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.1-sol', vendor='someone-else')
+    other = typed_route(typed_world, tmp_path, '--inputs', 'github', '--maker-model', 'codex:gpt-6.2-sol', vendor='someone-else')
     assert other['destination'] == 'typed' and 'destination_independence_unknown' not in [r['code'] for r in other['routing']['judgment_reasons']]
 
 

@@ -2,6 +2,15 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.19 — 2026-11-30
+
+- Added OpenAI GPT-6.2 Sol (`gpt-6.2-sol`, tier `sol`, status `ga`, released 2026-11-17 per OpenAI's launch article). API price is $2.00 input, $0.10 cached input, $2.50 cache write (30 minutes) and $10.00 output per M tokens, and the Codex credit rate is 50 / 2.5 / 250 per M tokens; both are identical to GPT-6.1 Sol. Rows are in `pricing/openai-api-2026-07.json` and `pricing/codex-credits-2026-07.json`, each ahead of the GPT-6.1 Sol rule.
+- The Codex effort surface is recorded from the local Codex model cache (codex-cli 0.172.0): default `low`, levels `low` to `ultra`, and one low-effort `codex exec` call completed. The API effort surface is provisional: the model page says only that effort `none` is rejected, so the valid levels and default are copied from GPT-6.1 Sol and marked unverified.
+- GPT-6.1 Sol stays `ga`. The model page and the Codex catalog (labelled "Previous generation") still list it, so it is not retired as of 2026-11-30. A request to treat it as retired was not confirmed by either source.
+- Board readings for GPT-6.2 Sol (2026-11-30, same-snapshot against GPT-6.1 Sol): ARC-AGI-2 is lower at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%) at about equal cost per task; ARC-AGI-3 is higher (high 31.1% vs 26.7%, max 54.9% vs 52.7%); official Terminal-Bench 4.0 at max, the only effort listed, is a tie (61.5% vs 60.9%, run cost $349 vs $634). New files: `performance/arcprize-leaderboard-2026-11-30.json`, `performance/tbench-ai-official-2026-11-30.json`. OpenAI's own claim (smarter and more efficient) is recorded as a vendor claim; its charts were not read. Artificial Analysis, Vals and Epoch were not read.
+- Freshness: the Terminal-Bench, SEAL SWE-Bench Pro and ARC Prize snapshots had passed the 45-day limit on 2026-11-27, which failed the Release run on main. These re-reads clear it. `performance/seal-swebench-pro-board-coverage-2026-11-30.json` records that the SEAL board still shows the GPT-5.4 and Opus 4.6 era and has no GPT-6.x row.
+- Not added: GPT-6.2 Astra ($8 / $0.40 / $40 per M tokens on the pricing page), because no operating point uses the Astra tier.
+
 ## v0.5.18 — 2026-11-26
 
 - Pricing re-read at the vendor pages (`2026-11-26`): Anthropic (112 figures, none changed), OpenAI API, Codex credit rate card and xAI. New models at the sources (Claude Fable 5.2 and Mythos 5.2, GPT-6.2 and others) are listed in the PR and not added.

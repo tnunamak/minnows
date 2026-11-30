@@ -1,0 +1,177 @@
+{
+  "$schema": "schemas/performance-v1.schema.json",
+  "id": "tbench-ai-official-2026-11-30",
+  "schema_version": 1,
+  "kind": "performance",
+  "provider": "other",
+  "retrieved_at": "2026-11-30",
+  "source_urls": [
+    "https://www.tbench.ai/leaderboard"
+  ],
+  "source_ids": [
+    "tbench-official-leaderboard-2026-11-30"
+  ],
+  "notes": "Official Terminal-Bench 4.0 leaderboard (tbench.ai) read 2026-11-30: 67 rows, board updated_at 2026-11-26. Each model runs in its own vendor harness (Codex for GPT, Claude Code for Claude), so rows are comparable:false between harnesses. Every stored row is max effort: the board lists GPT-6.2 Sol at max only. Cost is the total for a full run. The board's older rows have moved since the 2026-09-22 read (GPT-6 Astra max 60.3% now, 58.2% then; GPT-5.6 Sol max 38.5% now, 37.3% then), so compare only rows inside this snapshot.",
+  "claims": [
+    {
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.1-sol",
+        "claude-opus-5-5"
+      ],
+      "task_families": [
+        "coding",
+        "agentic"
+      ],
+      "axes": [
+        "quality",
+        "cost"
+      ],
+      "statement": "Terminal-Bench 4.0 official board, max effort, Codex harness: GPT-6.2 Sol 61.5% ± 2.8 at $349 total (rank 7) vs GPT-6.1 Sol 60.9% ± 3.0 at $634; Opus 5.5 max 65.8% ± 3.1 at $4719 in Claude Code. The Sol gap (0.6 points) is inside both intervals; the full-run cost is 45 percent lower for GPT-6.2 Sol.",
+      "implication": "At max effort GPT-6.2 Sol ties GPT-6.1 Sol on coding-agent work at about half the run cost. The board has no low, medium or high row for GPT-6.2 Sol, so the effort the pack uses (medium, high) is not measured here. Opus 5.5 still leads by 4.2 points at max.",
+      "source_id": "tbench-official-leaderboard-2026-11-30"
+    }
+  ],
+  "scores": [
+    {
+      "model": "claude-opus-5-5",
+      "metric": "Terminal-Bench 4.0",
+      "score": 0.6576,
+      "unit": "accuracy",
+      "effort": "max",
+      "harness": "claude-code",
+      "source_id": "tbench-official-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "coding",
+      "metric_id": "terminal-bench-4-0",
+      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "cost": {
+        "value": 4718.65,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Rank 2. Row 'Opus 5.5 (max)' / agent 'Claude Code' / 65.8% ± 3.1% / run date 2026-09-22. Cost is the total for the full 330-trial run, not per task.",
+      "effort_verbatim": "max",
+      "ci_lo": 0.6265,
+      "ci_hi": 0.6887,
+      "n": 330
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "Terminal-Bench 4.0",
+      "score": 0.6152,
+      "unit": "accuracy",
+      "effort": "max",
+      "harness": "codex",
+      "source_id": "tbench-official-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "coding",
+      "metric_id": "terminal-bench-4-0",
+      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "cost": {
+        "value": 349.16,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Rank 7. Row 'GPT-6.2 Sol (max)' / agent 'Codex' / 61.5% ± 2.8% / run date 2026-11-17. Cost is the total for the full 330-trial run, not per task.",
+      "effort_verbatim": "max",
+      "ci_lo": 0.5877,
+      "ci_hi": 0.6427,
+      "n": 330
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "Terminal-Bench 4.0",
+      "score": 0.6091,
+      "unit": "accuracy",
+      "effort": "max",
+      "harness": "codex",
+      "source_id": "tbench-official-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "coding",
+      "metric_id": "terminal-bench-4-0",
+      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "cost": {
+        "value": 634.24,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Rank 9. Row 'GPT-6.1 Sol (max)' / agent 'Codex' / 60.9% ± 3.0% / run date 2026-09-29. Cost is the total for the full 330-trial run, not per task.",
+      "effort_verbatim": "max",
+      "ci_lo": 0.5794,
+      "ci_hi": 0.6388,
+      "n": 330
+    },
+    {
+      "model": "gpt-6-astra",
+      "metric": "Terminal-Bench 4.0",
+      "score": 0.603,
+      "unit": "accuracy",
+      "effort": "max",
+      "harness": "codex",
+      "source_id": "tbench-official-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "coding",
+      "metric_id": "terminal-bench-4-0",
+      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "cost": {
+        "value": 3267.18,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Rank 10. Row 'GPT-6 Astra (max)' / agent 'Codex' / 60.3% ± 2.8% / run date 2026-09-03. Cost is the total for the full 330-trial run, not per task.",
+      "effort_verbatim": "max",
+      "ci_lo": 0.5748,
+      "ci_hi": 0.6312,
+      "n": 330
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "metric": "Terminal-Bench 4.0",
+      "score": 0.5333,
+      "unit": "accuracy",
+      "effort": "max",
+      "harness": "codex",
+      "source_id": "tbench-official-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "coding",
+      "metric_id": "terminal-bench-4-0",
+      "comparability_group": "terminal-bench-4-0-tbench-ai-official-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "tbench-ai-terminal-bench-4-0-2026-11-30",
+      "cost": {
+        "value": 874.44,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Rank 21. Row 'GPT-6.1 Terra (max)' / agent 'Codex' / 53.3% ± 3.1% / run date 2026-10-26. Cost is the total for the full 330-trial run, not per task.",
+      "effort_verbatim": "max",
+      "ci_lo": 0.5024,
+      "ci_hi": 0.5642,
+      "n": 330
+    }
+  ],
+  "missing": [
+    "No GPT-6.2 Sol row at low, medium, high or xhigh effort on the official board.",
+    "Per-task results and trajectories were not ingested.",
+    "GPT-6.2 Astra max (62.1%) is on the board but not stored: the catalog has no GPT-6.2 Astra model."
+  ]
+}

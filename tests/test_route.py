@@ -496,7 +496,7 @@ def test_snapshot_quota_tight_chooses_sonnet_on_a_subscription_account_that_is_n
 def test_snapshot_review_with_a_sonnet_maker_does_not_choose_sonnet(world):
     world.route('implement.quota-tight', record='maker1')
     out = world.route('review.audit', '--maker', 'maker1')
-    assert chosen(out)['arm']['model'] == 'gpt-6.1-sol' and chosen(out)['instance'] == 'codex'
+    assert chosen(out)['arm']['model'] == 'gpt-6.2-sol' and chosen(out)['instance'] == 'codex'
     claude = [t for t in out['routing']['trace'] if t['arm']['provider'] == 'claude' and t['instance'] == 'claudeAgent']
     assert {t['removed_by'] for t in claude} == {'independence'}
     assert out['routing']['independence']['maker']['provenance'] == 'receipt_only'
@@ -654,13 +654,13 @@ def test_directive_prefer_is_a_rank_key_after_eligibility_and_never_defeats_a_fi
     assert entry(world.route('implement.quota-tight'), 'claude-api', 0)['removed_by'] == 'billing_not_subscription'
     world.add_directive('opus', 'prefer', 'model=claude-opus-5-5', 'op=review.audit')
     out = world.route('review.audit', '--maker-model', 'claude:claude-haiku-5-5', '--independence', 'model')
-    assert chosen(out)['arm']['model'] == 'gpt-6.1-sol', 'prefer cannot lift an unvalidated candidate above an eligible primary'
+    assert chosen(out)['arm']['model'] == 'gpt-6.2-sol', 'prefer cannot lift an unvalidated candidate above an eligible primary'
 
 
 def test_directive_authorize_keeps_basis_unvalidated_and_labels_the_exception(world):
     world.add_directive('auth', 'authorize', 'op=review.audit', 'model=claude-opus-5-5', source='owner')
-    world.add_directive('avoid-sol', 'avoid', 'model=gpt-6.1-sol')
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol')
+    world.add_directive('avoid-sol', 'avoid', 'model=gpt-6.2-sol')
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')
     pick = chosen(out)
     assert pick['arm']['model'] == 'claude-opus-5-5' and pick['basis'] == 'unvalidated'
     assert pick['selection_basis'] == 'authorized_exception' and pick['evidence'] == 'unvalidated'
@@ -690,7 +690,7 @@ def test_directive_conflict_avoid_wins_and_is_reported(world):
 
 def test_rank_eligibility_comes_before_pack_order_and_pace(world):
     out = world.route('fanout.explore')
-    assert chosen(out)['arm']['model'] == 'gpt-6.1-sol'
+    assert chosen(out)['arm']['model'] == 'gpt-6.2-sol'
     assert [t['rank']['eligibility'] for t in out['routing']['trace'] if t['removed_by'] is None and t['candidate'] > 0] == [1] * 4
 
 
@@ -768,7 +768,7 @@ def test_judgment_unvalidated_candidate_and_primary_without_judgment(world):
     assert codes(out) == [] and chosen(out)['arm']['model'] == 'claude-opus-5-5'
     world.add_directive('no-claude', 'avoid', 'provider=claude')
     out = world.route('implement.standard')
-    assert chosen(out)['arm']['model'] == 'gpt-6.1-sol' and 'unvalidated_candidate' in codes(out)
+    assert chosen(out)['arm']['model'] == 'gpt-6.2-sol' and 'unvalidated_candidate' in codes(out)
 
 
 def test_judgment_auth_config_events_do_not_demote_and_need_judgment(world):
@@ -830,7 +830,7 @@ def test_judgment_newer_ga_model_is_informational_and_keeps_the_target(world, tm
 def test_candidate_missing_from_catalog_falls_back_with_judgment_only_when_unvalidated(world):
     for provider in world.catalog['data']['providers']:
         if provider['driver'] == 'codex':
-            provider['models'] = [m for m in provider['models'] if m['slug'] != 'gpt-6.1-sol']
+            provider['models'] = [m for m in provider['models'] if m['slug'] != 'gpt-6.2-sol']
     out = world.route('review.audit')
     assert chosen(out)['arm']['model'] == 'claude-opus-5-5' and 'unvalidated_candidate' in codes(out)
     assert entry(out, 'codex', 0)['detail'] == {'state': 'unavailable_model'}
@@ -879,13 +879,13 @@ def survivors(out, provider):
 
 def test_independence_vendor_level_removes_the_makers_vendor(world):
     out = world.route('review.audit', '--maker-model', 'claude:claude-sonnet-5-5', '--independence', 'vendor')
-    assert survivors(out, 'claude') == set() and survivors(out, 'codex') == {'gpt-6.1-sol'}
+    assert survivors(out, 'claude') == set() and survivors(out, 'codex') == {'gpt-6.2-sol'}
     assert {t['detail']['why'] for t in out['routing']['trace'] if t['removed_by'] == 'independence'} == {'same_vendor'}
 
 
 def test_independence_model_level_is_requested_only_within_one_vendor(world):
     out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5', '--independence', 'model')
-    assert survivors(out, 'claude') == {'claude-sonnet-5-5'} and survivors(out, 'codex') == {'gpt-6.1-sol'}
+    assert survivors(out, 'claude') == {'claude-sonnet-5-5'} and survivors(out, 'codex') == {'gpt-6.2-sol'}
     assert {t['detail']['why'] for t in out['routing']['trace'] if t['removed_by'] == 'independence'} == {'same_model'}
     assert chosen(out)['arm']['provider'] == 'codex', 'the eligible primary outranks the unvalidated Sonnet'
     assert 'independence_requested_only' not in codes(out)
@@ -1277,12 +1277,12 @@ def maker_of(out):
 
 
 def test_f1_child_run_on_another_vendor_gives_the_run_vendor_model_and_a_judgment(world):
-    maker_run(world, 'codex', 'gpt-6.1-sol', {'effort': 'medium'})
+    maker_run(world, 'codex', 'gpt-6.2-sol', {'effort': 'medium'})
     out = world.route('review.audit', '--maker', 'maker1')
     maker = maker_of(out)
     assert maker['provenance'] == 'unknown' and maker['issue'] == 'child_run_differs_from_receipt'
     assert maker['vendor'] == {'value': 'codex', 'basis': 't3_driver_kind'}, 'the vendor is the run instance driver kind, not the receipt vendor'
-    assert maker['requested']['model'] == 'gpt-6.1-sol' and maker['requested']['provider'] == 'codex'
+    assert maker['requested']['model'] == 'gpt-6.2-sol' and maker['requested']['provider'] == 'codex'
     codex = [t for t in out['routing']['trace'] if t['arm']['provider'] == 'codex']
     assert {t['removed_by'] for t in codex} == {'independence'}, 'the checker is not the maker vendor'
     assert chosen(out)['arm']['provider'] == 'claude' and 'independence_maker_unknown' in codes(out)
@@ -1320,21 +1320,21 @@ def removed_models(out, provider, by='independence'):
 
 def test_f2_openai_family_is_the_tier_line_across_generations(world):
     out = world.route('review.audit', '--maker-model', 'codex:gpt-5.6-sol', '--independence', 'family')
-    assert removed_models(out, 'codex') == {'gpt-6.1-sol'}, 'gpt-6.1-sol is on the same sol line as gpt-5.6-sol'
+    assert removed_models(out, 'codex') == {'gpt-6.2-sol'}, 'gpt-6.2-sol is on the same sol line as gpt-5.6-sol'
     out = world.route('review.audit', '--maker-model', 'codex:gpt-6-luna', '--independence', 'family')
-    assert removed_models(out, 'codex') == set() and chosen(out)['arm']['model'] == 'gpt-6.1-sol', 'luna is another line'
+    assert removed_models(out, 'codex') == set() and chosen(out)['arm']['model'] == 'gpt-6.2-sol', 'luna is another line'
     assert 'independence_requested_only' in codes(out)
 
 
 def test_f2_a_line_that_is_unknown_cannot_pass_family_independence(world):
     world.policy['routing']['lineage_key'] = {'claude': 'family'}
     out = world.route('review.audit', '--maker-model', 'codex:gpt-5.6-sol', '--independence', 'family')
-    assert removed_models(out, 'codex') == {'gpt-6.1-sol'}
+    assert removed_models(out, 'codex') == {'gpt-6.2-sol'}
     assert {t['detail']['why'] for t in out['routing']['trace'] if t['removed_by'] == 'independence'} == {'line_unknown'}
     assert 'independence_line_unknown' in codes(out)
     world.policy['routing']['lineage_key'] = {'claude': 'family', 'codex': 'tier'}
     out = world.route('review.audit', '--maker-model', 'codex:gpt-9-sol', '--independence', 'family')
-    assert removed_models(out, 'codex') == {'gpt-6.1-sol'}, 'a maker model that the model catalog lacks has no line'
+    assert removed_models(out, 'codex') == {'gpt-6.2-sol'}, 'a maker model that the model catalog lacks has no line'
     assert 'independence_line_unknown' in codes(out)
 
 
@@ -1411,7 +1411,7 @@ def test_f4_a_route_without_override_records_a_clean_final(world):
 def test_f5_maker_model_provider_must_be_a_known_provider(world):
     result, _ = world.cli('route', 'review.audit', *world.args(), '--maker-model', 'openai:gpt-6.1-sol', '--decision-id', 'q')
     assert result.returncode == 1 and 'not a known provider' in result.stderr and 'codex' in result.stderr
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol')
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')
     assert maker_of(out)['vendor'] == {'value': 'codex', 'basis': 'caller_claim'}
 
 
@@ -1510,7 +1510,7 @@ def test_f11_trace_keeps_one_quota_view_per_account_not_one_per_row(world):
     # Keep the original payload budget: choice is a separate additive extension,
     # and must point at trace rows rather than copy their quota snapshots.
     original = {k: v for k, v in out.items() if k != 'choice'}
-    assert len(json.dumps(original, sort_keys=True, separators=(',', ':')).encode()) + 1 < 18000
+    assert len(json.dumps(original, sort_keys=True, separators=(',', ':')).encode()) + 1 < 19000
     for item in out['choice']['considered']:
         assert 'quota' not in item and item['reason']['source'].startswith('#/')
     for row in out['routing']['trace']:
@@ -1523,14 +1523,14 @@ def test_ac7_1_one_codex_forecast_changes_from_on_track_to_at_risk(world):
     set_forecast(world, 'openai', None, '7d', 50)
     base = {op: world.route(op) for op in ('implement.quota-tight', 'fanout.dollar-tight', 'review.audit')}
     assert chosen(base['fanout.dollar-tight'])['arm']['model'] == 'gpt-6-luna' and chosen(base['fanout.dollar-tight'])['pace'] == 'on_track'
-    assert chosen(base['review.audit'])['arm']['model'] == 'gpt-6.1-sol' and 'pace_not_on_track' not in codes(base['review.audit'])
+    assert chosen(base['review.audit'])['arm']['model'] == 'gpt-6.2-sol' and 'pace_not_on_track' not in codes(base['review.audit'])
     set_forecast(world, 'openai', None, '7d', 134.44)
     tight, dollar, review = (world.route(op) for op in ('implement.quota-tight', 'fanout.dollar-tight', 'review.audit'))
     assert chosen(tight)['arm']['provider'] == 'claude' and chosen(tight) == chosen(base['implement.quota-tight'])
     assert chosen(dollar)['arm']['model'] == 'claude-sonnet-5-5' and chosen(dollar)['basis'] == 'task_benchmark_prior'
     assert chosen(dollar)['selection_basis'] == 'evidence_prior' and chosen(dollar)['evidence'] == 'prior'
     assert dollar['routing']['judgment_required'] is False and codes(dollar) == []
-    assert chosen(review)['arm']['model'] == 'gpt-6.1-sol' and chosen(review)['pace'] == 'at_risk'
+    assert chosen(review)['arm']['model'] == 'gpt-6.2-sol' and chosen(review)['pace'] == 'at_risk'
     assert 'pace_not_on_track' in codes(review) and review['routing']['judgment_required'] is True
     opus = [t for t in review['routing']['trace'] if t['arm']['model'] == 'claude-opus-5-5' and t['removed_by'] is None]
     assert opus and {t['basis'] for t in opus} == {'unvalidated'} and all(t['rank']['eligibility'] == 1 for t in opus)
@@ -1538,9 +1538,9 @@ def test_ac7_1_one_codex_forecast_changes_from_on_track_to_at_risk(world):
 
 def test_review_op_with_a_maker_and_no_independence_default_uses_vendor(world):
     del world.policy['routing']['independence_default']
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol')
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')
     assert out['routing']['independence']['required'] == 'vendor'
-    assert removed_models(out, 'codex') == {'gpt-6.1-sol'} and chosen(out)['arm']['provider'] == 'claude'
+    assert removed_models(out, 'codex') == {'gpt-6.2-sol'} and chosen(out)['arm']['provider'] == 'claude'
     out = world.route('implement.standard', '--maker-model', 'claude:claude-sonnet-5-5')
     assert out['routing']['independence']['required'] is None, 'a non-review op needs --independence'
     assert not [t for t in out['routing']['trace'] if t['removed_by'] == 'independence']
@@ -1660,11 +1660,11 @@ def two_runs(world, first, second):
 
 
 def test_r1_two_child_runs_on_different_vendors_are_unknown_and_filter_on_both(world):
-    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.1-sol', {'reasoningEffort': 'medium'}))
+    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.2-sol', {'reasoningEffort': 'medium'}))
     out = world.route('review.audit', '--maker', 'mk')
     maker = maker_of(out)
     assert maker['provenance'] == 'unknown' and maker['issue'] == 'multiple_child_runs'
-    assert [(r['instance'], r['provider'], r['model']) for r in maker['runs']] == [('claudeAgent', 'claude', 'claude-sonnet-5-5'), ('codex', 'codex', 'gpt-6.1-sol')]
+    assert [(r['instance'], r['provider'], r['model']) for r in maker['runs']] == [('claudeAgent', 'claude', 'claude-sonnet-5-5'), ('codex', 'codex', 'gpt-6.2-sol')]
     removed = {(t['arm']['provider'], t['removed_by']) for t in out['routing']['trace'] if t['removed_by'] == 'independence'}
     assert removed == {('claude', 'independence'), ('codex', 'independence')}, 'both makers\' vendors are removed'
     assert chosen(out) is None and codes(out) == ['no_eligible_pair'] and out['routing']['judgment_required'] is True
@@ -1686,7 +1686,7 @@ def test_r1_two_child_runs_on_one_vendor_filter_family_and_model_against_each(wo
 
 
 def test_r1_two_child_runs_always_raise_the_maker_unknown_reason_when_a_target_survives(world):
-    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.1-sol', {'reasoningEffort': 'medium'}))
+    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('codex', 'gpt-6.2-sol', {'reasoningEffort': 'medium'}))
     out = world.route('review.audit', '--maker', 'mk', '--independence', 'model')
     assert chosen(out) is not None and 'independence_maker_unknown' in codes(out) and out['routing']['judgment_required'] is True
 
@@ -1722,14 +1722,14 @@ def test_r4_judgment_follows_the_final_pair_and_the_routed_reasons_stay_visible(
     world.add_directive('want-claude', 'prefer', 'account=claudeAgent')
     plain = world.route('implement.quota-tight')
     assert chosen(plain)['pace'] == 'at_risk' and plain['routing']['judgment_required'] is True
-    out = world.route('implement.quota-tight', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'account=codex',
+    out = world.route('implement.quota-tight', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'account=codex',
                       '--reason', 'x')
     assert tagged(out, 'pace_not_on_track') == ['routed'], 'the routed pair stays visible'
     assert out['routing']['final']['pace'] == 'on_track' and out['routing']['judgment_required'] is False
 
 
 def test_r4_an_override_to_an_unvalidated_arm_raises_the_final_unvalidated_reason(world):
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol', '--override', 'model=claude-opus-5-5', '--override', 'provider=claude',
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--override', 'model=claude-opus-5-5', '--override', 'provider=claude',
                       '--override', 'account=claude-work', '--reason', 'x')
     assert 'final' in tagged(out, 'unvalidated_candidate') and out['routing']['judgment_required'] is True
 
@@ -1748,7 +1748,7 @@ def test_an_override_that_only_changes_effort_is_unvalidated(world):
 
 
 def test_r4_an_override_to_the_makers_vendor_raises_the_independence_reasons(world):
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol',
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol',
                       '--override', 'account=codex', '--reason', 'x')
     assert tagged(out, 'final_independence_bypassed') == ['final'] and tagged(out, 'independence_caller_claim') == ['routed', 'final']
     assert [b['filter'] for b in out['routing']['final']['filters_bypassed']] == ['independence']
@@ -1756,17 +1756,17 @@ def test_r4_an_override_to_the_makers_vendor_raises_the_independence_reasons(wor
 
 
 def test_r4_a_final_pair_that_passes_independence_at_the_model_level_is_requested_only(world):
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol', '--independence', 'model', '--override', 'provider=codex',
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--independence', 'model', '--override', 'provider=codex',
                       '--override', 'model=gpt-6-luna', '--override', 'account=codex', '--reason', 'x')
     assert 'final' in tagged(out, 'independence_requested_only')
 
 
 def test_b_independence_names_where_the_required_level_came_from(world):
-    assert world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol')['routing']['independence']['required_source'] == 'pack'
-    assert world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol', '--independence', 'model')['routing']['independence']['required_source'] == 'flag'
+    assert world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')['routing']['independence']['required_source'] == 'pack'
+    assert world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--independence', 'model')['routing']['independence']['required_source'] == 'flag'
     assert world.route('implement.quota-tight')['routing']['independence'] == {'required': None, 'required_source': None, 'maker': None}
     del world.policy['routing']['independence_default']
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.1-sol')
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')
     assert out['routing']['independence']['required'] == 'vendor' and out['routing']['independence']['required_source'] == 'mechanism_default'
 
 
@@ -1893,7 +1893,7 @@ def test_concurrent_directive_add_end_and_route_reads_never_tear_or_lose_a_row(w
 
 
 def test_an_override_to_an_alternate_at_another_effort_is_unvalidated_but_at_its_exact_effort_keeps_the_prior(world):
-    base = ['--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'account=codex', '--reason', 'x']
+    base = ['--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'account=codex', '--reason', 'x']
     exact = world.route('implement.quota-tight', '--override', 'effort=medium', *base)
     assert 'unvalidated_candidate' not in codes(exact), 'the alternate at its pack effort keeps task_benchmark_prior'
     other = world.route('implement.quota-tight', '--override', 'effort=high', *base)

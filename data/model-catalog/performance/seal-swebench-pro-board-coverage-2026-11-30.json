@@ -1,0 +1,35 @@
+{
+  "$schema": "schemas/performance-v1.schema.json",
+  "id": "seal-swebench-pro-board-coverage-2026-11-30",
+  "schema_version": 1,
+  "kind": "performance",
+  "provider": "other",
+  "retrieved_at": "2026-11-30",
+  "source_urls": [
+    "https://labs.scale.com/leaderboard/swe_bench_pro_public"
+  ],
+  "source_ids": [
+    "seal-swebench-pro-2026-11-30"
+  ],
+  "notes": "Coverage re-read of the Scale SEAL SWE-Bench Pro public leaderboard on 2026-11-30. This file states no model score. The board still shows the GPT-5.4 and Opus 4.6 era; it has no row for GPT-6.2 Sol, GPT-6.1 Sol or any other 2026-09 or later model. Provisional absence: recheck on or after 2026-12-14.",
+  "claims": [
+    {
+      "models": [
+        "gpt-6.2-sol"
+      ],
+      "task_families": [
+        "coding"
+      ],
+      "axes": [
+        "quality"
+      ],
+      "statement": "Scale SEAL SWE-Bench Pro public: ABSENT. The page (retrieved 2026-11-30) names no GPT-6.x model; the newest models it names are GPT-5.4, Claude Opus 4.6 and Gemini 3.1 Pro.",
+      "implication": "No SWE-Bench Pro reading for GPT-6.2 Sol.",
+      "source_id": "seal-swebench-pro-2026-11-30"
+    }
+  ],
+  "scores": [],
+  "missing": [
+    "The client-rendered score table was not parsed; absence is read from the static page text only."
+  ]
+}

@@ -21,7 +21,7 @@
   "implement.quota-tight": [
    {
     "provider": "codex",
-    "model": "gpt-6.1-sol",
+    "model": "gpt-6.2-sol",
     "effort": "medium",
     "basis": "task_benchmark_prior",
     "evidence_refs": [
@@ -93,7 +93,7 @@
   "implement.standard": [
    {
     "provider": "codex",
-    "model": "gpt-6.1-sol",
+    "model": "gpt-6.2-sol",
     "effort": "medium",
     "basis": "unvalidated",
     "evidence_refs": [
@@ -182,7 +182,7 @@
   "advisor.deep": [
    {
     "provider": "codex",
-    "model": "gpt-6.1-sol",
+    "model": "gpt-6.2-sol",
     "effort": "high",
     "basis": "unvalidated",
     "evidence_refs": [
@@ -197,7 +197,7 @@
   "implement.accuracy-first": [
    {
     "provider": "codex",
-    "model": "gpt-6.1-sol",
+    "model": "gpt-6.2-sol",
     "effort": "high",
     "basis": "unvalidated",
     "evidence_refs": [

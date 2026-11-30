@@ -276,7 +276,7 @@ def test_substitution_needs_a_constrained_best_pair(world):
 def test_unavailable_when_every_claude_account_is_constrained_too(world):
     world.set_claude(98)
     out = world.route('review.audit')
-    assert pick(out) == ('codex', 'gpt-6.1-sol') and block(out)['substituted'] is False
+    assert pick(out) == ('codex', 'gpt-6.2-sol') and block(out)['substituted'] is False
     reason = next(r for r in out['routing']['judgment_reasons'] if r['code'] == 'quota_substitution_unavailable')
     assert reason['applies_to'] == 'routed' and out['routing']['judgment_required'] is True
     assert reason['detail']['constrained'] == {'claude-alt': {'projected_pct': 98, 'window': '7d All'}, 'claude-work': {'projected_pct': 98, 'window': '7d All'},
@@ -585,7 +585,7 @@ def test_a_dot_eligible_review_with_github_inputs_still_goes_to_the_destination(
 
 
 def test_override_to_a_constrained_account_adds_a_final_reason(world):
-    out = world.route('review.audit', '--override', 'provider=codex', '--override', 'model=gpt-6.1-sol', '--override', 'account=codex', '--reason', 'owner call')
+    out = world.route('review.audit', '--override', 'provider=codex', '--override', 'model=gpt-6.2-sol', '--override', 'account=codex', '--reason', 'owner call')
     final = [r for r in out['routing']['judgment_reasons'] if r['code'] == 'final_account_quota_constrained']
     assert len(final) == 1 and final[0]['applies_to'] == 'final'
     assert final[0]['detail'] == {'instance': 'codex', 'projected_pct': 105.12, 'window': '7d'}
@@ -616,7 +616,7 @@ def test_replay_returns_the_stored_receipt_and_leaves_the_state_alone(world):
 def test_feature_off_without_the_pack_param_changes_nothing(world):
     world.policy['routing'].pop('quota_substitution')
     out = world.route('review.audit')
-    assert 'quota_substitution' not in out['routing'] and pick(out) == ('codex', 'gpt-6.1-sol')
+    assert 'quota_substitution' not in out['routing'] and pick(out) == ('codex', 'gpt-6.2-sol')
     assert not world.state.exists() and not world.state.with_name('quota-substitution.json.lock').exists()
     assert 'unvalidated_candidate' not in codes(out)
 

@@ -1,0 +1,746 @@
+{
+  "$schema": "schemas/performance-v1.schema.json",
+  "id": "arcprize-leaderboard-2026-11-30",
+  "schema_version": 1,
+  "kind": "performance",
+  "provider": "other",
+  "retrieved_at": "2026-11-30",
+  "source_urls": [
+    "https://arcprize.org/leaderboard"
+  ],
+  "source_ids": [
+    "arcprize-leaderboard-2026-11-30"
+  ],
+  "notes": "ARC Prize leaderboard read 2026-11-30 (embedded page JSON). Stores GPT-6.2 Sol (first reading) and a same-snapshot re-read of GPT-6.1 Sol at low, medium, high, xhigh and max on ARC-AGI-1, -2 (semi-private, cost per task) and -3 (Standard harness, total suite cost). Effort is the board's own row label. Same-snapshot rows only: the board's rows have been re-evaluated before, so do not mix with older dated files.",
+  "claims": [
+    {
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.1-sol"
+      ],
+      "task_families": [
+        "reasoning"
+      ],
+      "axes": [
+        "quality",
+        "cost",
+        "effort"
+      ],
+      "statement": "ARC Prize lists GPT-6.2 Sol (released 2026-11-17) at five efforts. Same-snapshot ARC-AGI-2 accuracy, GPT-6.2 Sol vs GPT-6.1 Sol: low 57.9% vs 76.7%; medium 82.9% vs 86.7%; high 85.8% vs 91.7%; xhigh 85.8% vs 91.7%; max 85.8% vs 94.2%. GPT-6.2 Sol is lower at every effort (by 3.8 points at medium, 5.9 at high, 8.4 at max, 18.8 at low). Cost per task is about equal (high $0.133 vs $0.135; medium $0.103 vs $0.100). ARC-AGI-1: 6.2 Sol 97.5% at high and max vs 98.5% and 96.5% for 6.1 Sol; 84.0% vs 93.5% at low.",
+      "implication": "On ARC-AGI-2, the harder public reasoning board, GPT-6.2 Sol is a regression against GPT-6.1 Sol at the efforts the policy uses (medium, high). The pack's earlier review.audit and fanout.explore evidence (ARC-AGI-2 91.7% at high) was for GPT-6.1 Sol and does not carry over.",
+      "source_id": "arcprize-leaderboard-2026-11-30"
+    },
+    {
+      "models": [
+        "gpt-6.2-sol",
+        "gpt-6.1-sol"
+      ],
+      "task_families": [
+        "agentic"
+      ],
+      "axes": [
+        "quality"
+      ],
+      "statement": "ARC-AGI-3 (Standard harness, total suite cost), GPT-6.2 Sol vs GPT-6.1 Sol: low 8.2% vs 3.9%; medium 22.1% vs 10.6%; high 31.1% vs 26.7%; xhigh 40.1% vs 39.9%; max 54.9% vs 52.7%. GPT-6.2 Sol is higher at every effort, with a total suite cost 12 to 28 percent lower at high, xhigh and max.",
+      "implication": "The newer model gains on ARC-AGI-3 and loses on ARC-AGI-2; the board does not say which transfers to the pack's ops.",
+      "source_id": "arcprize-leaderboard-2026-11-30"
+    }
+  ],
+  "scores": [
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.985,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.05925544,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.9167,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.1346867,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.2672,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 9757.61782,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.935,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.04687054,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.7667,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.08553803333333333,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.0392,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 7110.559762,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.965,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.09543634,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.9417,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.2537497833333333,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.5273,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 7632.480056,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.955,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.04992494,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.8667,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.10037736666666666,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.1057,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 7369.782166,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.985,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.07374294,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "XHigh"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.9167,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.1780897,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "XHigh"
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.3993,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 9104.425822,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "XHigh"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.975,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.05921554,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.8583,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.13255319999999998,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.3111,
+      "unit": "accuracy",
+      "effort": "high",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 8566.1911515,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "High"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.84,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.04426864,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.5792,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.07575844999999996,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.0817,
+      "unit": "accuracy",
+      "effort": "low",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 6392.8520165,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Low"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.975,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.10600663999999994,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.8583,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.2610862833333335,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.5493,
+      "unit": "accuracy",
+      "effort": "max",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 5466.2136358,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Max"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.945,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.050111240000000015,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.8292,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.10316451666666669,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.2205,
+      "unit": "accuracy",
+      "effort": "medium",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 7949.0243403,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "Medium"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-1",
+      "score": 0.97,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-1",
+      "comparability_group": "arc-agi-1-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.07874864,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "XHigh"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-2",
+      "score": 0.8583,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-2",
+      "comparability_group": "arc-agi-2-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 0.17421611666666667,
+        "unit": "usd_per_task",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set; cost is per task.",
+      "effort_verbatim": "XHigh"
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "metric": "ARC-AGI-3",
+      "score": 0.4012,
+      "unit": "accuracy",
+      "effort": "xhigh",
+      "source_id": "arcprize-leaderboard-2026-11-30",
+      "source_type": "third_party_board",
+      "evidence_grade": "B",
+      "observed_at": "2026-11-30",
+      "task_family": "reasoning",
+      "metric_id": "arc-agi-3",
+      "comparability_group": "arc-agi-3-arcprize-2026-11-30",
+      "comparable": false,
+      "snapshot_id": "arcprize-leaderboard-2026-11-30",
+      "cost": {
+        "value": 7326.4015019,
+        "unit": "other",
+        "basis": "api_usd"
+      },
+      "caveat": "Semi-private set, Standard harness; cost is total suite cost (unit other).",
+      "effort_verbatim": "XHigh"
+    }
+  ],
+  "missing": [
+    "GPT-6.2 Astra rows are on the board but not stored (no operating point uses the Astra tier).",
+    "Provider Adapter harness rows for ARC-AGI-3 were not stored.",
+    "The board states no pre-release or deployment note for these rows."
+  ]
+}
