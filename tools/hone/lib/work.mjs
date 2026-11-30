@@ -49,7 +49,7 @@ import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
 import { validatePacket, assertValidPacket } from './validate-packet.mjs';
 import { deepEqual, djb2, ensureSelfIgnoredDir, slug } from './util.mjs';
@@ -837,30 +837,58 @@ function pidAlive(pid) {
   catch (e) { return e.code === 'EPERM'; } // EPERM = exists but not ours = alive
 }
 
-export function acquireWorkLock(repoRoot, id, log) {
-  // no quality/packets → nothing to race on; loadPacket will refuse. Skipping avoids
-  // creating directories inside an arbitrary --repo path on a refusal.
+export function acquireWorkLock(repoRoot, id, log, hooks = {}) {
+  // no quality/packets → nothing to race on; loadPacket will refuse.
   if (!existsSync(join(repoRoot, 'quality', 'packets'))) return { ok: true, release: () => {} };
   const dir = join(repoRoot, 'quality', '.locks');
   const path = join(dir, `${id}.lock`);
+  const recovery = path + '.recovery';
   ensureSelfIgnoredDir(dir);
-  const take = () => writeFileSync(path, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }) + '\n', { flag: 'wx' });
+  const tag = JSON.stringify({ pid: process.pid, started: new Date().toISOString(), nonce: randomUUID() }) + '\n';
+  const take = () => writeFileSync(path, tag, { flag: 'wx' });
   const release = () => {
-    try { if (JSON.parse(readFileSync(path, 'utf8')).pid === process.pid) rmSync(path, { force: true }); }
-    catch { /* already gone or foreign — never remove another holder's lock */ }
+    try {
+      if (readFileSync(path, 'utf8') === tag) rmSync(path, { force: true });
+    } catch { /* already gone or foreign */ }
   };
-  try { take(); return { ok: true, release, path }; }
+  // Serialize publication and stale recovery. The guard is deliberately never
+  // stolen; a crash while holding it fails closed rather than risking two runs.
+  try { writeFileSync(recovery, tag, { flag: 'wx' }); }
   catch (e) {
     if (e.code !== 'EEXIST') throw e;
+    return { ok: false, reason: `packet is LOCKED while its lock is being checked (lock: ${recovery})` };
+  }
+  try {
+    try { take(); return { ok: true, release, path }; }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+    let observed;
+    try { observed = readFileSync(path, 'utf8'); }
+    catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+      try { take(); return { ok: true, release, path }; }
+      catch (e) { if (e.code !== 'EEXIST') throw e; return { ok: false, reason: `packet is LOCKED by another holder (lock: ${path})` }; }
+    }
     let holder = null;
-    try { holder = JSON.parse(readFileSync(path, 'utf8')); } catch { /* unparseable = stale */ }
-    if (Number.isInteger(holder?.pid) && pidAlive(holder.pid)) {
+    try { holder = JSON.parse(observed); } catch { /* unparseable = stale */ }
+    if (Number.isInteger(holder?.pid) && holder.pid > 0 && pidAlive(holder.pid)) {
       return { ok: false, reason: `packet is LOCKED by a live hone work process (pid ${holder.pid}, since ${holder.started ?? 'unknown'}) — concurrent execution of the same packet is refused (lock: ${path})` };
     }
-    log?.(`hone work — ${id}: breaking STALE lock (pid ${holder?.pid ?? 'unparseable'} not alive; lock: ${path})`);
+    hooks.afterObserveStale?.(path);
+    let current;
+    try { current = readFileSync(path, 'utf8'); }
+    catch (e) { if (e.code !== 'ENOENT') throw e; }
+    if (current !== observed) return { ok: false, reason: `packet is LOCKED: holder changed while checking it (lock: ${path})` };
     rmSync(path, { force: true });
-    try { take(); return { ok: true, release, path, brokeStale: true }; }
-    catch { return { ok: false, reason: `lost the race re-taking a broken stale lock: ${path}` }; }
+    try { take(); }
+    catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      return { ok: false, reason: `lost the race re-taking a broken stale lock: ${path}` };
+    }
+    try { log?.(`hone work — ${id}: breaking STALE lock (pid ${holder?.pid ?? 'unparseable'} not alive; lock: ${path})`); }
+    catch (error) { release(); throw error; }
+    return { ok: true, release, path, brokeStale: true };
+  } finally {
+    if (readFileSync(recovery, 'utf8') === tag) rmSync(recovery, { force: true });
   }
 }
 
