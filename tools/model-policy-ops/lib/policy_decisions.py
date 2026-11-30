@@ -510,8 +510,6 @@ def execute_locked(args, policy, stack):
     if args.critical_path and not route:
         raise ValueError('--critical-path applies to route only')
     skip = list(dict.fromkeys(args.skip_destination))
-    if skip and not route:
-        raise ValueError('--skip-destination applies to route only')
     if skip and not (args.reason and args.reason.strip()):
         raise ValueError('--skip-destination requires --reason')
     if route:
@@ -544,6 +542,8 @@ def execute_locked(args, policy, stack):
         # Added only when a destinations file or a skip exists, so a route without them keeps its old request shape.
         if dest_meta['state'] == 'loaded' or skip:
             request |= {'skip_destination': skip, 'destinations_sha256': dest_meta['sha256']}
+    elif skip:
+        request['skip_destination'] = skip
     old = None if simulation else find_receipt(args.receipts, decision_id)
     if old:
         replayed = replay_receipt(old, request, facts, extensions)

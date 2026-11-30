@@ -154,11 +154,13 @@ def test_parent_skip_records_reasons_and_text_and_does_not_probe(one, tmp_path):
     assert out['target'] is not None and not ran(tmp_path, 'cap')
 
 
-def test_skip_needs_a_reason_and_belongs_to_route(one):
+def test_skip_needs_a_reason_for_route_and_resolve(one):
     for skip in ('other', 'unavailable'):
         assert 'requires --reason' in failing(one, one.cfg, '--purpose', 'review', '--skip-destination', skip)
-    result, _ = one.cli('resolve', OP, *one.args(), '--skip-destination', 'other', '--reason', 'r')
-    assert result.returncode == 1 and 'route only' in result.stderr
+    result, out = one.cli('resolve', OP, *one.args(), '--skip-destination', 'other', '--reason', 'r')
+    assert result.returncode == 0, result.stderr
+    assert out['request']['skip_destination'] == ['other']
+    assert out['request']['reason'] == 'r'
     result, _ = one.cli('route', OP, *one.args(), '--skip-destination', 'bogus', '--reason', 'r')
     assert result.returncode == 2
 
