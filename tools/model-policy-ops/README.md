@@ -1117,6 +1117,13 @@ Rule, after `route` ranks the models as usual, for a purpose that a destination 
 2. **Parent skip.** `--skip-destination local-inputs|synchronous|credential|unavailable|other`
    (repeatable) means model, with source `parent` and the `--reason` text. Any use needs
    `--reason`; `other` is the catch-all. `route` only.
+
+For `resolve`, reviews, fan-out exploration, docs lookup, research, test design and
+implementation with pushed GitHub inputs prefer the eligible free worker. To pick
+the model instead, give `--skip-destination` one of `local-inputs`, `credential`,
+`interactive`, `synchronous`, or `unavailable`. An optional `--reason` is only a
+note; the named skip and automatic input/capacity declines are retained in the
+receipt. Unknown lane counts are never guessed.
 3. **Capacity.** The probe runs for each listed destination in order. When all are
    unavailable: model, reasons `["unavailable"]`, source `capacity` and `probe_reason`.
    This needs no parent reason.
