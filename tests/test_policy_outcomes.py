@@ -159,6 +159,7 @@ def test_bad_evidence_states_visible_not_counted(setup, tmp_path, git_repo):
     ({'type': 'commit', 'repo': 'relative', 'sha': 'a' * 40}, 'absolute'),
     ({'type': 'commit', 'repo': '/x', 'sha': '--output=x'}, 'hex'),
     ({'type': 'bogus'}, 'type'),
+    ({'type': []}, 'evidence needs'),
     ({'type': 'check', 'label': 'u', 'exit_code': True, 'log': '/x', 'sha256': 'a' * 64}, 'exit_code'),
 ])
 def test_malformed_evidence_refused(setup, evidence, message):
@@ -472,9 +473,62 @@ def test_hash_cap_stops_after_one_byte_past_limit(tmp_path, monkeypatch):
             consumed += len(block)
             return block
 
-    monkeypatch.setattr(outcomes_lib.os, 'fdopen', lambda fd, mode: CountingStream(original_fdopen(fd, mode)))
+    monkeypatch.setattr(outcomes_lib.os, 'fdopen', lambda fd, mode, **kwargs: CountingStream(original_fdopen(fd, mode, **kwargs)))
     assert outcomes_lib.file_hash_state(str(big), sha(big)) == 'too_large'
     assert consumed == 1025
+
+
+def test_evidence_fstat_failure_closes_descriptor(tmp_path, monkeypatch):
+    path = tmp_path / 'evidence'
+    path.write_bytes(b'ok')
+    fd = os.open(path, os.O_RDONLY)
+
+    def fail_stat(supplied_fd):
+        assert supplied_fd == fd
+        raise OSError('fixture fstat error')
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(outcomes_lib.os, 'open', lambda *_: fd)
+            patch.setattr(outcomes_lib.os, 'fstat', fail_stat)
+            ref = {'type': 'file', 'path': str(path), 'sha256': '0' * 64}
+            try:
+                entry, _ = outcomes_lib.verify_evidence(ref)
+            except OSError:
+                entry = {}
+        with pytest.raises(OSError, match='Bad file descriptor'):
+            os.fstat(fd)
+        assert entry.get('verified_state') == 'unreadable'
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def test_evidence_read_failure_is_typed(tmp_path, monkeypatch):
+    path = tmp_path / 'evidence'
+    path.write_bytes(b'ok')
+    original_fdopen = outcomes_lib.os.fdopen
+
+    class UnreadableStream:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.stream.close()
+
+        def read(self, size):
+            raise OSError('fixture read error')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outcomes_lib.os, 'fdopen', lambda *args, **kwargs: UnreadableStream(original_fdopen(*args, **kwargs)))
+        ref = {'type': 'check', 'label': 'unit', 'exit_code': 0, 'log': str(path), 'sha256': '0' * 64}
+        entry, _ = outcomes_lib.verify_evidence(ref)
+    assert entry['verified_state'] == 'unreadable'
 
 
 GOOD_CLOSE = {'kind': 'close', 'schema_version': 1, 'close_id': 'c1', 'decision_id': 'one', 'outcome': 'accepted', 'judged_by': 'parent',
@@ -494,6 +548,8 @@ def without(row, key):
     ([without(GOOD_CLOSE, 'close_id')], "missing close_id"),
     ([GOOD_CLOSE | {'kind': 'closed'}], 'kind must be'),
     ([GOOD_CLOSE | {'kind': None}], 'kind must be'),
+    ([GOOD_CLOSE | {'recorded_at': '2026-10-08T00:00:00'}], 'recorded_at must include a timezone offset'),
+    ([GOOD_CLOSE, GOOD_FOLLOWUP | {'observed_at': '2026-10-08T01:00:00'}], 'observed_at must include a timezone offset'),
     ([GOOD_CLOSE | {'schema_version': 2}], 'schema_version'),
     ([GOOD_CLOSE | {'outcome': 'great'}], 'outcome'),
     ([GOOD_CLOSE | {'close_id': 'bad id!'}], 'ID'),

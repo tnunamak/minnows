@@ -429,11 +429,12 @@ def test_duplicate_cross_task_missing_and_fork_declarations_write_nothing(ledger
     assert project(ledger)["accepted_count"] == 1
 
 
-def test_task_close_replay_omitted_flag_exact_and_supplied_change_rejected(ledger):
+def test_task_close_replay_requires_identical_task_metadata(ledger):
     put_receipt(ledger, "d1", task_link())
     original = close(ledger, "d1", "a", result=task_result())
     before = ledger[1].read_bytes()
-    assert close(ledger, "d1", "a") == original | {"replayed": True}
+    with pytest.raises(ValueError, match="changed inputs"):
+        close(ledger, "d1", "a")
     assert close(ledger, "d1", "a", result=task_result()) == original | {"replayed": True}
     with pytest.raises(ValueError, match="changed inputs"):
         close(ledger, "d1", "a", result=task_result(supersedes="different"))
