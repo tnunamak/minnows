@@ -695,21 +695,22 @@ def execute_locked(args, policy, stack):
         routing_block['destination'] = destinations.not_considered(dest_meta['state'])
     if not route:
         preferred_target = None
+        resolve_receipts = read_receipts(args.receipts) if args.relaunch_of else []
+        lineage = lambda name: destinations.chain(resolve_receipts, args.relaunch_of, name)
         if prefer_destination and dest_meta['state'] == 'loaded':
             entries = [entry for entry in dest_entries if 'target' in entry and not destinations.is_typed(entry)]
             eligible = [entry for entry in entries if destinations.eligibility(entry, args.purpose, args.op) is None]
             resolve_accounts, _ = route_inputs.read_accounts(args.accounts)
             dispatchable = [entry for entry in eligible
                             if (resolve_accounts.get(entry['target']['providerInstanceId']) or {}).get('billing') != 'metered' and
-                            destinations.dispatch_for(entry, decision_id)['root_accepted'] and
+                            destinations.dispatch_for(entry, lineage(entry['name'])[0] or decision_id)['root_accepted'] and
                             destinations.catalog_target(available, entry['target'])]
             # Preserve factual and explicit declines even if there is no catalog dispatch.
             considered = eligible if skip or (eligible and all(destinations.fact_reasons(facts, e) for e in eligible)) else dispatchable
-            rows = read_receipts(args.receipts) if args.relaunch_of else []
             block, preferred = destinations.decide(
                 considered, purpose=args.purpose, op=args.op, facts=facts, skip=skip, reason=args.reason,
                 request_id=decision_id, simulate=False,
-                lineage=lambda name: destinations.chain(rows, args.relaunch_of, name), now=at, at_monotonic=at_monotonic)
+                lineage=lineage, now=at, at_monotonic=at_monotonic)
             if not considered and eligible:
                 block['fallback'] = {'destination': eligible[0]['name'], 'reasons': ['target_not_dispatchable'], 'source': 'catalog'}
             return_value['resolve_destination'] = block
@@ -735,7 +736,11 @@ def execute_locked(args, policy, stack):
             return_value['resolve_destination'] = destinations.not_considered(dest_meta['state']) | {
                 'parent_skip': {'reasons': skip, 'note': args.reason}}
         return_value['destination_skip'] = destinations.resolve_skip(dest_entries, dest_meta, args.purpose, args.op)
-        alternative = (destinations.resolve_alternative(dest_entries, dest_meta, args.purpose, args.op, facts, decision_id, available, available_meta['state'])
+        alternatives = [entry for entry in dest_entries if not args.relaunch_of or
+                        'max_chain_failures' not in entry or lineage(entry['name'])[1] < entry['max_chain_failures']]
+        root_decision_id = lineage(dest_entries[0]['name'])[0] if args.relaunch_of and dest_entries else None
+        alternative = (destinations.resolve_alternative(alternatives, dest_meta, args.purpose, args.op, facts, decision_id,
+                                                         available, available_meta['state'], root_decision_id=root_decision_id)
                        if not prefer_destination or (not skip and available_meta['state'] == 'missing') else None)
         if alternative:
             return_value['destination_alternative'] = alternative  # advisory: no target, ranking or judgment reads it

@@ -72,6 +72,33 @@ def test_a_relaunch_keeps_the_root_token_and_two_failures_in_a_chain_pick_a_mode
     assert block['considered'] == [{'name': 'pool', 'state': 'declined_by_chain', 'chain_failures': 2}]
 
 
+def test_resolve_relaunch_checks_the_root_request_id_for_dispatch(pool, tmp_path):
+    cfg = config(tmp_path, pool_entry(tmp_path, request_id_pattern=r'root-[a-z]+'))
+    common = ['resolve', 'review.audit', *pool.args(), '--destinations', cfg, *FLAGS, *PARENT]
+    first, root = pool.cli(*common, '--record', '--decision-id', 'root-accepted')
+    assert first.returncode == 0, first.stderr
+    second, child = pool.cli(*common, '--record', '--decision-id', 'child-relaunch', '--relaunch-of', 'root-accepted',
+                             '--why', 'infra', '--reason', 'retry after runtime failure')
+    assert second.returncode == 0, second.stderr
+    assert root['target'] == TARGET
+    assert child['target'] == TARGET
+    assert child['dispatch']['root_decision_id'] == 'root-accepted'
+    assert child['dispatch']['brief_first_line'] == '[pool-decision:root-accepted]'
+
+
+def test_resolve_relaunch_does_not_reoffer_a_chain_declined_destination(pool, tmp_path):
+    cfg = config(tmp_path, pool_entry(tmp_path, max_chain_failures=1))
+    common = ['resolve', 'review.audit', *pool.args(), '--destinations', cfg, *FLAGS, *PARENT]
+    first, root = pool.cli(*common, '--record', '--decision-id', 'root-chain')
+    assert first.returncode == 0, first.stderr
+    missing_catalog = tmp_path / 'missing-catalog.json'
+    second, child = pool.cli(*common, '--available', missing_catalog, '--record', '--decision-id', 'child-chain',
+                            '--relaunch-of', 'root-chain', '--why', 'infra', '--reason', 'retry after runtime failure')
+    assert second.returncode == 0, second.stderr
+    assert 'destination_alternative' not in child
+    assert 'destination' not in child
+
+
 def test_a_model_relaunch_in_the_chain_does_not_count_as_a_destination_failure(pool):
     record(pool, 'd1')
     model = record(pool, 'm2', '--relaunch-of', 'd1', '--why', 'unavailable', '--reason', 'skip once', '--skip-destination', 'unavailable')
