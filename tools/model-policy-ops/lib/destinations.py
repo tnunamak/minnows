@@ -205,7 +205,7 @@ def dispatch_for(entry, root):
             'root_accepted': pattern is None or re.fullmatch(pattern, root) is not None}
 
 
-def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None):
+def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None, root_decision_id=None):
     """Advisory only: the first dispatchable destination `resolve` did not consult that is listed for this purpose and op and that
     the launch facts do not decline, as `route` would dispatch it. It reads no capacity, so `capacity` says `not_probed`."""
     if meta['state'] != 'loaded':
@@ -213,7 +213,7 @@ def resolve_alternative(entries, meta, purpose, op, facts, decision_id, availabl
     for entry in entries:
         if 'target' not in entry or eligibility(entry, purpose, op) is not None or fact_reasons(facts, entry):
             continue
-        dispatch = dispatch_for(entry, decision_id)
+        dispatch = dispatch_for(entry, root_decision_id or decision_id)
         if not dispatch['root_accepted']:
             continue
         name = entry['name']
