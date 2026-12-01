@@ -315,6 +315,63 @@ def test_budget_exit_in_single_row_fallback_does_not_advance_cursor(setup, tmp_p
     assert stopped['_state']['rowid'] == 0
 
 
+@pytest.mark.parametrize('fallback', [False, True])
+def test_unavailable_t3_details_does_not_advance_checkpoint(setup, tmp_path, monkeypatch, fallback):
+    db = t3_world(setup, tmp_path)
+    module = lib_module('observe')
+    state = tmp_path / 'observe.json'
+    real_read = module.read_t3_rowid_batch
+    real_collect = module.collect_t3
+
+    def read(*args, **kwargs):
+        if fallback and args[3] > 1:
+            raise ValueError('force single-row fallback')
+        return real_read(*args, **kwargs)
+
+    monkeypatch.setattr(module, 'read_t3_rowid_batch', read)
+    monkeypatch.setattr(module, 'collect_t3', lambda *_args, **_kwargs: module.result('unavailable', 'database_missing'))
+    outcome = module.incremental_t3(db, {'one'}, {}, state, time.monotonic() + 30)
+    assert outcome['state'] == 'unavailable'
+    assert outcome['reason'] == 'database_missing'
+    assert outcome['_state']['rowid'] == 0
+
+    module.save_state(state, outcome['_state'])
+    monkeypatch.setattr(module, 'collect_t3', real_collect)
+    recovered = module.incremental_t3(db, {'one'}, {}, state, time.monotonic() + 30)
+    assert any(f['fact_type'] == 't3_delegate_call' for f in recovered['observations'])
+
+
+@pytest.mark.parametrize('change', [
+    {'anchors': {'not-a-row': 'call'}},
+    {'anchors': {'9223372036854775808': 'call'}},
+    {'anchors': {'1': ['call']}},
+    {'rowid': '1'},
+])
+def test_invalid_anchor_checkpoint_recovers(setup, tmp_path, change):
+    db = t3_world(setup, tmp_path)
+    module = lib_module('observe')
+    state = tmp_path / 'observe.json'
+    initial = module.incremental_t3(db, {'one'}, {}, state, time.monotonic() + 30)
+    module.save_state(state, initial['_state'] | change)
+    recovered = module.incremental_t3(db, {'one'}, {}, state, time.monotonic() + 30)
+    assert recovered['state'] == 'ok'
+    assert recovered['incremental']['reset_reason'] == 'anchors_invalid'
+    assert recovered['_state']['rowid'] == initial['_state']['rowid']
+
+
+def test_call_index_closes_if_initialization_fails(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+    module = lib_module('observe')
+    db = Mock()
+    monkeypatch.setattr(module.sqlite3, 'connect', lambda *_args, **_kwargs: db)
+    def fail_chmod(*_args):
+        raise OSError('cannot set index mode')
+    monkeypatch.setattr(module.os, 'chmod', fail_chmod)
+    with pytest.raises(OSError, match='cannot set index mode'):
+        module.open_call_index(tmp_path / 'observe.json')
+    db.close.assert_called_once_with()
+
+
 def test_observe_lock_budget_returns_error_without_traceback(setup, tmp_path, monkeypatch):
     from types import SimpleNamespace
     module = lib_module('observe')
@@ -527,6 +584,58 @@ def test_destination_and_git_cursors_save_when_t3_has_no_state(setup, tmp_path, 
     saved = json.loads(state.read_text())
     assert saved['git_cursor'] == 'next-git'
     assert saved['destination_cursors']['destination:foo'] == {'after': 'next-request', 'batch_size': 5}
+
+
+def test_source_exceptions_preserve_saved_cursors(setup, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    module = lib_module('observe')
+    state = tmp_path / 'observe.json'
+    before = {'git_cursor': 'old-git', 'destination_cursors': {'destination:foo': {'after': 'old-request', 'batch_size': 5}}}
+    module.save_state(state, before)
+    monkeypatch.setattr(module.store, 'decision_sources', lambda *_: {'git': {'one'}, 'destination:foo': {'request'}})
+    monkeypatch.setattr(module.destination_store, 'read_destinations', lambda _: ([], {}))
+    def fail(*_args, **_kwargs):
+        raise OSError('fixture source failed')
+    monkeypatch.setattr(module, 'collect_destination', fail)
+    monkeypatch.setattr(module, 'collect_git', fail)
+    args = SimpleNamespace(git_window_days=14, since=None, receipts=setup[3], outcomes=paths(setup)[0],
+                           destinations=None, observations=tmp_path / 'ledger.jsonl', observe_state=state, db=None)
+    returned = module.execute(args)
+    assert all(returned['sources'][src]['state'] == 'error' for src in ('git', 'destination:foo'))
+    after = json.loads(state.read_text())
+    assert {key: after.get(key) for key in before} == before
+
+
+@pytest.mark.parametrize('checkpoint_visible', [False, True])
+def test_retry_after_failed_checkpoint_returns_already_appended_run(setup, tmp_path, monkeypatch, checkpoint_visible):
+    from types import SimpleNamespace
+    module = lib_module('observe')
+    state = tmp_path / 'observe.json'
+    args = SimpleNamespace(git_window_days=14, since=None, receipts=setup[3], outcomes=paths(setup)[0],
+                           destinations=tmp_path / 'destinations.json', observations=tmp_path / 'ledger.jsonl', observe_state=state, db=None)
+    real_save = module.save_state
+    def fail_checkpoint(path, value):
+        if path == state:
+            if checkpoint_visible:
+                real_save(path, value)
+            raise OSError('fixture state save failed after append')
+        return real_save(path, value)
+    monkeypatch.setattr(module, 'save_state', fail_checkpoint)
+    with pytest.raises(OSError, match='fixture state save failed'):
+        module.execute(args)
+    ledger_before = args.observations.read_bytes()
+    expected = json.loads(ledger_before.splitlines()[-1])
+    monkeypatch.setattr(module, 'save_state', real_save)
+    def refuse_recollection(*_args, **_kwargs):
+        raise AssertionError('retry must reuse the recorded run')
+    with monkeypatch.context() as retry:
+        retry.setattr(module, 'incremental_t3', refuse_recollection)
+        returned = module.execute(args)
+    assert returned['run_id'] == expected['run_id']
+    assert returned['sources'] == expected['sources']
+    assert args.observations.read_bytes() == ledger_before
+    assert json.loads(state.read_text())['ledger']['last_run_id'] == expected['run_id']
+    assert module.execute(args)['run_id'] != expected['run_id']
 
 
 def test_ledger_prefix_validation_accepts_appends_and_rejects_edits(tmp_path):
@@ -1232,6 +1341,19 @@ NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 def days(n):
     return NOW - timedelta(days=n)
+
+
+def test_git_window_finds_ancestors_behind_backdated_descendant(tmp_path):
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    git(repo, 'init', '-q', '-b', 'main')
+    baseline = commit(repo, ['a.txt'], 'baseline', days(10))
+    in_window = commit(repo, ['a.txt'], f'This reverts commit {baseline}.', days(5))
+    commit(repo, ['b.txt'], 'backdated descendant', days(12))
+    module = lib_module('observe')
+    later, _ = module.later_commits(repo, baseline, days(10), NOW)
+    assert [(sha, files) for sha, _, files in later] == [(in_window, {'a.txt'})]
+    assert [sha for sha, _ in module.reverting_commits(repo, baseline, days(10), NOW)] == [in_window]
 
 
 @pytest.fixture
