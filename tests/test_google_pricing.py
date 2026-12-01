@@ -18,7 +18,7 @@ class PricingMatchTest(unittest.TestCase):
 
 
 class Gemini4ArgonPricingTest(unittest.TestCase):
-    def test_argon_ids_resolve_before_the_family_default_and_carry_the_intro_window(self):
+    def test_argon_ids_resolve_before_the_family_default_and_use_standard_rates_after_intro(self):
         doc = json.loads((ROOT / 'data/model-catalog/pricing/google-api-2026-07.json').read_text())
         def resolve(identifier):
             return next(rule["model"] for rule in doc["match"] if rule["pattern"] in identifier)
@@ -33,10 +33,9 @@ class Gemini4ArgonPricingTest(unittest.TestCase):
             with self.subTest(identifier=identifier):
                 self.assertNotEqual(resolve(identifier), 'gemini-4-argon')
         row = doc["models"]["gemini-4-argon"]
-        self.assertEqual((row["fresh_input_per_m"], row["cache_read_per_m"], row["output_per_m"]), (2.0, 0.1, 10.0))
-        self.assertEqual(row["valid_until"], "2026-11-30")
-        self.assertEqual(row["post_valid_until"]["fresh_input_per_m"], 4.0)
-        self.assertEqual(row["post_valid_until"]["output_per_m"], 20.0)
+        self.assertEqual((row["fresh_input_per_m"], row["cache_read_per_m"], row["output_per_m"]), (4.0, 0.2, 20.0))
+        self.assertNotIn("valid_until", row)
+        self.assertNotIn("post_valid_until", row)
 
 
 if __name__ == "__main__":
