@@ -22,7 +22,7 @@ from test_route_destinations import capacity, config, entry
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / 'tools' / 'model-policy-ops' / 'lib'))
-from normal_free_routes import check_normal_free_routes  # noqa: E402
+from normal_free_routes import EVIDENCE_FUTURE, check_normal_free_routes, refusal  # noqa: E402
 
 OP = 'implement.oracle-bounded'
 PUBLIC = ('--data-classification', 'public')
@@ -362,6 +362,19 @@ def load_validator():
 
 
 BASE_ROUTE = json.loads((REPO / 'data/model-choice-policy/operating-points.json').read_text())['free_routes'][0]
+
+
+def test_shipped_public_only_free_routes_stay_paused_until_the_launch_gate():
+    policy = json.loads((REPO / 'data/model-choice-policy/operating-points.json').read_text())
+    public_routes = [route for route in policy['free_routes']
+                     if route['data_policy']['classification_required'] == 'public']
+    assert {route['model'] for route in public_routes} == {
+        'opencode/deepseek-v4.1-flash-free', 'opencode-go/glm-5.3'}
+    for route in public_routes:
+        result = refusal(route, 'implement.oracle-bounded', 'oracle', 'high',
+                         datetime.fromisoformat('2026-12-01T00:00:00+00:00'))
+        assert route['status'].endswith('_2099-01-01')
+        assert result == EVIDENCE_FUTURE
 
 
 def changed_route(change):
