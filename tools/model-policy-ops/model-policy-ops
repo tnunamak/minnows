@@ -353,7 +353,7 @@ def arm_text(arm, account=None):
 def line_reason(result: dict) -> str:
     """One short sentence: what was chosen and why, and why a destination was not used. Print only."""
     routing = result.get("routing") or {}
-    block = routing.get("destination") or {}
+    block = routing.get("destination") or result.get("resolve_destination") or {}
     if result.get("historical_non_actionable") is True:
         return "historical typed destination; re-route for current evidence; do not dispatch"
     if result.get("destination") and result["destination"] != "model":

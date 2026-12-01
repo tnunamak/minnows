@@ -1142,8 +1142,9 @@ Rule, after `route` ranks the models as usual, for a purpose that a destination 
    `--reason`; `other` is the catch-all. `route` only.
 
 For `resolve`, reviews, fan-out exploration, docs lookup, research, test design and
-implementation with pushed GitHub inputs prefer the eligible free worker. To pick
-the model instead, give `--skip-destination` one of `local-inputs`, `credential`,
+implementation prefer the eligible free worker when the caller confirms `--inputs github`.
+Without input provenance, the receipt records `destination_inputs_unknown` and keeps the model.
+To pick the model instead, give `--skip-destination` one of `local-inputs`, `credential`,
 `interactive`, `synchronous`, or `unavailable`. An optional `--reason` is only a
 note; the named skip and automatic input/capacity declines are retained in the
 receipt. Unknown lane counts are never guessed.
@@ -1207,7 +1208,8 @@ the driver kind and the model, and both the instance and the model can run a chi
 - `dispatch`: `{clientRequestId, mode: "async", brief_first_line, root_decision_id}`.
   Call `delegate_task` with `target`, `clientRequestId` and `mode` as given, and make
   `brief_first_line` the task's first line. The root is the first decision of the relaunch
-  chain, so a relaunch keeps the same line and the destination keeps one request.
+  chain and is checked against the destination's request ID pattern. A relaunch keeps the
+  root token in the brief and uses its new decision ID as the T3 `clientRequestId`.
 
 Every other `target` stays cleared (the model fallback is never dispatchable here), and
 `destination_offer` stays, for hand submission. `routing.destination.target_state` is
@@ -1287,10 +1289,9 @@ crash. The selected request itself is unmeasured and no precise task cost is cla
 destination whose `purposes` or `op_scope` exclude the request: `{name, reason: purpose_not_listed|purpose_unknown|op_not_in_scope, purpose}`. It is
 present even when another destination is chosen. When an earlier destination is chosen, each later eligible one is in
 `considered` with state `not_probed_earlier_chosen` (it is not probed). When no config was read, `routing.destination`
-is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. `resolve` never consults a destination;
-its receipt always has `destination_skip` `{reason: "explicit_resolution", destinations: [{name, listed_for_purpose}]}`,
-or `{reason, destinations_state: missing|unreadable}` when no config was read. A bad or unreadable file never blocks
-resolve. `choice.considered` repeats each of these as a `destination` row with the reason code.
+is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. `resolve_destination` records
+the destination choice or fallback for eligible resolve requests. `destination_skip` lists purpose eligibility
+or the missing or unreadable config state. A bad or unreadable file leaves the model resolution available.
 
 Judgment when a destination is chosen. The model-pair reasons (pace, unvalidated candidate,
 quota, auth_config, model independence, model freshness) stay in `judgment_reasons`, tagged
@@ -1313,14 +1314,12 @@ audits, closes and follows it up, but replaying it with the base flags fails bec
 `request` has the new keys.
 
 
-`resolve` is an explicit model choice and never consults a destination, but it tells the caller
-when one would also fit. If a destination with a `target` is listed for the purpose and op and
-the launch facts (`--inputs local`, `--urgent`, `--sensitive`) do not decline it, the result has
-`destination_alternative`: `{name, target, brief_first_line, clientRequestId, capacity, how}`.
-`target` is present only when the live catalog lists it; `capacity` is always `not_probed`. The
-default one-line output carries it as `alternative`, for example "the dot also fits this job at no
-cost: delegate_task target=... clientRequestId=... mode=async first line of task: ...". It is
-advice only: the resolved model, the receipt's `destination_skip` and every ranking stay as they are.
+When `resolve` keeps the model and has confirmed pushed GitHub inputs, it can show an
+advisory destination for an eligible op and purpose. Known local inputs, urgency and sensitivity
+can rule out an alternative. `destination_alternative` supplies the destination name, first
+brief line, current `clientRequestId`, unprobed capacity and submission instructions.
+The advisory target is included when it appears in the live catalog or when the caller omitted
+the catalog. The default output shows these instructions in `alternative`.
 
 ### Calibrate
 

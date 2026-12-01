@@ -205,15 +205,15 @@ def dispatch_for(entry, root):
             'root_accepted': pattern is None or re.fullmatch(pattern, root) is not None}
 
 
-def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None):
-    """Advisory only: the first dispatchable destination `resolve` did not consult that is listed for this purpose and op and that
-    the launch facts do not decline, as `route` would dispatch it. It reads no capacity, so `capacity` says `not_probed`."""
-    if meta['state'] != 'loaded':
+def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None, *, lineage):
+    """Advisory only: find an eligible destination for confirmed GitHub inputs without probing capacity."""
+    if meta['state'] != 'loaded' or (facts or {}).get('inputs') != 'github':
         return None
     for entry in entries:
         if 'target' not in entry or eligibility(entry, purpose, op) is not None or fact_reasons(facts, entry):
             continue
-        dispatch = dispatch_for(entry, decision_id)
+        root = lineage(entry['name'])[0] or decision_id
+        dispatch = dispatch_for(entry, root)
         if not dispatch['root_accepted']:
             continue
         name = entry['name']
@@ -236,7 +236,7 @@ def not_considered(state):
 
 
 def resolve_skip(entries, meta, purpose, op=None):
-    """Why a `resolve` receipt names no destination: resolve is an explicit choice and never consults one."""
+    """List destination eligibility alongside a resolve receipt."""
     if meta['state'] != 'loaded':
         return {'reason': 'explicit_resolution', 'destinations_state': meta['state']}
     return {'reason': 'explicit_resolution',

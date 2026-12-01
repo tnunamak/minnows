@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from test_route import NOW, REPO, world  # noqa: F401  (fixture)
-from test_route_destinations import capacity, config, entry, failing, nonnull_targets, route, simulate
+from test_route_destinations import capacity, config, entry, failing, nonnull_targets, ran, route, simulate
 
 TARGET = {'providerInstanceId': 'pool', 'driverKind': 'acpRegistry', 'model': 'pool'}
 TOKEN = '[pool-decision:<root_decision_id>]'
@@ -159,8 +159,8 @@ def test_an_unverified_funded_destination_gets_no_hand_submit_offer_either(world
 # ---- resolve names a destination that would also fit (advisory) -------------------------------------------------------
 
 
-def resolve(world, *extra, cfg=None, op='review.audit'):
-    flags = ['--destinations', cfg or world.cfg, '--purpose', 'review', '--decision-id', 'res-alt-0001']
+def resolve(world, *extra, cfg=None, op='review.audit', decision_id='res-alt-0001'):
+    flags = ['--destinations', cfg or world.cfg, '--purpose', 'review', '--decision-id', decision_id]
     result, out = world.cli('resolve', op, *world.args(), *flags, *extra)
     assert result.returncode == 0, result.stderr
     return out
@@ -181,6 +181,39 @@ def test_resolve_prefers_the_destination_instead_of_the_model(pool):
     assert out['reason'].startswith('pool: free,')
     absent = resolve(pool, '--inputs', 'github', cfg=pool.tmp / 'absent.json')
     assert 'destination_alternative' not in absent and absent['target'] != TARGET
+
+
+def test_resolve_withholds_a_destination_when_only_the_relaunch_id_matches(world, tmp_path):
+    add_catalog_row(world)
+    world.cfg = config(tmp_path, pool_entry(tmp_path, request_id_pattern=r'worker-[-\w]+'))
+    record(world, 'bad.root')
+    out = resolve(world, '--inputs', 'github', '--relaunch-of', 'bad.root', '--why', 'infra',
+                  '--reason', 'worker restarted', decision_id='worker-next')
+    assert out['target'] != TARGET and out.get('destination') != 'pool' and 'dispatch' not in out
+    assert out['resolve_destination']['fallback']['reasons'] == ['decision_id_not_accepted']
+
+
+def test_resolve_validates_the_worker_root_and_keeps_the_attempt_id(world, tmp_path):
+    add_catalog_row(world)
+    world.cfg = config(tmp_path, pool_entry(tmp_path, request_id_pattern=r'worker-[-\w]+'))
+    record(world, 'worker-root')
+    out = resolve(world, '--inputs', 'github', '--relaunch-of', 'worker-root', '--why', 'infra',
+                  '--reason', 'worker restarted')
+    assert out['target'] == TARGET and out['launch_ready'] is True
+    assert out['dispatch'] == {'clientRequestId': 'res-alt-0001', 'mode': 'async',
+                               'brief_first_line': '[pool-decision:worker-root]', 'root_decision_id': 'worker-root'}
+
+
+def test_resolve_with_unknown_input_provenance_keeps_the_model(pool):
+    out = resolve(pool)
+    assert out['target'] and out['target'] != TARGET
+    assert 'destination_offer' not in out and 'destination_alternative' not in out
+    assert out['resolve_destination']['fallback'] == {
+        'destination': 'pool', 'reasons': ['destination_inputs_unknown'], 'source': 'facts',
+    }
+    compact = compact_resolve(pool)
+    assert compact['destination'] == 'model' and 'destination_inputs_unknown' in compact['reason']
+    assert not ran(pool.tmp, 'cap')
 
 
 def test_eligible_resolve_skip_is_recorded_without_reason_note(pool):
@@ -261,10 +294,14 @@ def test_a_named_model_resolve_with_no_catalog_still_offers_the_destination_comm
     args = [str(a) for a in pool.args()]
     i = args.index('--available')
     del args[i:i + 2]
-    flags = ['--destinations', str(pool.cfg), '--purpose', 'review', '--decision-id', 'res-alt-0001', '--inputs', 'github', *map(str, named_model(pool))]
-    result, out = pool.cli('resolve', 'review.audit', *args, *flags)
+    flags = ['--destinations', str(pool.cfg), '--purpose', 'review', '--decision-id', 'res-alt-0001', *map(str, named_model(pool))]
+    result, out = pool.cli('resolve', 'review.audit', *args, *flags, '--inputs', 'github')
     assert result.returncode == 0, result.stderr
     alt = out['destination_alternative']
     assert alt['target'] == TARGET and alt['catalog'] == 'unchecked'
     # Without a catalog resolve emits no model target (as before); the explicit resolution itself is unchanged.
     assert out['destination_skip']['reason'] == 'explicit_resolution' and out['selection']['arm']['model'] == 'gpt-6-luna'
+
+    result, unknown = pool.cli('resolve', 'review.audit', *args, *flags)
+    assert result.returncode == 0, result.stderr
+    assert 'destination_alternative' not in unknown
