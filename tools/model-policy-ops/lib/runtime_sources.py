@@ -244,6 +244,21 @@ def quota_forecast(value, provider_id, source_id=None):
     return {name: w['projected_pct'] for name, w in windows.items() if projection_is_known(w)}
 
 
+def quota_forecast_window(value, provider_id, source_id, name):
+    """Raw forecast metadata for one exact account window, without treating placeholders as projections."""
+    rows = value.get('providers')
+    row = rows.get(provider_id) if isinstance(rows, dict) else None
+    if not isinstance(row, dict):
+        return None
+    sources = row.get('sources') or []
+    if sources:
+        row = next((s for s in sources if isinstance(s, dict) and isinstance(s.get('source'), dict)
+                    and s['source'].get('id') == source_id), None)
+    forecast = row.get('forecast') if isinstance(row, dict) else None
+    windows = forecast.get('windows') if isinstance(forecast, dict) else None
+    return windows.get(name) if isinstance(windows, dict) else None
+
+
 def quota_forecast_absent(value, provider_id, source_id=None, names=None):
     """True only when this exact account has no supplied projections, valid or invalid.
 

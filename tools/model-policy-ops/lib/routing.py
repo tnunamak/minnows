@@ -5,17 +5,22 @@ The pack carries the policy: candidate arms with their evidence basis, and the r
 rejects, ranks the rest by a lexicographic key, and explains each step in a trace. It never learns
 from outcomes and it never dispatches work.
 """
+import math
+from datetime import timedelta
+
 import allowance
 import pacing
 import drain
 import quota_bands
 import quota_substitution
 from directives import matching
-from runtime_sources import digest, driver_family, provider_instance, providers, quota_context, quota_forecast, quota_forecast_absent, quota_runout, resolve_arm
+from runtime_sources import digest, driver_family, provider_instance, providers, quota_context, quota_forecast, quota_forecast_absent, quota_forecast_window, quota_runout, resolve_arm
 
 ROUTER_VERSION = 1
 ARM_KEYS = ('provider', 'model', 'effort')
 PACE_RANK = {'on_track': 0, 'unknown': 1, 'at_risk': 2}
+USED_PCT_FALLBACK_MAX_AGE = timedelta(hours=1)
+USED_PCT_FALLBACK_MAX_PCT = 90   # at 90% used or more, no pace stays unknown: usage alone is not evidence the account is on track
 AVAILABILITY_RANK = {'healthy': 0, 'unknown': 1, 'demoted': 2}
 DEMOTING = ('rate_limit', 'transport')
 SELECTION_BASIS = {'primary': 'primary', 'task_benchmark_prior': 'evidence_prior', 'qualified_free': 'qualified_free_route',
@@ -63,10 +68,23 @@ def quota_view(quota, quota_meta, arm, entry, pace_windows, now, bands=None, dra
     provider_id, source_id = entry['quota_provider'], entry.get('quota_source')
     info = quota_context(quota, quota_meta, arm, provider_id, source_id, now)
     forecast = quota_forecast(quota, provider_id, source_id) or {}
+    projections = {name: {'projected_pct': pct} for name, pct in forecast.items()}
+    for window in info['windows']:
+        name = window['name']
+        raw = quota_forecast_window(quota, provider_id, source_id, name)
+        utilization = window.get('utilization')
+        reset = quota_substitution.parse_time(window.get('resets_at'))
+        fetched_at = quota_substitution.parse_time(info.get('timestamp'))
+        sample_is_fresh = (fetched_at is not None and timedelta(0) <= now - fetched_at <= USED_PCT_FALLBACK_MAX_AGE)
+        if (name not in projections and isinstance(raw, dict) and raw.get('indicator') == 'unknown'
+                and sample_is_fresh and window['state'] == 'reported' and type(utilization) in (int, float)
+                and math.isfinite(utilization) and 0 <= utilization < USED_PCT_FALLBACK_MAX_PCT and reset and reset > now):
+            projections[name] = {'projected_pct': utilization, 'projection_basis': 'used_pct_no_pace'}
+    forecast = {name: detail['projected_pct'] for name, detail in projections.items()}
     runout = quota_runout(quota, provider_id, source_id)
     cache = quota.get('cache')
-    windows = [w | {'projected_pct': forecast.get(w['name']),
-                    'remaining_pct': max(0, 100 - w['utilization']) if isinstance(w.get('utilization'), (int, float)) else None}
+    windows = [w | projections.get(w['name'], {'projected_pct': None}) |
+                    {'remaining_pct': max(0, 100 - w['utilization']) if isinstance(w.get('utilization'), (int, float)) else None}
                for w in info['windows'] if w['relevant'] or w['name'] in pace_windows]
     view.update(state=info['state'], provider_id=provider_id, source_id=source_id, fetched_at=info.get('timestamp'),
                 cache=cache if isinstance(cache, dict) else None, windows=windows, source_state=quota_meta['state'])
@@ -121,7 +139,9 @@ def quota_view(quota, quota_meta, arm, entry, pace_windows, now, bands=None, dra
     else:
         binding = max(considered, key=lambda name: (forecast[name], name))
         pace = 'at_risk' if forecast[binding] >= 100 else 'on_track'
-    bindings = {name: {'window': name, 'projected_pct': forecast[name], 'utilization': by_name[name]['utilization'],
+    bindings = {name: {'window': name, 'projected_pct': forecast[name],
+                       **({'projection_basis': projections[name]['projection_basis']} if 'projection_basis' in projections[name] else {}),
+                       'utilization': by_name[name]['utilization'],
                        'remaining_pct': by_name[name]['remaining_pct'], 'resets_at': by_name[name]['resets_at']}
                       | (banded[name] if bands else {}) for name in considered}
     # Hold ownership decides release; the worst current window decides risk.

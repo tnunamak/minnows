@@ -746,3 +746,48 @@ def test_a_window_too_young_to_forecast_is_unknown_pace_with_no_constraint(world
     assert trace['pace'] == 'unknown' and trace['pace_reason'] == 'no_forecast_or_expired_window'
     assert active(out) == {} and block(out)['unknown_accounts'] == ['codex'] and world.stored() == {}
     assert pick(out)[0] == 'codex', 'a young window is not a reason to leave the account'
+
+
+def test_a_just_reset_window_uses_known_usage_and_keeps_codex_eligible(world, monkeypatch):
+    monkeypatch.setattr(test_route, 'NOW', '2026-10-11T04:03:00Z')
+    world.quota['providers']['openai']['usage']['windows'][0].update(utilization=1.5, resets_at=NEW_RESET)
+    world.quota['providers']['openai']['usage']['fetched_at'] = '2026-10-11T04:03:00Z'
+    mark_unknown(world)
+    world.set_claude(96, 'claude-alt')
+    world.set_claude(103, 'claudeAgent')
+    world.set_claude(110, 'claude-work')
+    out = world.route('implement.oracle-bounded', '--proof-class', 'oracle')
+    assert pick(out)[0] == 'codex'
+    assert out['routing']['quota']['codex']['binding']['projected_pct'] == 1.5
+    assert out['routing']['quota']['codex']['binding']['projection_basis'] == 'used_pct_no_pace'
+
+
+def test_used_percentage_fallback_keeps_unknown_and_exhausted_windows_unknown_or_out(world, monkeypatch):
+    monkeypatch.setattr(test_route, 'NOW', '2026-10-11T04:03:00Z')
+    mark_unknown(world)
+    usage = world.quota['providers']['openai']['usage']['windows'][0]
+    usage.update(utilization=None, resets_at=NEW_RESET)
+    world.quota['providers']['openai']['usage']['fetched_at'] = '2026-10-11T04:03:00Z'
+    out = world.route('review.audit')
+    assert out['routing']['quota']['codex']['pace'] == 'unknown'
+    assert out['routing']['quota']['codex']['binding'] is None
+    usage.update(utilization=100, resets_at=NEW_RESET)
+    out = world.route('review.audit')
+    assert out['routing']['quota']['codex']['exhausted'] is True
+    assert next(r for r in out['routing']['trace'] if r.get('instance') == 'codex')['removed_by'] == 'quota_exhausted'
+
+
+def test_high_used_percentage_without_pace_stays_unknown_as_on_main(world, monkeypatch):
+    monkeypatch.setattr(test_route, 'NOW', '2026-10-11T04:03:00Z')
+    mark_unknown(world)
+    world.set_claude(70)
+    for used in (90, 98):
+        world.quota['providers']['openai']['usage']['windows'][0].update(utilization=used, resets_at=NEW_RESET)
+        world.quota['providers']['openai']['usage']['fetched_at'] = '2026-10-11T04:03:00Z'
+        out = world.route('implement.oracle-bounded', '--proof-class', 'oracle')
+        assert out['routing']['quota']['codex']['pace'] == 'unknown'
+        assert out['routing']['quota']['codex']['binding'] is None
+    world.quota['providers']['openai']['usage']['windows'][0].update(utilization=89, resets_at=NEW_RESET)
+    out = world.route('implement.oracle-bounded', '--proof-class', 'oracle')
+    assert out['routing']['quota']['codex']['binding']['projected_pct'] == 89
+    assert out['routing']['quota']['codex']['binding']['projection_basis'] == 'used_pct_no_pace'
