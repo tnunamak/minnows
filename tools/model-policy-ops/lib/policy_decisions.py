@@ -18,6 +18,7 @@ import outcomes
 import calibrate
 import directives as directive_store
 import route_inputs
+import snapshot_inputs
 import quota_substitution
 import routing
 import destinations
@@ -57,6 +58,7 @@ def add_arguments(parser):
     parser.add_argument('--irreversible', action='store_true', help='launch fact; absent means unknown')
     parser.add_argument('--critical-path', action='store_true', help='route launch fact: this work must not wait on quota pacing; with forecast bands and no other launchable pair, take the subscription with the least overshoot above its own band. Exhausted, unknown, avoided, unfunded and independence-failing pairs stay excluded')
     parser.add_argument('--inputs', choices=outcomes.INPUTS, help='launch fact: where the task inputs are; absent means unknown')
+    parser.add_argument('--work-dir', type=Path, help='route: the work tree whose git state fills --inputs when it is absent; default the current directory')
     parser.add_argument('--data-classification', choices=['public', 'sensitive'], help='free routes require an explicit public declaration')
     parser.add_argument('--allowance-state', type=Path, help='allowance exhaustion state; default allowance-exhaustion.json beside --receipts')
     parser.add_argument('--pool', help='allowance limit|clear: the allowance pool name on --account')
@@ -560,6 +562,9 @@ def execute_locked(args, policy, stack):
         if args.relaunch_of == decision_id or not find_receipt(args.receipts, args.relaunch_of):
             raise ValueError('relaunch source receipt not found or self-linked')
         relaunch = {'from': args.relaunch_of, 'why': args.why}
+    if route and args.inputs is None and not args.relaunch_of:
+        eligible = any(destinations.eligibility(e, args.purpose, args.op) is None for e in dest_entries)
+        facts = snapshot_inputs.resolve(args, decision_id, facts, dest_entries, eligible)
     available, available_meta = read_source(args.available, ['t3code', '--json', 'models', 'list'], retry_timeout=True)
     quota_arg = 'auto' if route and policy.get('routing', {}).get('quota_bands') and args.quota is None else args.quota
     quota, quota_meta = read_source(quota_arg, ['clawmeter', '--json'])
@@ -756,6 +761,8 @@ def execute_locked(args, policy, stack):
                 # The receipt is already stored and must stay identical on replay, so say it on stderr.
                 print(f"WARN quota substitution state not written after the receipt: {state['write_error']}", file=sys.stderr)
 
+    if (facts or {}).get('snapshot') and return_value.get('destination') != 'dot':
+        snapshot_inputs.delete(decision_id)
     if args.record:
         if route and ctx['substitution']:
             return_value['routing']['quota_substitution']['state_commit'] = 'after_receipt'
