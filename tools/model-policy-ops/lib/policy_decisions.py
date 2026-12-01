@@ -371,7 +371,7 @@ def withhold_without_headroom(value, critical_path=False, *, choice=None, at=Non
                     wait_detail(block, critical_path))
 
 
-def withhold_unfunded(value, accounts, at, target):
+def withhold_unfunded(value, accounts, at, target, context, op_id):
     """Check billing classification and funding for the final target, whoever chose it: the router, an override or a
     destination. A destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
     final = value['routing']['final']
@@ -382,11 +382,18 @@ def withhold_unfunded(value, accounts, at, target):
         account = (target or {}).get('providerInstanceId')
         basis = f'billing not classified for account {account}; advisory only'
         return withheld(value, 'billing_unclassified', basis, 'billing_unclassified', {'account': account})
-    if entry.get('billing') == 'metered' and any(
-            row.get('filter') == 'billing_not_subscription' for row in final.get('filters_bypassed', [])):
+    if entry.get('billing') == 'metered':
         account = (target or {}).get('providerInstanceId')
-        basis = f'metered account {account} needs an active allow-metered directive; advisory only'
-        return withheld(value, 'metered_without_directive', basis, 'metered_without_directive', {'account': account})
+        provider_row = next((row for row in providers(context['available'])
+                             if provider_instance(row) == account), None)
+        provider = driver_family(provider_row) if provider_row else None
+        if provider is None and (target or {}).get('driverKind'):
+            provider = driver_family({'driverKind': target['driverKind']})
+        authorized = routing.matching(context['directives'], 'allow-metered', provider=provider,
+                                      model=(target or {}).get('model'), account=account, op=op_id)
+        if not authorized:
+            basis = f'metered account {account} needs an active allow-metered directive; advisory only'
+            return withheld(value, 'metered_without_directive', basis, 'metered_without_directive', {'account': account})
     if entry.get('billing') != 'metered' or 'funding' not in entry or routing.funded(entry['funding'], at):
         return value
     return withheld(value, 'funding_unverified', UNFUNDED_BASIS, 'wait_funding_unverified',
@@ -734,7 +741,8 @@ def execute_locked(args, policy, stack):
                 return_value, args.critical_path, choice=extensions.get('choice'), at=at,
                 prior_hold=prior.get(chosen['instance']) if chosen else None)
     if routing_block and (return_value.get('target') or proposed_destination):
-        return_value = withhold_unfunded(return_value, accounts, at, return_value.get('target') or proposed_destination)
+        return_value = withhold_unfunded(return_value, accounts, at, return_value.get('target') or proposed_destination,
+                                         ctx, args.op)
     apply_experimental_route_policy(return_value, policy, at, available=available, destination_target=proposed_destination)
 
     if simulation:
