@@ -357,6 +357,8 @@ def line_reason(result: dict) -> str:
     if result.get("historical_non_actionable") is True:
         return "historical typed destination; re-route for current evidence; do not dispatch"
     if result.get("destination") and result["destination"] != "model":
+        if result.get("resolve_destination") and result.get("reason"):
+            return result["reason"]
         state = block.get("target_state")
         return f"destination {result['destination']} has capacity" + (f"; target {state}" if state else "; submit by hand")
     if routing:

@@ -67,8 +67,8 @@ def add_arguments(parser):
     parser.add_argument('--experimental-route', action='store_true', help='retired: the legacy experimental free route is no longer declared, so this flag only refuses; omit it and use the normal free route')
     parser.add_argument('--input-mode', choices=destinations.INPUT_MODES, help='route: how a typed destination gets local inputs; only caller-text, only with --inputs local')
     parser.add_argument('--sensitive', action='store_true', help='launch fact: the task touches credential or signing code; absent means unknown')
-    parser.add_argument('--skip-destination', action='append', default=[], choices=destinations.SKIP_REASONS, metavar='REASON',
-                        help='route: decline the destination (local-inputs|synchronous|credential|unavailable|other); repeatable; requires --reason')
+    parser.add_argument('--skip-destination', action='append', default=[], choices=destinations.CLI_SKIP_REASONS, metavar='REASON',
+                        help='decline the destination; on eligible resolve use local-inputs|credential|interactive|synchronous|unavailable')
     parser.add_argument('--destinations', type=Path, default=destinations.default_destinations_path(), help='destinations file; default ~/.config/model-policy/destinations.json')
     parser.add_argument('--outcomes', type=Path, help='outcome ledger; default outcomes.jsonl beside --receipts')
     parser.add_argument('--observations', type=Path, help='observation ledger; default observations.jsonl beside --receipts')
@@ -298,8 +298,9 @@ UNFUNDED_BASIS = 'the target account declares funding and its verified_until is 
 
 def withheld(value, state, basis, code, detail, extra=None):
     """The receipt with every target cleared, `launch_ready` false and a `waiting` state. The evidence stays."""
-    value['routing']['judgment_reasons'].append({'code': code, 'applies_to': 'routed', 'detail': detail})
-    value['routing']['judgment_required'] = True
+    route_evidence = value.setdefault('routing', {})
+    route_evidence.setdefault('judgment_reasons', []).append({'code': code, 'applies_to': 'routed', 'detail': detail})
+    route_evidence['judgment_required'] = True
     value = clear_targets(value, refuse_submission=True)
     return value | {'launch_ready': False, 'launch_readiness_basis': basis,
                     'waiting': {'state': state, 'assertion': 'router_evidence', 'reason': basis} | (extra or {})}
@@ -376,8 +377,8 @@ def withhold_without_headroom(value, critical_path=False, *, choice=None, at=Non
 def withhold_unfunded(value, accounts, at, target):
     """The funding check for the final target, whoever chose it: the router, an override or a destination. A
     destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
-    final = value['routing']['final']
-    if final['billing'] == 'free' and not value.get('destination') and final['account'] == (target or {}).get('providerInstanceId'):
+    final = (value.get('routing') or {}).get('final') or {}
+    if final.get('billing') == 'free' and not value.get('destination') and final['account'] == (target or {}).get('providerInstanceId'):
         return value  # the exact declared free tuple is not paid credit, whatever the account map says
     entry = accounts.get((target or {}).get('providerInstanceId')) or {}
     if entry.get('billing') != 'metered' or 'funding' not in entry or routing.funded(entry['funding'], at):
@@ -512,14 +513,19 @@ def execute_locked(args, policy, stack):
     if args.critical_path and not route:
         raise ValueError('--critical-path applies to route only')
     skip = list(dict.fromkeys(args.skip_destination))
-    if skip and not route:
+    prefer_destination = not route and destinations.resolve_preference(args.purpose, args.op, args.inputs)
+    if prefer_destination and any(item not in destinations.RESOLVE_SKIP_REASONS for item in skip):
+        raise ValueError('--skip-destination value other is route only; eligible resolve must use one of: ' + ', '.join(destinations.RESOLVE_SKIP_REASONS))
+    if skip and not route and not prefer_destination:
         raise ValueError('--skip-destination applies to route only')
-    if skip and not (args.reason and args.reason.strip()):
+    if route and any(item not in destinations.SKIP_REASONS for item in skip):
+        raise ValueError('--skip-destination for route must be one of: ' + ', '.join(destinations.SKIP_REASONS))
+    if skip and route and not (args.reason and args.reason.strip()):
         raise ValueError('--skip-destination requires --reason')
     if route:
         dest_entries, dest_meta = destinations.read_destinations(args.destinations)
     else:
-        # resolve never consults a destination; it reads the config only to name what it did not consider.
+        # A malformed/missing destination config cannot authorize a different target.
         try:
             dest_entries, dest_meta = destinations.read_destinations(args.destinations)
         except (ValueError, OSError):
@@ -546,6 +552,8 @@ def execute_locked(args, policy, stack):
         # Added only when a destinations file or a skip exists, so a route without them keeps its old request shape.
         if dest_meta['state'] == 'loaded' or skip:
             request |= {'skip_destination': skip, 'destinations_sha256': dest_meta['sha256']}
+    if prefer_destination and (dest_meta['state'] == 'loaded' or skip):
+        request |= {'skip_destination': skip, 'destinations_sha256': dest_meta['sha256']}
     old = None if simulation else find_receipt(args.receipts, decision_id)
     if old:
         replayed = replay_receipt(old, request, facts, extensions)
@@ -665,8 +673,49 @@ def execute_locked(args, policy, stack):
     elif routing_block:
         routing_block['destination'] = destinations.not_considered(dest_meta['state'])
     if not route:
+        preferred_target = None
+        if prefer_destination and dest_meta['state'] == 'loaded':
+            entries = [entry for entry in dest_entries if 'target' in entry and not destinations.is_typed(entry)]
+            eligible = [entry for entry in entries if destinations.eligibility(entry, args.purpose, args.op) is None]
+            resolve_accounts, _ = route_inputs.read_accounts(args.accounts)
+            dispatchable = [entry for entry in eligible
+                            if (resolve_accounts.get(entry['target']['providerInstanceId']) or {}).get('billing') != 'metered' and
+                            destinations.dispatch_for(entry, decision_id)['root_accepted'] and
+                            destinations.catalog_target(available, entry['target'])]
+            # Preserve factual and explicit declines even if there is no catalog dispatch.
+            considered = eligible if skip or (eligible and all(destinations.fact_reasons(facts, e) for e in eligible)) else dispatchable
+            rows = read_receipts(args.receipts) if args.relaunch_of else []
+            block, preferred = destinations.decide(
+                considered, purpose=args.purpose, op=args.op, facts=facts, skip=skip, reason=args.reason,
+                request_id=decision_id, simulate=False,
+                lineage=lambda name: destinations.chain(rows, args.relaunch_of, name), now=at, at_monotonic=at_monotonic)
+            if not considered and eligible:
+                block['fallback'] = {'destination': eligible[0]['name'], 'reasons': ['target_not_dispatchable'], 'source': 'catalog'}
+            return_value['resolve_destination'] = block
+            if skip:
+                block['parent_skip'] = {'reasons': skip, 'note': args.reason}
+            if preferred:
+                dispatch = preferred.pop('_dispatch')
+                model = return_value['selection'].get('arm')
+                return_value = clear_targets(return_value)
+                return_value['model_alternative'] = {'arm': model, 'requires_skip_destination': True}
+                return_value['destination'] = preferred['name']
+                return_value['destination_offer'] = preferred
+                return_value['target'] = dict(dispatch['target'])
+                return_value['launch_ready'] = True
+                capacity_reason = destinations.free_capacity_reason(preferred['name'], preferred['capacity'])
+                return_value['reason'] = capacity_reason
+                return_value['launch_readiness_basis'] = capacity_reason + '; destination is in the live catalog'
+                return_value['dispatch'] = {'clientRequestId': decision_id, 'mode': 'async',
+                                            'brief_first_line': dispatch['brief_first_line'], 'root_decision_id': dispatch['root_decision_id']}
+                preferred_target = dispatch['target']
+                return_value = withhold_unfunded(return_value, resolve_accounts, at, preferred_target)
+        elif prefer_destination and skip:
+            return_value['resolve_destination'] = destinations.not_considered(dest_meta['state']) | {
+                'parent_skip': {'reasons': skip, 'note': args.reason}}
         return_value['destination_skip'] = destinations.resolve_skip(dest_entries, dest_meta, args.purpose, args.op)
-        alternative = destinations.resolve_alternative(dest_entries, dest_meta, args.purpose, args.op, facts, decision_id, available, available_meta['state'])
+        alternative = (destinations.resolve_alternative(dest_entries, dest_meta, args.purpose, args.op, facts, decision_id, available, available_meta['state'])
+                       if not prefer_destination or (not skip and available_meta['state'] == 'missing') else None)
         if alternative:
             return_value['destination_alternative'] = alternative  # advisory: no target, ranking or judgment reads it
     if routing_block:
@@ -678,7 +727,7 @@ def execute_locked(args, policy, stack):
             has_observe_command=any('observe_command' in e for e in dest_entries))
         if found:
             routing_block['calibration_notes'] = routing_block['calibration_notes'] | {'observations': found}
-    proposed_destination = None
+    proposed_destination = preferred_target if not route else None
     if offer:
         # The model pair is only a fallback now: its reasons stay visible and no longer need judgment.
         for reason in routing_block['judgment_reasons']:
