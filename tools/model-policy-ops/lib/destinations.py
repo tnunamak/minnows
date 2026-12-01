@@ -67,7 +67,7 @@ def read_destinations(path):
         raise ValueError('destinations file is not valid JSON') from error
     rows = value.get('destinations') if isinstance(value, dict) else None
     version = value.get('schema_version') if isinstance(value, dict) else None
-    if not isinstance(rows, list) or version not in (1, 2):
+    if not isinstance(rows, list) or type(version) is not int or version not in (1, 2):
         raise ValueError('destinations file needs schema_version 1 or 2 and a "destinations" list')
     seen = set()
     for number, entry in enumerate(rows):
@@ -287,16 +287,20 @@ def stop(process):
     """Kill the probe's session, close the read pipe and reap with a bounded wait. A detached descendant may live on; it cannot block us."""
     # The group outlives an exited leader when a child holds the pipe, so kill it whatever the leader's state.
     try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    except OSError:
-        process.kill()
-    process.stdout.close()
-    try:
-        process.wait(timeout=KILL_GRACE)
-    except subprocess.TimeoutExpired:
-        pass
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            process.kill()
+    finally:
+        try:
+            process.stdout.close()
+        finally:
+            try:
+                process.wait(timeout=KILL_GRACE)
+            except subprocess.TimeoutExpired:
+                pass
 
 
 def read_limited(process, deadline, limit=MAX_PROBE_BYTES):
@@ -337,21 +341,24 @@ def run_bounded(argv, timeout, stdin_bytes=None, limit=MAX_PROBE_BYTES, env=None
         return None, None, 'os_error'
     deadline = time.monotonic() + timeout
     try:
-        if stdin_bytes is not None:
-            try:
-                process.stdin.write(stdin_bytes)
-            except OSError:
-                pass  # the command exited without reading; its exit status and output say what happened
-            finally:
-                process.stdin.close()
-        stdout, failure = read_limited(process, deadline, limit)
-        if failure is None:
-            try:
-                process.wait(timeout=max(deadline - time.monotonic(), 0))
-            except subprocess.TimeoutExpired:
-                failure = 'timeout'
-    finally:
-        stop(process)
+        try:
+            if stdin_bytes is not None:
+                try:
+                    process.stdin.write(stdin_bytes)
+                except OSError:
+                    pass  # the command exited without reading; its exit status and output say what happened
+                finally:
+                    process.stdin.close()
+            stdout, failure = read_limited(process, deadline, limit)
+            if failure is None:
+                try:
+                    process.wait(timeout=max(deadline - time.monotonic(), 0))
+                except subprocess.TimeoutExpired:
+                    failure = 'timeout'
+        finally:
+            stop(process)
+    except OSError:
+        return None, process.returncode, 'os_error'
     return stdout, process.returncode, failure
 
 
