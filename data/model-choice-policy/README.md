@@ -10,14 +10,14 @@ contaminate pricing or benchmark evidence.
 
 | | |
 |---|---|
-| **This version** | [data-model-choice-policy-v0.2.13](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.13) — unreleased; published by CI after merge to main |
+| **This version** | [data-model-choice-policy-v0.2.14](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.14) — unreleased; published by CI after merge to main |
 | **Latest** | [releases](https://github.com/tnunamak/minnows/releases?q=data-model-choice-policy&expanded=true) |
 | **Facts catalog** | [model-catalog](../model-catalog/) — pin is `catalog_ref` in the policy file |
 
 ```bash
 ./scripts/fetch-data-pack.sh model-choice-policy
 # or
-TAG=data-model-choice-policy-v0.2.13
+TAG=data-model-choice-policy-v0.2.14
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
@@ -150,6 +150,10 @@ not silently route by model name.
 | `grok.explore-only` | grok / grok-4.7 / medium |
 
 ## Changelog
+
+### v0.2.14 — 2026-12-01
+
+- Repin to model catalog v0.5.20 after the Argon introductory pricing window was confirmed. Operating points are unchanged.
 
 ### v0.2.13 — 2026-11-30
 

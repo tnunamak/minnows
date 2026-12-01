@@ -1,6 +1,9 @@
 import json
+from datetime import date
 from pathlib import Path
 import unittest
+
+from scripts.recommend_ops import Catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,7 +21,7 @@ class PricingMatchTest(unittest.TestCase):
 
 
 class Gemini4ArgonPricingTest(unittest.TestCase):
-    def test_argon_ids_resolve_before_the_family_default_and_carry_the_intro_window(self):
+    def test_argon_ids_resolve_before_the_family_default_and_use_standard_rates_after_intro(self):
         doc = json.loads((ROOT / 'data/model-catalog/pricing/google-api-2026-07.json').read_text())
         def resolve(identifier):
             return next(rule["model"] for rule in doc["match"] if rule["pattern"] in identifier)
@@ -37,6 +40,16 @@ class Gemini4ArgonPricingTest(unittest.TestCase):
         self.assertEqual(row["valid_until"], "2026-11-30")
         self.assertEqual(row["post_valid_until"]["fresh_input_per_m"], 4.0)
         self.assertEqual(row["post_valid_until"]["output_per_m"], 20.0)
+
+    def test_argon_rate_resolves_on_both_sides_of_intro_end(self):
+        catalog = Catalog.from_dir(ROOT / "data" / "model-catalog")
+        intro = catalog.price_at("gemini-4-argon", date(2026, 11, 30))
+        standard = catalog.price_at("gemini-4-argon", date(2026, 12, 1))
+
+        self.assertEqual((intro["fresh_input_per_m"], intro["cache_read_per_m"], intro["output_per_m"]),
+                         (2.0, 0.1, 10.0))
+        self.assertEqual((standard["fresh_input_per_m"], standard["cache_read_per_m"], standard["output_per_m"]),
+                         (4.0, 0.2, 20.0))
 
 
 if __name__ == "__main__":
