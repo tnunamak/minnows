@@ -1383,12 +1383,14 @@ def test_f3_route_flags_a_newer_openai_generation_for_the_chosen_model(world):
 def test_f4_override_to_a_metered_account_records_billing_and_raises_judgment(world):
     out = world.route('implement.quota-tight', '--override', 'account=claude-api', '--reason', 'owner', record='ov')
     final = out['routing']['final']
-    assert out['target']['providerInstanceId'] == 'claude-api', 'the override stays allowed'
+    assert out['target'] is None and out['launch_ready'] is False
+    assert out['waiting']['state'] == 'metered_without_directive'
     assert final['billing'] == 'metered' and final['pace'] == 'unknown'
     assert [b['filter'] for b in final['filters_bypassed']] == ['billing_not_subscription']
     assert 'final_metered_without_directive' in codes(out) and out['routing']['judgment_required'] is True
     world.add_directive('metered-ok', 'allow-metered', 'account=claude-api')
     out = world.route('implement.quota-tight', '--override', 'account=claude-api', '--reason', 'owner')
+    assert out['target']['providerInstanceId'] == 'claude-api' and out['launch_ready'] is True
     assert out['routing']['final']['filters_bypassed'] == [] and 'final_metered_without_directive' not in codes(out)
 
 

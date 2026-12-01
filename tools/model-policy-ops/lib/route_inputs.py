@@ -11,7 +11,7 @@ from quota_substitution import parse_time
 from runtime_sources import digest, driver_family, provider_instance, providers
 
 PREFIX = 'orchestration_v2_projection_'
-BILLING = ('subscription', 'metered')
+BILLING = ('free', 'subscription', 'metered')
 
 
 def default_accounts_path():
@@ -21,9 +21,9 @@ def default_accounts_path():
 def read_accounts(path):
     """Account map: {instance: {quota_provider, quota_source, billing[, substitution_rank]}}. A missing file maps nothing.
 
-    `substitution_rank` is optional: the owner's order among accounts for quota substitution, lower first.
-    `funding` is optional: `{verified_until}` is the zoned time until which the owner's own check of the account's
-    credit holds (null: not verified). An account with a `funding` key is metered work only while it holds.
+    `billing` is `free`, `subscription`, or `metered`. `substitution_rank` is optional: the owner's order among
+    accounts for quota substitution, lower first. `funding` is optional: `{verified_until}` is the zoned time until
+    which the owner's own check of a metered account's credit holds (null: not verified).
     """
     try:
         value = json.loads(Path(path).read_text(encoding='utf-8'))
@@ -36,7 +36,7 @@ def read_accounts(path):
         raise ValueError('accounts file needs schema_version 1 and an "accounts" object')
     for instance, entry in rows.items():
         if not isinstance(entry, dict) or entry.get('billing') not in BILLING:
-            raise ValueError(f'accounts.{instance}: billing must be subscription or metered')
+            raise ValueError(f'accounts.{instance}: billing must be free, subscription or metered')
         for key in ('quota_provider', 'quota_source'):
             if entry.get(key) is not None and not isinstance(entry[key], str):
                 raise ValueError(f'accounts.{instance}.{key} must be a string or null')

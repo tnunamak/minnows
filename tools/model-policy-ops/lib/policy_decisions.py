@@ -372,12 +372,21 @@ def withhold_without_headroom(value, critical_path=False, *, choice=None, at=Non
 
 
 def withhold_unfunded(value, accounts, at, target):
-    """The funding check for the final target, whoever chose it: the router, an override or a destination. A
-    destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
+    """Check billing classification and funding for the final target, whoever chose it: the router, an override or a
+    destination. A destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
     final = value['routing']['final']
     if final['billing'] == 'free' and not value.get('destination') and final['account'] == (target or {}).get('providerInstanceId'):
-        return value  # the exact declared free tuple is not paid credit, whatever the account map says
+        return value  # a declared free tuple remains valid even without an account-map row
     entry = accounts.get((target or {}).get('providerInstanceId')) or {}
+    if entry.get('billing') not in ('free', 'subscription', 'metered'):
+        account = (target or {}).get('providerInstanceId')
+        basis = f'billing not classified for account {account}; advisory only'
+        return withheld(value, 'billing_unclassified', basis, 'billing_unclassified', {'account': account})
+    if entry.get('billing') == 'metered' and any(
+            row.get('filter') == 'billing_not_subscription' for row in final.get('filters_bypassed', [])):
+        account = (target or {}).get('providerInstanceId')
+        basis = f'metered account {account} needs an active allow-metered directive; advisory only'
+        return withheld(value, 'metered_without_directive', basis, 'metered_without_directive', {'account': account})
     if entry.get('billing') != 'metered' or 'funding' not in entry or routing.funded(entry['funding'], at):
         return value
     return withheld(value, 'funding_unverified', UNFUNDED_BASIS, 'wait_funding_unverified',
