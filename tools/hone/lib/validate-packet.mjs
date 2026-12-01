@@ -21,10 +21,8 @@
 //   spine-0003 rung (per-file ephemeral DB + --test-force-exit) is the exemplar.
 //   The --test-force-exit half is best-effort: WARN (via ctx.warn), never reject.
 //
-// Engine-iteration-5 lint (run-3/5 defect class, only with ctx.repoDir):
-// - restore-masks-rc lint: a mutate→test→restore rung ending `; git checkout -- <file>`
-//   records the CHECKOUT's exit code, never the test's — the rung can never fail by exit
-//   code and its PASS column lies. WARN with the canonical rc-capture shape.
+// Test-then-restore commands must preserve the test status when using it
+// as proof. Explicit output checks can use the exit code for cleanup only.
 //
 // ctx naming (engine-iteration-4 fix): the context key is `repoDir` — it is the --repo
 // directory, NOT necessarily the git root (the old name `repoRoot` was misread twice as
@@ -77,7 +75,33 @@ const isNonEmptyStr = (v) => isStr(v) && v.trim().length > 0;
 const isStrOrNull = (v) => v === null || isStr(v);
 const isInt = (v) => Number.isInteger(v);
 const isMap = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const validTimeoutS = (v) => isInt(v) && v > 0;
+export const MAX_RUNG_TIMEOUT_S = 45 * 60;
+const validTimeoutS = (v) => Number.isSafeInteger(v) && v >= 1 && v <= MAX_RUNG_TIMEOUT_S;
+const timeoutRequirement = `integer seconds from 1 to ${MAX_RUNG_TIMEOUT_S} required when present`;
+const ZONED_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/;
+const isZonedTimestamp = (v) => isStr(v) && ZONED_TIMESTAMP_RE.test(v) && Number.isFinite(Date.parse(v));
+
+const TEST_INVOCATION_RE = /\bnode\s+(?:[^|;&\n]*\s)?--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpx\s+(?:vitest|jest|mocha|tap)\b|\byarn\s+test\b/;
+const OUTPUT_CHECK_TYPES = ['stdout_includes', 'stdout_regex', 'failing_test_named'];
+
+function restoreMasksTestStatus(command) {
+  for (const match of command.matchAll(/[;\n]\s*git checkout\b/g)) {
+    const before = command.slice(0, match.index);
+    if (!TEST_INVOCATION_RE.test(before)) continue;
+    const after = command.slice(match.index + match[0].length);
+    const exit = after.match(/^[^;\n]*[;\n]\s*exit\s+"?\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))"?(?=$|[\s;'"])/);
+    const variable = exit?.[1] ?? exit?.[2];
+    if (!variable) return true;
+    // Only recognize a status saved immediately from the test, or the documented
+    // zero-initialize and set-on-failure form.
+    const saved = before.match(/([^;\n]+)[;\n]\s*([A-Za-z_]\w*)=\$\?\s*$/);
+    if (saved?.[2] === variable && TEST_INVOCATION_RE.test(saved[1]) && !saved[1].includes('||')) continue;
+    const guarded = before.match(/(?:^|[;\n])\s*([A-Za-z_]\w*)=0\s*[;\n]([^;\n]+)\|\|\s*([A-Za-z_]\w*)=[1-9]\d*\s*$/);
+    if (guarded?.[1] === variable && guarded[3] === variable && TEST_INVOCATION_RE.test(guarded[2])) continue;
+    return true;
+  }
+  return false;
+}
 
 // an existence guard / explicit fallback that makes a rung green while the file the
 // packet will CREATE is still absent: `[ -f`/`[ ! -f`/`test -f` (or -e), or a `||` fallback.
@@ -128,7 +152,7 @@ export function validatePacket(p, ctx = {}) {
   if (errs.length) return errs; // shape is wrong — field checks below would just cascade
 
   if (!isNonEmptyStr(p.candidate_id)) err('candidate_id: non-empty string required');
-  if (!isStr(p.created) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(p.created)) err(`created: iso-timestamp required, got ${JSON.stringify(p.created)}`);
+  if (!isZonedTimestamp(p.created)) err(`created: ISO timestamp with timezone required, got ${JSON.stringify(p.created)}`);
   if (!isNonEmptyStr(p.repo_sha)) err('repo_sha: non-empty string required');
   if (!isNonEmptyStr(p.subsystem)) err('subsystem: non-empty string required');
 
@@ -167,7 +191,7 @@ export function validatePacket(p, ctx = {}) {
     }
   }
   if ('rung_timeout_s' in p && !validTimeoutS(p.rung_timeout_s)) {
-    err('rung_timeout_s: positive integer seconds required when present');
+    err(`rung_timeout_s: ${timeoutRequirement}`);
   }
   if ('certified_equivalence_rung' in p && !isNonEmptyStr(p.certified_equivalence_rung)) {
     err('certified_equivalence_rung: non-empty rung name required when present');
@@ -178,7 +202,7 @@ export function validatePacket(p, ctx = {}) {
     else {
       for (const k of Object.keys(p.priority)) if (!['score', 'computed', 'inputs'].includes(k)) err(`priority: unknown key ${k}`);
       if (typeof p.priority.score !== 'number' || !Number.isFinite(p.priority.score)) err('priority.score: finite number required');
-      if (!isStr(p.priority.computed) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(p.priority.computed)) err(`priority.computed: iso-timestamp required, got ${JSON.stringify(p.priority.computed)}`);
+      if (!isZonedTimestamp(p.priority.computed)) err(`priority.computed: ISO timestamp with timezone required, got ${JSON.stringify(p.priority.computed)}`);
       if (!isMap(p.priority.inputs)) err('priority.inputs: map {mass, churn} required');
       else {
         for (const k of Object.keys(p.priority.inputs)) if (!['mass', 'churn'].includes(k)) err(`priority.inputs: unknown key ${k}`);
@@ -195,7 +219,7 @@ export function validatePacket(p, ctx = {}) {
         err(`resets[${i}]: map with exactly {at, from_status, reason} required`);
         continue;
       }
-      if (!isStr(r.at) || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(r.at)) err(`resets[${i}].at: iso-timestamp required`);
+      if (!isZonedTimestamp(r.at)) err(`resets[${i}].at: ISO timestamp with timezone required`);
       if (!ENUMS.status.includes(r.from_status)) err(`resets[${i}].from_status: must be one of [${ENUMS.status.join(' | ')}], got ${JSON.stringify(r.from_status)}`);
       if (!isNonEmptyStr(r.reason)) err(`resets[${i}].reason: non-empty string required`);
     }
@@ -233,7 +257,7 @@ export function validatePacket(p, ctx = {}) {
       continue;
     }
     if ('timeout_s' in e && !validTimeoutS(e.timeout_s)) {
-      err(`evidence_required[${i}].timeout_s: positive integer seconds required when present`);
+      err(`evidence_required[${i}].timeout_s: ${timeoutRequirement}`);
     }
     if ('expect_check' in e) {
       const c = e.expect_check;
@@ -249,6 +273,14 @@ export function validatePacket(p, ctx = {}) {
         err(`evidence_required[${i}].expect_check.value: non-empty string required for ${c.type}`);
       } else if (c.type === 'stdout_regex') {
         try { new RegExp(c.value); } catch (ex) { err(`evidence_required[${i}].expect_check.value: invalid regex (${ex.message})`); }
+      }
+    }
+    if (restoreMasksTestStatus(e.command)) {
+      const message = `evidence_required[${i}] (rung '${e.rung}'): restore masks the test exit code`;
+      if (OUTPUT_CHECK_TYPES.includes(e.expect_check?.type)) {
+        warn(`${message}; use the explicit output check as proof`);
+      } else {
+        err(`${message}. Save the status before restoring and exit with it, e.g. rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc`);
       }
     }
     // ---- portability lint (live pilot finding, warn-only) ----
@@ -347,29 +379,6 @@ export function validatePacket(p, ctx = {}) {
       }
       if (NODE_TEST_RE.test(cmd) && /PDPP_TEST_POSTGRES_URL=/.test(cmd) && !/--test-force-exit\b/.test(cmd)) {
         warn(`evidence_required[${i}] (rung '${e.rung}'): DB-backed node --test without --test-force-exit — a server-ish test can keep the runner alive after tests finish (spine-0003's 2700s idle-hang); add --test-force-exit (best-effort lint, not a rejection)`);
-      }
-    }
-  }
-
-  // ---- restore-masks-rc lint (engine-iteration-5; only when ctx.repoDir is known) ----
-  // Run-3/5 finding: mutate→test→restore rungs authored as
-  //   … && sed -i '<mutation>' <file> && node --test <test>; git checkout -- <file>
-  // end with the restore, so the rung's recorded exit code is ALWAYS the checkout's —
-  // the seeded test result is invisible to the exit code, mutation rungs can NEVER fail
-  // by exit code, and the receipt PASS column lies (judges compensated by reading output).
-  // The engine cannot infer the inner rc after the fact, so this is authoring truth:
-  // WARN (never reject) with the canonical rc-capture shape —
-  //   rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc
-  // (pair with expect_check {type: exit_code, value: 1} when the seeded run is EXPECTED red).
-  if (repoDir && Array.isArray(p.evidence_required)) {
-    const TEST_INVOCATION_RE = /\bnode\s+(?:[^|;&\n]*\s)?--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpx\s+(?:vitest|jest|mocha|tap)\b|\byarn\s+test\b/;
-    const RC_CAPTURE_RE = /\brc=|\$\?/;
-    for (const [i, e] of p.evidence_required.entries()) {
-      if (!isMap(e) || !isNonEmptyStr(e.command)) continue;
-      const m = e.command.match(/;\s*git checkout\b/);
-      if (!m) continue;
-      if (TEST_INVOCATION_RE.test(e.command.slice(0, m.index)) && !RC_CAPTURE_RE.test(e.command)) {
-        warn(`evidence_required[${i}] (rung '${e.rung}'): test invocation followed by '; git checkout' without rc capture — the rung's exit code is ALWAYS the checkout's, so this mutate→test→restore rung can NEVER fail by exit code and its PASS column lies (the run-5 red-then-green class; judges compensate by reading output, the exit code does not). Capture before restoring: rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc — and pair with expect_check {type: exit_code, value: 1} when the seeded run is EXPECTED red (best-effort lint, not a rejection)`);
       }
     }
   }

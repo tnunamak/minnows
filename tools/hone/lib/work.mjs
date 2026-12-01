@@ -51,7 +51,7 @@ import { join, relative, resolve, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
-import { validatePacket, assertValidPacket } from './validate-packet.mjs';
+import { MAX_RUNG_TIMEOUT_S, validatePacket, assertValidPacket } from './validate-packet.mjs';
 import { deepEqual, djb2, ensureSelfIgnoredDir, slug } from './util.mjs';
 import { loadPacket, writePacket } from './packet-io.mjs';
 import { executeReset } from './reset.mjs';
@@ -77,7 +77,7 @@ export const DEFERRED_JUDGE_PROVIDER = 'deferred';
 export const DEFERRED_JUDGE_TIER = 'pending-review';
 export const DEFERRED_JUDGE_VERDICT = 'PENDING';
 const MAKER_TIMEOUT_MS = Number(process.env.HONE_MAKER_TIMEOUT_MS ?? 20 * 60 * 1000);
-const EVIDENCE_HARD_TIMEOUT_MS = 45 * 60 * 1000;
+const EVIDENCE_HARD_TIMEOUT_MS = MAX_RUNG_TIMEOUT_S * 1000;
 const EVIDENCE_TIMEOUT_MS = Math.min(Number(process.env.HONE_EVIDENCE_TIMEOUT_MS ?? EVIDENCE_HARD_TIMEOUT_MS), EVIDENCE_HARD_TIMEOUT_MS);
 const DEFAULT_RUNG_TIMEOUT_S = 30 * 60;
 const MAX_BUFFER = 64 * 1024 * 1024;
@@ -3228,37 +3228,21 @@ async function selfTest({ verbose = false } = {}) {
     check('refusal side-effect-free', read(root2, `quality/packets/${ID}.yaml`) === before && !existsSync(claimsPath(root2)));
   });
 
-  // ---- restore-masks-rc lint (engine-iteration-5 fix 2, run-3/5 red-then-green class) ----
-  await scenario('validator lint: mutate→test→restore without rc capture WARNs; canonical rc shape silent', async (check) => {
+  await scenario('validator rejects test-and-restore exit-code evidence before work starts', async (check) => {
+    const packet = stBasePacket(ID, {
+      evidence_required: [{
+        rung: 'red-then-green',
+        command: 'node --test test.js; git checkout -- src/util.js',
+        expect: 'exit 0',
+      }],
+    });
     const root = stRepo(ID);
-    const withCmd = (command) => stBasePacket(ID, { evidence_required: [{ rung: 'red-then-green', command, expect: 'seeded red observed by exit code' }] });
-    const masked = withCmd("cd /x && git diff --quiet -- server/auth.js && sed -i 's/a/b/' server/auth.js && node --test test/auth.test.js; git checkout -- server/auth.js");
-    const warns = [];
-    check('warn-only, never an error', validatePacket(masked, { repoDir: root, warn: (m) => warns.push(m) }).length === 0);
-    check('WARN names the masked exit code', warns.some((m) => /ALWAYS the checkout's/.test(m) && /NEVER fail by exit code/.test(m)), warns.join(' | '));
-    check('WARN carries the canonical rc-capture shape', warns.some((m) => m.includes('rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc')));
-    check('WARN suggests exit_code expect_check for seeded red', warns.some((m) => /expect_check \{type: exit_code, value: 1\}/.test(m)));
-    const canonical = withCmd("cd /x && git diff --quiet -- server/auth.js && sed -i 's/a/b/' server/auth.js; rc=0; node --test test/auth.test.js || rc=1; git checkout -- server/auth.js; exit $rc");
-    const w2 = [];
-    validatePacket(canonical, { repoDir: root, warn: (m) => w2.push(m) });
-    check('canonical rc-capture shape silent', w2.length === 0, w2.join(' | '));
-    const statusVar = withCmd("node --test t.js; st=$?; git checkout -- f; exit $st");
-    const w3 = [];
-    validatePacket(statusVar, { repoDir: root, warn: (m) => w3.push(m) });
-    check('$?-capture variant silent', w3.length === 0, w3.join(' | '));
-    const guardedMasked = withCmd("cd /x && if [ -f test/o.test.js ]; then git diff --quiet -- s.js && sed -i 's/a/b/' s.js && node --test test/o.test.js; git checkout -- s.js; else echo oracle-not-yet-authored; fi");
-    const w4 = [];
-    validatePacket(guardedMasked, { repoDir: root, warn: (m) => w4.push(m) });
-    check('guarded (if [ -f ]) masked shape still WARNs — the guard does not capture rc', w4.some((m) => /ALWAYS the checkout's/.test(m)), w4.join(' | '));
-    const w5 = [];
-    validatePacket(withCmd("sed -i 's/a/b/' f.js; git checkout -- f.js"), { repoDir: root, warn: (m) => w5.push(m) });
-    check('restore without a test invocation not linted', w5.length === 0);
-    const w6 = [];
-    validatePacket(withCmd('node --test t.js && echo done'), { repoDir: root, warn: (m) => w6.push(m) });
-    check('test without a restore not linted', w6.length === 0);
-    const w7 = [];
-    validatePacket(masked, { warn: (m) => w7.push(m) });
-    check('without ctx.repoDir the lint is off (best-effort by design)', w7.length === 0, w7.join(' | '));
+    const packetFile = join(root, 'quality', 'packets', `${ID}.yaml`);
+    const before = stringifyYaml(packet);
+    writeFileSync(packetFile, before);
+    const result = await exec(root, stMockDeps({}, log).deps);
+    check('work gate refuses the masked test result', result.outcome === 'refused' && /restore masks the test exit code/.test(result.summary), result.summary);
+    check('refusal leaves the packet and ledger untouched', readFileSync(packetFile, 'utf8') === before && !existsSync(claimsPath(root)));
   });
 
   // ---- report ----
