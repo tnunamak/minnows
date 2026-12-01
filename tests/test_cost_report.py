@@ -280,6 +280,105 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(r['daily'][0]['wall_time_seconds'])
         self.assertIsNone(self.make()['rows'][0]['calls'][0]['run_timing']['elapsed_seconds'])
 
+    def test_malformed_historical_time_is_local_to_its_run(self):
+        valid = {'started_at': '2026-10-14T11:00:00Z', 'completed_at': '2026-10-14T11:01:00Z'}
+        good = observation('t3_run_status', {'status': 'completed'},
+                           source_ids={'run_id': 'run:2'}, timestamps=valid)
+        c2 = call(cid='call:2', run='run:2', turns=[turn('turn:2')])
+        for bad_time in ('broken', '2026-10-14T11:00:00', '0001-01-01T00:00:00+01:00'):
+            with self.subTest(bad_time=bad_time):
+                bad = observation('t3_run_status', {'status': 'completed'},
+                                  timestamps=valid | {'started_at': bad_time})
+                r = self.make(observed=[bad, good], calls=[call(), c2])
+                first, second = [c['run_timing'] for c in r['rows'][0]['calls']]
+                self.assertEqual((first['state'], first['elapsed_seconds']), ('invalid', None))
+                self.assertEqual(second['elapsed_seconds'], 60)
+
+    def test_optional_snapshot_copy_failure_preserves_mandatory_inputs(self):
+        self.args.observations.touch()
+        original = Path.open
+        def open_path(path, *args, **kwargs):
+            if path.name in ('observations', 'receipts') and path.name == failing:
+                raise OSError('fixture cannot copy snapshot')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'open', open_path):
+            failing = 'observations'
+            receipts, _, observed, _, _, sources = report.load_sources(self.args)
+            self.assertEqual(receipts[0]['decision_id'], 'd1')
+            self.assertEqual(observed, [])
+            self.assertEqual(sources['observations']['state'], 'unavailable')
+            failing = 'receipts'
+            with self.assertRaises(OSError):
+                report.load_sources(self.args)
+
+    def test_parent_fsync_failure_reports_visible_artifacts(self):
+        fixture = self.make()
+        real_fsync = os.fsync
+        parent = self.outputs.stat()
+        def fsync(fd):
+            if os.fstat(fd).st_ino == parent.st_ino:
+                raise OSError('fixture parent fsync failed')
+            real_fsync(fd)
+        with patch.object(report.os, 'fsync', fsync):
+            with self.assertRaisesRegex(OSError, 'visible.*durability'):
+                report.write_artifacts(fixture, self.args.report_dir, [])
+        self.assertEqual(set(os.listdir(self.args.report_dir)), {'reconciliation.json', 'daily.md'})
+
+    def test_retry_identical_report_reuses_without_overwriting(self):
+        fixture = self.make()
+        real_fsync = os.fsync
+        parent = self.outputs.stat()
+        def fsync(fd):
+            if os.fstat(fd).st_ino == parent.st_ino:
+                raise OSError('fixture parent fsync failed')
+            real_fsync(fd)
+        with patch.object(report.os, 'fsync', fsync), self.assertRaises(OSError):
+            report.write_artifacts(fixture, self.args.report_dir, [])
+        output = self.args.report_dir / 'reconciliation.json'
+        inode = output.stat().st_ino
+        self.assertEqual(report.write_artifacts(fixture, self.args.report_dir, [])['reconciliation.json'], str(output))
+        self.assertEqual(output.stat().st_ino, inode)
+        other = fixture | {'collection': {}}
+        with self.assertRaises(ValueError):
+            report.write_artifacts(other, self.args.report_dir, [])
+        (self.args.report_dir / 'daily.md').write_text('changed')
+        with self.assertRaises(ValueError):
+            report.write_artifacts(fixture, self.args.report_dir, [])
+
+    def test_report_command_reuses_only_the_same_capture(self):
+        real_fsync = os.fsync
+        parent = self.outputs.stat()
+        def fsync(fd):
+            if os.fstat(fd).st_ino == parent.st_ino:
+                raise OSError('fixture parent fsync failed')
+            real_fsync(fd)
+        with patch.object(report.os, 'fsync', fsync), self.assertRaises(OSError):
+            report.execute(self.args)
+        output = self.args.report_dir / 'reconciliation.json'
+        before = output.read_bytes()
+        self.assertEqual(report.execute(self.args)['paths']['reconciliation.json'], str(output))
+        self.assertEqual(output.read_bytes(), before)
+        self.write_sources(receipts=[receipt('d2')])
+        with self.assertRaisesRegex(ValueError, 'conflict'):
+            report.execute(self.args)
+        self.assertEqual(output.read_bytes(), before)
+
+    def test_failed_stage_cleanup_closes_both_descriptors(self):
+        for method in ('unlink', 'rmdir'):
+            with self.subTest(method=method):
+                # Put the cleanup fault after all stage descriptors have been opened.
+                descriptor_args = []
+                def refuse_rename(*args, **kwargs):
+                    descriptor_args.append(kwargs['src_dir_fd'])
+                    raise OSError('fixture publish failure')
+                with patch.object(report.os, 'rename', refuse_rename), \
+                     patch.object(report.os, method, side_effect=OSError('fixture cleanup failure')), \
+                     patch.object(report.os, 'close', wraps=os.close) as close_fd:
+                    with self.assertRaisesRegex(OSError, 'fixture publish failure'):
+                        report.write_artifacts(self.make(), self.args.report_dir, [])
+                    self.assertIn(unittest.mock.call(descriptor_args[0]), close_fd.call_args_list[-2:])
+                    self.assertNotEqual(close_fd.call_args_list[-1], close_fd.call_args_list[-2])
+
     def test_duplicate_receipts_fail_even_outside_cohort(self):
         with self.assertRaises(ValueError):
             self.make(receipts=[receipt('old', at='2020-01-01T00:00:00Z'), receipt('old')])

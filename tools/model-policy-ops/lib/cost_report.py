@@ -216,33 +216,49 @@ def token_summary(units):
 def source_snapshot(paths, directory):
     """Read each live ledger once, under shared locks; all helpers use pinned copies."""
     snapshots, sources = {}, {}
+
+    def unavailable(name, path, reason):
+        sources[name] = {'path': str(path.absolute()), 'state': 'unavailable',
+                         'sha256': None, 'reason': reason}
+
     with ExitStack() as stack:
         streams = {}
         for name, path, optional in sorted(paths):
             path = Path(path)
             try:
                 fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+                stream = stack.enter_context(os.fdopen(fd, 'rb'))
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ValueError(f'{name} source must be a regular file')
+                fcntl.flock(stream, fcntl.LOCK_SH)
             except FileNotFoundError:
                 if not optional:
                     raise ValueError(f'missing mandatory {name} source') from None
-                sources[name] = {'path': str(path.absolute()), 'state': 'unavailable', 'sha256': None,
-                                 'reason': 'missing_optional_source'}
+                unavailable(name, path, 'missing_optional_source')
                 continue
-            stream = stack.enter_context(os.fdopen(fd, 'rb'))
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError(f'{name} source must be a regular file')
-            fcntl.flock(stream, fcntl.LOCK_SH)
-            streams[name] = (stream, path)
-        for name, (stream, path) in streams.items():
-            data = stream.read(MAX_SOURCE_BYTES + 1)
-            if len(data) > MAX_SOURCE_BYTES:
-                raise ValueError(f'{name} source exceeds byte limit')
+            except (OSError, ValueError):
+                if not optional:
+                    raise
+                unavailable(name, path, 'unreadable_optional_source')
+                continue
+            streams[name] = (stream, path, optional)
+        for name, (stream, path, optional) in streams.items():
             destination = Path(directory) / name
-            with destination.open('xb') as output:
-                os.fchmod(output.fileno(), 0o600)
-                output.write(data)
+            try:
+                data = stream.read(MAX_SOURCE_BYTES + 1)
+                if len(data) > MAX_SOURCE_BYTES:
+                    raise ValueError(f'{name} source exceeds byte limit')
+                with destination.open('xb') as output:
+                    os.fchmod(output.fileno(), 0o600)
+                    output.write(data)
+                source_path = str(path.resolve())
+            except (OSError, ValueError):
+                if not optional:
+                    raise
+                unavailable(name, path, 'unreadable_optional_source')
+                continue
             snapshots[name] = destination
-            sources[name] = {'path': str(path.resolve()), 'state': 'pinned', 'sha256': sha(data),
+            sources[name] = {'path': source_path, 'state': 'pinned', 'sha256': sha(data),
                              'hash_kind': 'exact_source_bytes', 'bytes': len(data)}
     return snapshots, sources
 
@@ -275,12 +291,15 @@ def load_sources(args):
             closes = outcomes.read_outcomes(pins['outcomes'])
             for row in closes:
                 audit.stamp(row['recorded_at'] if row['kind'] == 'close' else row['observed_at'])
-            observed, state, _ = (observation_store.read_observations(pins['observations'])
-                                  if 'observations' in pins else ([], 'absent', None))
-            sources['observations']['read_state'] = state
-            if state == 'unreadable':
-                sources['observations']['state'] = 'unavailable'
-                sources['observations']['reason'] = 'malformed_optional_source'
+            optional = sources['observations']
+            if 'observations' in pins:
+                observed, state, _ = observation_store.read_observations(pins['observations'])
+                if state == 'unreadable':
+                    optional.update(state='unavailable', reason='malformed_optional_source')
+            else:
+                observed = []
+                state = 'absent' if optional['reason'] == 'missing_optional_source' else 'unreadable'
+            optional['read_state'] = state
             if args.export:
                 rows, outside = audit.read_export(pins['export']), None
             else:
@@ -299,20 +318,25 @@ def load_sources(args):
 def observed_timing(observations, decision, run):
     """Historical timestamp facts, with no latest-by-collection-time inference."""
     pairs = set()
+    base = {'elapsed_seconds': None, 'state': 'unknown', 'wall_time_total': None}
     for obs in observations:
         if obs.get('kind') != 'observation' or obs.get('source') != 't3' or obs.get('fact_type') != 't3_run_status':
             continue
         if obs.get('decision_id') != decision or (obs.get('source_ids') or {}).get('run_id') != run:
             continue
         times = obs.get('source_timestamps') or {}
-        if times.get('started_at') and times.get('completed_at'):
-            pairs.add((timestamp(times['started_at']), timestamp(times['completed_at'])))
-    base = {'elapsed_seconds': None, 'state': 'unknown', 'wall_time_total': None}
+        try:
+            start = audit.stamp(times['started_at']) if 'started_at' in times else None
+            end = audit.stamp(times['completed_at']) if 'completed_at' in times else None
+        except (ValueError, OverflowError):
+            return base | {'state': 'invalid', 'reason': 'invalid_historical_timestamp'}
+        if start is not None and end is not None:
+            pairs.add((start, end))
     if len(pairs) != 1:
         return base | {'reason': 'conflicting_historical_timestamps' if pairs else 'run_timestamps_not_available'}
     start, end = next(iter(pairs))
-    elapsed = (audit.stamp(end) - audit.stamp(start)).total_seconds()
-    return base | {'started_at': start, 'completed_at': end,
+    elapsed = (end - start).total_seconds()
+    return base | {'started_at': start.isoformat(), 'completed_at': end.isoformat(),
                    'elapsed_seconds': elapsed if elapsed >= 0 else None,
                    'state': 'historical_source_fact' if elapsed >= 0 else 'invalid',
                    'reason': 'not_summed_across_parallel_runs'}
@@ -547,13 +571,13 @@ def markdown(report):
     return '\n'.join(lines)
 
 
-def check_paths(report_dir, sources):
-    """Fresh report directory, disjoint from input directories; no symlink traversal."""
+def check_paths(report_dir, sources, *, allow_existing=False):
+    """Check ownership, path safety, and source overlap before publication."""
     report_dir = Path(os.path.abspath(report_dir))
     for node in (report_dir, *report_dir.parents):
         if node.is_symlink():
             raise ValueError('report path must not traverse symlinks')
-    if report_dir.exists():
+    if report_dir.exists() and not allow_existing:
         raise ValueError('--report-dir must be a new directory')
     parent = report_dir.parent
     if not parent.is_dir() or parent.stat().st_mode & 0o022 or parent.stat().st_uid != os.getuid():
@@ -583,50 +607,116 @@ def open_directory(path):
         raise
 
 
-def write_artifacts(report, report_dir, sources):
-    report_dir = check_paths(report_dir, sources)
-    parent_fd = open_directory(report_dir.parent)
-    stage_name = '.policy-report-' + secrets.token_hex(16)
-    stage_fd = None
-    made = published = False
-    names = ('reconciliation.json', 'daily.md')
+def sync_report_parent(parent_fd, report_dir):
     try:
+        os.fsync(parent_fd)
+    except OSError as error:
+        raise OSError(f'report artifacts are visible in {report_dir}, but their durability is unconfirmed') from error
+
+
+def report_matches(directory_fd, artifacts):
+    if set(os.listdir(directory_fd)) != artifacts.keys():
+        return False
+    for name, expected in artifacts.items():
+        fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory_fd)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != len(expected):
+                return False
+            if hashlib.file_digest(stream, 'sha256').hexdigest() != sha(expected):
+                return False
+    return True
+
+
+def write_artifacts(report, report_dir, sources):
+    report_dir = check_paths(report_dir, sources, allow_existing=True)
+    artifacts = {'reconciliation.json': (canonical(report) + '\n').encode(),
+                 'daily.md': markdown(report).encode()}
+    paths = {name: str(report_dir / name) for name in artifacts}
+    with ExitStack() as stack:
+        parent_fd = open_directory(report_dir.parent)
+        stack.callback(os.close, parent_fd)
         parent_stat = os.fstat(parent_fd)
         if parent_stat.st_mode & 0o022 or parent_stat.st_uid != os.getuid():
             raise ValueError('report parent changed or is writable by others')
+        # Serialize this tool's publishers through the existence check and rename.
+        fcntl.flock(parent_fd, fcntl.LOCK_EX)
+        try:
+            existing_fd = os.open(report_dir.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            raise ValueError('report directory conflicts with existing output') from error
+        else:
+            stack.callback(os.close, existing_fd)
+            try:
+                matches = report_matches(existing_fd, artifacts)
+            except OSError:
+                matches = False
+            if not matches:
+                raise ValueError('report directory conflicts with existing output')
+            sync_report_parent(parent_fd, report_dir)
+            return paths
+
+        stage_name = '.policy-report-' + secrets.token_hex(16)
         os.mkdir(stage_name, mode=0o700, dir_fd=parent_fd)
-        made = True
-        stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
-        for name, data in zip(names, (canonical(report) + '\n', markdown(report))):
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=stage_fd)
-            with os.fdopen(fd, 'wb') as stream:
-                os.fchmod(stream.fileno(), 0o600)
-                stream.write(data.encode('utf-8'))
-                stream.flush()
-                os.fsync(stream.fileno())
-        os.fsync(stage_fd)
-        check_paths(report_dir, sources)
-        current_parent = report_dir.parent.stat()
-        if (current_parent.st_dev, current_parent.st_ino) != (parent_stat.st_dev, parent_stat.st_ino):
-            raise ValueError('report parent changed during collection')
-        # The owner-only writable parent and descriptor-relative rename prevent
-        # untrusted path substitution. Both artifacts become visible together.
-        os.rename(stage_name, report_dir.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
-        published = True
-        os.fsync(parent_fd)
+        stage_fd = None
+        try:
+            stage_fd = os.open(stage_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+            stack.callback(os.close, stage_fd)
+            for name, data in artifacts.items():
+                fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=stage_fd)
+                with os.fdopen(fd, 'wb') as stream:
+                    os.fchmod(stream.fileno(), 0o600)
+                    stream.write(data)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            os.fsync(stage_fd)
+            check_paths(report_dir, sources)
+            current_parent = report_dir.parent.stat()
+            if (current_parent.st_dev, current_parent.st_ino) != (parent_stat.st_dev, parent_stat.st_ino):
+                raise ValueError('report parent changed during collection')
+            os.rename(stage_name, report_dir.name, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
+        except BaseException as error:
+            if stage_fd is not None:
+                for name in artifacts:
+                    try:
+                        os.unlink(name, dir_fd=stage_fd)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as cleanup_error:
+                        error.add_note(f'report staging unlink failed: {cleanup_error}')
+            try:
+                os.rmdir(stage_name, dir_fd=parent_fd)
+            except OSError as cleanup_error:
+                error.add_note(f'report staging directory cleanup failed: {cleanup_error}')
+            raise
+        sync_report_parent(parent_fd, report_dir)
+    return paths
+
+
+def previous_capture(report_dir):
+    """Read only the clock needed to rebuild and verify an exact retry."""
+    try:
+        directory_fd = open_directory(report_dir)
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise ValueError('report directory conflicts with existing output') from error
+    try:
+        fd = os.open('reconciliation.json', os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=directory_fd)
+        with os.fdopen(fd, 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError('report JSON must be a regular file')
+            data = stream.read(MAX_SOURCE_BYTES + 1)
+        if len(data) > MAX_SOURCE_BYTES:
+            raise ValueError('existing report exceeds byte limit')
+        clock = json.loads(data)['collection']
+        return tuple(audit.stamp(clock[key]) for key in ('capture_started_utc', 'capture_finished_utc'))
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+        raise ValueError('report directory conflicts with existing output') from error
     finally:
-        if made and not published and stage_fd is not None:
-            for name in names:
-                try:
-                    os.unlink(name, dir_fd=stage_fd)
-                except FileNotFoundError:
-                    pass
-        if stage_fd is not None:
-            os.close(stage_fd)
-        if made and not published:
-            os.rmdir(stage_name, dir_fd=parent_fd)
-        os.close(parent_fd)
-    return {name: str(report_dir / name) for name in names}
+        os.close(directory_fd)
 
 
 def execute(args):
@@ -639,15 +729,18 @@ def execute(args):
     if args.op or args.thread:
         raise ValueError('report takes no op or --thread; its cohort is receipt launch time')
     sources = [args.receipts, args.outcomes, args.observations, args.db or args.export]
-    check_paths(args.report_dir, sources)
+    report_dir = check_paths(args.report_dir, sources, allow_existing=True)
+    previous = previous_capture(report_dir)
     capture_started = datetime.now(timezone.utc)
     receipts, closes, observed, calls, outside, provenance = load_sources(args)
     capture_finished = datetime.now(timezone.utc)
+    if previous is not None:
+        capture_started, capture_finished = previous
     report = make_report(receipts, closes, observed, calls, outside, provenance,
                          as_of=capture_finished, since=args.since)
     report['collection'] |= {'capture_started_utc': capture_started.isoformat(),
                              'capture_finished_utc': capture_finished.isoformat()}
-    paths = write_artifacts(report, args.report_dir, sources)
+    paths = write_artifacts(report, report_dir, sources)
     return {'report_version': REPORT_VERSION, 'paths': paths,
             'decisions': len(report['rows']), 'daily_groups': len(report['daily']),
             'coverage': report['coverage'], 'total_usd': None, 'task_cost': None,
