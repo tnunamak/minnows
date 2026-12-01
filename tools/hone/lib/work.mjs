@@ -45,11 +45,11 @@
 // (a)+(b) + the identity expect_check types — improvement clauses like
 // `cognitive_before < N` / `file_excess_lt` are post-change goals by construction.
 
-import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync, existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { cpSync, lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync, existsSync, mkdirSync, realpathSync, openSync, fstatSync, closeSync, linkSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, dirname } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
 import { validatePacket, assertValidPacket } from './validate-packet.mjs';
 import { deepEqual, djb2, ensureSelfIgnoredDir, slug } from './util.mjs';
@@ -837,30 +837,78 @@ function pidAlive(pid) {
   catch (e) { return e.code === 'EPERM'; } // EPERM = exists but not ours = alive
 }
 
-export function acquireWorkLock(repoRoot, id, log) {
-  // no quality/packets → nothing to race on; loadPacket will refuse. Skipping avoids
-  // creating directories inside an arbitrary --repo path on a refusal.
+export function acquireWorkLock(repoRoot, id, log, hooks = {}) {
+  // no quality/packets → nothing to race on; loadPacket will refuse.
   if (!existsSync(join(repoRoot, 'quality', 'packets'))) return { ok: true, release: () => {} };
   const dir = join(repoRoot, 'quality', '.locks');
   const path = join(dir, `${id}.lock`);
+  const prefix = `.${id}.lock.displaced-`;
   ensureSelfIgnoredDir(dir);
-  const take = () => writeFileSync(path, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }) + '\n', { flag: 'wx' });
+  const info = file => {
+    const fd = openSync(file, 'r');
+    try {
+      const stat = fstatSync(fd, { bigint: true });
+      const text = readFileSync(fd, 'utf8');
+      let holder = null;
+      try { holder = JSON.parse(text); } catch { /* unparseable = stale */ }
+      return { dev: stat.dev, ino: stat.ino, text, holder };
+    } finally { closeSync(fd); }
+  };
+  const live = holder => Number.isInteger(holder?.pid) && pidAlive(holder.pid);
+  const held = (file = path) => ({ ok: false, reason: `packet is LOCKED — concurrent execution of the same packet is refused (lock: ${file})` });
   const release = () => {
     try { if (JSON.parse(readFileSync(path, 'utf8')).pid === process.pid) rmSync(path, { force: true }); }
     catch { /* already gone or foreign — never remove another holder's lock */ }
   };
-  try { take(); return { ok: true, release, path }; }
+  // A rename can momentarily displace the wrong (live) inode. Treat that inode
+  // as held until restored; a concurrent O_EXCL winner may not claim the gap.
+  const restore = file => {
+    try { linkSync(file, path); rmSync(file, { force: true }); }
+    catch (e) { if (e.code !== 'EEXIST' && e.code !== 'ENOENT') throw e; }
+  };
+  const displaced = own => readdirSync(dir).some(name => {
+    if (!name.startsWith(prefix)) return false;
+    const file = join(dir, name);
+    try {
+      const found = info(file);
+      if (!live(found.holder)) return false;
+      restore(file);
+      return !own || found.dev !== own.dev || found.ino !== own.ino;
+    } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+  });
+  const take = () => {
+    const tmp = `${path}.new-${process.pid}-${randomUUID()}`;
+    let own;
+    try {
+      writeFileSync(tmp, JSON.stringify({ pid: process.pid, started: new Date().toISOString() }) + '\n', { flag: 'wx' });
+      own = info(tmp);
+      linkSync(tmp, path); // publish the complete contents without replacing an existing lock
+    } finally { rmSync(tmp, { force: true }); }
+    if (displaced(own)) { release(); return held(); }
+    return { ok: true, release, path };
+  };
+  if (displaced()) return held();
+  try { return take(); }
   catch (e) {
     if (e.code !== 'EEXIST') throw e;
-    let holder = null;
-    try { holder = JSON.parse(readFileSync(path, 'utf8')); } catch { /* unparseable = stale */ }
-    if (Number.isInteger(holder?.pid) && pidAlive(holder.pid)) {
-      return { ok: false, reason: `packet is LOCKED by a live hone work process (pid ${holder.pid}, since ${holder.started ?? 'unknown'}) — concurrent execution of the same packet is refused (lock: ${path})` };
+    let before;
+    try { before = info(path); } catch (error) { if (error.code === 'ENOENT') return held(); throw error; }
+    if (live(before.holder)) {
+      return { ok: false, reason: `packet is LOCKED by a live hone work process (pid ${before.holder.pid}, since ${before.holder.started ?? 'unknown'}) — concurrent execution of the same packet is refused (lock: ${path})` };
     }
-    log?.(`hone work — ${id}: breaking STALE lock (pid ${holder?.pid ?? 'unparseable'} not alive; lock: ${path})`);
-    rmSync(path, { force: true });
-    try { take(); return { ok: true, release, path, brokeStale: true }; }
-    catch { return { ok: false, reason: `lost the race re-taking a broken stale lock: ${path}` }; }
+    hooks.afterRead?.();
+    const moved = join(dir, `${prefix}${process.pid}-${randomUUID()}`);
+    try { renameSync(path, moved); } catch (error) { if (error.code === 'ENOENT') return held(); throw error; }
+    hooks.afterMove?.();
+    let actual;
+    try { actual = info(moved); } catch (error) { if (error.code === 'ENOENT') return held(); throw error; }
+    if (actual.ino !== before.ino || actual.dev !== before.dev || actual.text !== before.text) {
+      restore(moved); return held();
+    }
+    log?.(`hone work — ${id}: breaking STALE lock (pid ${before.holder?.pid ?? 'unparseable'} not alive; lock: ${path})`);
+    rmSync(moved, { force: true });
+    try { const result = take(); return result.ok ? { ...result, brokeStale: true } : result; }
+    catch (error) { if (error.code === 'EEXIST') return held(); throw error; }
   }
 }
 
