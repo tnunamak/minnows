@@ -371,6 +371,11 @@ def withhold_without_headroom(value, critical_path=False, *, choice=None, at=Non
                     wait_detail(block, critical_path))
 
 
+def withhold_unclassified(value, account):
+    basis = f'billing not classified for account {account}; advisory only'
+    return withheld(value, 'billing_unclassified', basis, 'billing_unclassified', {'account': account})
+
+
 def withhold_unfunded(value, accounts, at, target, context, op_id):
     """Check billing classification and funding for the final target, whoever chose it: the router, an override or a
     destination. A destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
@@ -379,9 +384,7 @@ def withhold_unfunded(value, accounts, at, target, context, op_id):
         return value  # a declared free tuple remains valid even without an account-map row
     entry = accounts.get((target or {}).get('providerInstanceId')) or {}
     if entry.get('billing') not in ('free', 'subscription', 'metered'):
-        account = (target or {}).get('providerInstanceId')
-        basis = f'billing not classified for account {account}; advisory only'
-        return withheld(value, 'billing_unclassified', basis, 'billing_unclassified', {'account': account})
+        return withhold_unclassified(value, (target or {}).get('providerInstanceId'))
     if entry.get('billing') == 'metered':
         account = (target or {}).get('providerInstanceId')
         provider_row = next((row for row in providers(context['available'])
@@ -743,6 +746,12 @@ def execute_locked(args, policy, stack):
     if routing_block and (return_value.get('target') or proposed_destination):
         return_value = withhold_unfunded(return_value, accounts, at, return_value.get('target') or proposed_destination,
                                          ctx, args.op)
+    elif (routing_block and not offer and available_meta['state'] == 'snapshot'
+          and routing_block['chosen'] is None and not routing_block['final']['overridden']):
+        unclassified = next((row for row in routing_block['trace']
+                             if (row.get('detail') or {}).get('reason') == 'billing_unclassified'), None)
+        if unclassified:
+            return_value = withhold_unclassified(return_value, unclassified['instance'])
     apply_experimental_route_policy(return_value, policy, at, available=available, destination_target=proposed_destination)
 
     if simulation:

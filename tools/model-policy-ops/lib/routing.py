@@ -427,6 +427,12 @@ def route(op, params, ctx):
                 removed, detail = found['hits'][0]
                 trace.append(row | {'removed_by': removed, 'detail': detail})
                 continue
+            if found['billing'] == 'unmapped':
+                # A metered directive is not a billing classification. Only mark pairs
+                # that passed the other filters so the no-choice diagnostic stays precise.
+                trace.append(row | {'removed_by': 'billing_not_subscription',
+                                    'detail': {'billing': 'unmapped', 'reason': 'billing_unclassified'}})
+                continue
             if candidate.get('free_route'):
                 exhausted = ctx['allowance'].get(allowance.pool_key(candidate['free_route'])) if candidate['free_route'].get('allowance') else None
                 if exhausted:
