@@ -30,6 +30,16 @@
    "quota_provider": null,
    "quota_source": null,
    "billing": "metered"
+  },
+  "pool": {
+   "quota_provider": null,
+   "quota_source": null,
+   "billing": "free"
+  },
+  "dot": {
+   "quota_provider": null,
+   "quota_source": null,
+   "billing": "free"
   }
  }
 }

@@ -114,6 +114,7 @@ def test_r2_genuine_legacy_sibling_receipt_is_refused(world):
 def test_r3_unrelated_effort_surface_matches_baseline(world, command, option):
     world.catalog['data']['providers'].append({'driver': 'other', 'instanceId': 'other', 'models': [{
         'slug': 'other/unrelated', 'options': [{'id': option, 'values': [{'id': 'high'}]}]}]})
+    world.accounts['accounts']['other'] = {'quota_provider': None, 'quota_source': None, 'billing': 'subscription'}
     arm = {'provider': 'other', 'model': 'other/unrelated', 'effort': 'high'}
     flags = [part for key, value in arm.items() for part in ('--override', f'{key}={value}')]
     flags += ['--override', 'account=other', '--reason', 'Unrelated surface parity']

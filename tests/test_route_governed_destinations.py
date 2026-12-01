@@ -6,6 +6,7 @@ import runpy
 import subprocess
 import sys
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -102,7 +103,15 @@ def write_prior_policy(world):
 def run_archived(prior_tool, args):
     """Run the archived CLI under the era's pinned clock: its legacy declaration (2026-10-15) is valid there, so no wall clock."""
     env = dict(os.environ, PINNED_TOOL=str(prior_tool), PINNED_NOW='2026-10-15T00:30:00Z')
-    return subprocess.run([sys.executable, str(REPO / 'tests/pinned_clock_cli.py'), *map(str, args), '--no-user-policy'],
+    args = [str(part) for part in args]
+    if '--accounts' in args:  # the archived tool predates `free` billing: show it only the classes it knew
+        at = args.index('--accounts') + 1
+        known = json.loads(Path(args[at]).read_text(encoding='utf-8'))
+        known['accounts'] = {name: row for name, row in known['accounts'].items() if row['billing'] != 'free'}
+        old_accounts = Path(args[at]).with_name('accounts-archived.json')
+        old_accounts.write_text(json.dumps(known), encoding='utf-8')
+        args[at] = str(old_accounts)
+    return subprocess.run([sys.executable, str(REPO / 'tests/pinned_clock_cli.py'), *args, '--no-user-policy'],
                           text=True, capture_output=True, cwd=REPO, env=env)
 
 
