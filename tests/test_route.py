@@ -559,11 +559,14 @@ def test_filter_allow_metered_directive_passes_a_metered_pair(world):
     assert 'metered-ok' in out['routing']['directives_applied']
 
 
-def test_filter_unmapped_account_with_allow_metered_still_has_unknown_pace(world):
+def test_filter_unmapped_account_with_allow_metered_is_removed_and_keeps_unknown_pace(world):
+    # A metered directive is permission to spend, not a billing classification: an account with no
+    # billing row stays out of the ranking so it cannot block a classified subscription account.
     del world.accounts['accounts']['claude-api']
     world.add_directive('open', 'allow-metered', 'account=claude-api')
     row = entry(world.route('implement.quota-tight'), 'claude-api', 0)
-    assert row['removed_by'] is None and row['quota']['pace'] == 'unknown' and row['quota']['pace_reason'] == 'unmapped_account'
+    assert row['removed_by'] == 'billing_not_subscription' and row['detail']['reason'] == 'billing_unclassified'
+    assert row['quota']['pace'] == 'unknown' and row['quota']['pace_reason'] == 'unmapped_account'
 
 
 def test_filter_every_pair_removed_gives_a_null_target_and_judgment(world):
@@ -1389,12 +1392,14 @@ def test_f3_route_flags_a_newer_openai_generation_for_the_chosen_model(world):
 def test_f4_override_to_a_metered_account_records_billing_and_raises_judgment(world):
     out = world.route('implement.quota-tight', '--override', 'account=claude-api', '--reason', 'owner', record='ov')
     final = out['routing']['final']
-    assert out['target']['providerInstanceId'] == 'claude-api', 'the override stays allowed'
+    assert out['target'] is None and out['launch_ready'] is False
+    assert out['waiting']['state'] == 'metered_without_directive'
     assert final['billing'] == 'metered' and final['pace'] == 'unknown'
     assert [b['filter'] for b in final['filters_bypassed']] == ['billing_not_subscription']
     assert 'final_metered_without_directive' in codes(out) and out['routing']['judgment_required'] is True
     world.add_directive('metered-ok', 'allow-metered', 'account=claude-api')
     out = world.route('implement.quota-tight', '--override', 'account=claude-api', '--reason', 'owner')
+    assert out['target']['providerInstanceId'] == 'claude-api' and out['launch_ready'] is True
     assert out['routing']['final']['filters_bypassed'] == [] and 'final_metered_without_directive' not in codes(out)
 
 

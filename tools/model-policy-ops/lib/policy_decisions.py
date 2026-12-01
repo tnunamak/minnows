@@ -374,13 +374,34 @@ def withhold_without_headroom(value, critical_path=False, *, choice=None, at=Non
                     wait_detail(block, critical_path))
 
 
-def withhold_unfunded(value, accounts, at, target):
-    """The funding check for the final target, whoever chose it: the router, an override or a destination. A
-    destination's proposed target counts even when the catalog does not list it and the caller would submit by hand."""
+def withhold_unclassified(value, account):
+    basis = f'billing not classified for account {account}; advisory only'
+    return withheld(value, 'billing_unclassified', basis, 'billing_unclassified', {'account': account})
+
+
+def withhold_unfunded(value, accounts, at, target, context=None, op_id=None):
+    """Check funding for the final target, whoever chose it: the router, an override or a destination. A
+    destination's proposed target counts even when the catalog does not list it and the caller would submit by hand.
+    With a route context it also checks the billing classification and metered authorization; resolve has no route
+    context and keeps the funding check only."""
     final = (value.get('routing') or {}).get('final') or {}
     if final.get('billing') == 'free' and not value.get('destination') and final['account'] == (target or {}).get('providerInstanceId'):
         return value  # the exact declared free tuple is not paid credit, whatever the account map says
     entry = accounts.get((target or {}).get('providerInstanceId')) or {}
+    if context is not None and entry.get('billing') not in ('free', 'subscription', 'metered'):
+        return withhold_unclassified(value, (target or {}).get('providerInstanceId'))
+    if context is not None and entry.get('billing') == 'metered':
+        account = (target or {}).get('providerInstanceId')
+        provider_row = next((row for row in providers(context['available'])
+                             if provider_instance(row) == account), None)
+        provider = driver_family(provider_row) if provider_row else None
+        if provider is None and (target or {}).get('driverKind'):
+            provider = driver_family({'driverKind': target['driverKind']})
+        authorized = routing.matching(context['directives'], 'allow-metered', provider=provider,
+                                      model=(target or {}).get('model'), account=account, op=op_id)
+        if not authorized:
+            basis = f'metered account {account} needs an active allow-metered directive; advisory only'
+            return withheld(value, 'metered_without_directive', basis, 'metered_without_directive', {'account': account})
     if entry.get('billing') != 'metered' or 'funding' not in entry or routing.funded(entry['funding'], at):
         return value
     return withheld(value, 'funding_unverified', UNFUNDED_BASIS, 'wait_funding_unverified',
@@ -779,7 +800,14 @@ def execute_locked(args, policy, stack):
                 return_value, args.critical_path, choice=extensions.get('choice'), at=at,
                 prior_hold=prior.get(chosen['instance']) if chosen else None)
     if routing_block and (return_value.get('target') or proposed_destination):
-        return_value = withhold_unfunded(return_value, accounts, at, return_value.get('target') or proposed_destination)
+        return_value = withhold_unfunded(return_value, accounts, at, return_value.get('target') or proposed_destination,
+                                         ctx, args.op)
+    elif (routing_block and not offer and available_meta['state'] == 'snapshot'
+          and routing_block['chosen'] is None and not routing_block['final']['overridden']):
+        unclassified = next((row for row in routing_block['trace']
+                             if (row.get('detail') or {}).get('reason') == 'billing_unclassified'), None)
+        if unclassified:
+            return_value = withhold_unclassified(return_value, unclassified['instance'])
     apply_experimental_route_policy(return_value, policy, at, available=available, destination_target=proposed_destination)
 
     if simulation:

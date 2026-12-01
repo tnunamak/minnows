@@ -132,6 +132,7 @@ def test_target_needs_its_token_and_limit(world, tmp_path):
 
 def test_a_destination_target_on_an_unverified_funded_account_is_withheld(pool):
     pool.accounts['accounts']['pool'] = {'billing': 'metered', 'quota_provider': None, 'quota_source': None, 'funding': {'verified_until': None}}
+    pool.add_directive('pool-metered-ok', 'allow-metered', 'account=pool', 'op=review.audit')
     out = route(pool, pool.cfg, *FLAGS)
     assert out['target'] is None and out['launch_ready'] is False and 'dispatch' not in out
     assert out['waiting']['state'] == 'funding_unverified' and nonnull_targets(out) == []
@@ -143,6 +144,7 @@ def test_a_destination_target_on_an_unverified_funded_account_is_withheld(pool):
 def test_an_unverified_funded_destination_gets_no_hand_submit_offer_either(world, tmp_path, case):
     add_catalog_row(world, **({'enabled': False} if case == 'not_in_catalog' else {}))
     world.accounts['accounts']['pool'] = {'billing': 'metered', 'quota_provider': None, 'quota_source': None, 'funding': {'verified_until': None}}
+    world.add_directive('pool-metered-ok', 'allow-metered', 'account=pool', 'op=review.audit')
     row = pool_entry(tmp_path, **({'request_id_pattern': r'[-\w]{8,120}'} if case != 'not_in_catalog' else {}))
     out = route(world, config(tmp_path, row), *FLAGS, record='a.b:c' if case != 'not_in_catalog' else None)
     assert out['target'] is None and out['launch_ready'] is False and out['waiting']['state'] == 'funding_unverified'

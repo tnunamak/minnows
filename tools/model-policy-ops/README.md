@@ -683,8 +683,8 @@ Each candidate is paired with every live catalog account for its provider. Filte
 run in this order, and the first one that fails removes the pair:
 
 1. Not runnable (the `resolve` rules), or `requires` known and not met.
-2. Billing is not `subscription` (metered, missing or unmapped), unless an
-   `allow-metered` directive matches.
+2. Billing is not `free` or `subscription`, unless an `allow-metered` directive
+   matches. Missing or unmapped billing is excluded.
 3. An `avoid` directive matches.
 4. A relevant quota window has utilization of 100 or more.
 5. The independence requirement fails against the maker.
@@ -969,6 +969,29 @@ maps nothing, so every instance is excluded for unknown billing.
   "codex":       {"quota_provider": "openai", "quota_source": null,  "billing": "subscription"},
   "claude-api":  {"quota_provider": null,     "quota_source": null,  "billing": "metered"}}}
 ```
+
+The billing class must be `free`, `subscription`, or `metered`. Free and subscription accounts
+can route without a metered-spend directive. A metered account needs an active `allow-metered`
+directive; when its entry has `funding`, that credit must also be verified and current. Unknown or
+unmapped accounts stay advisory.
+
+These local-account defaults are examples. `dot` and `muse` use free/prepaid access. `opencode`
+uses the monthly Go subscription. Change `pi` or `strata-pi` when their actual billing class is
+known; keep either as metered while it is unknown.
+
+```json
+{"schema_version": 1, "accounts": {
+  "dot": {"billing": "free"},
+  "muse": {"billing": "free"},
+  "opencode": {"billing": "subscription"},
+  "claude-api-pi": {"billing": "metered"},
+  "claude-api-dondo-pi": {"billing": "metered"},
+  "pi": {"billing": "metered"},
+  "strata-pi": {"billing": "metered"}}}
+```
+
+Add quota source IDs when they match an entry returned by `clawmeter --json`. Keep the OpenCode
+subscription out of routing while its quota reading is at 100%, until that reading shows a reset.
 
 `quota_provider` and `quota_source` must equal the IDs in `clawmeter --json`. Use
 `null` for a provider that has no `sources` array.

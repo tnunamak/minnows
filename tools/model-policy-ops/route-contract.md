@@ -178,9 +178,9 @@ destinations and unrelated providers retain their existing behavior.
    Unknown is never treated as headroom.
 4. **Account map**: `~/.config/model-policy/accounts.json` (override it with
    `--accounts`). It maps each T3 instance to `{quota_provider, quota_source,
-   billing[, substitution_rank]}`. Only an explicit `billing: subscription` passes. `metered`, a missing
-   value, or an unmapped instance is excluded, unless an active `allow-metered`
-   directive matches. Unknown billing never bypasses the metered exclusion.
+   billing[, substitution_rank]}`. `free` and `subscription` pass without a
+   metered-spend directive. `metered` passes only when an active `allow-metered`
+   directive matches. A missing or unmapped billing classification is excluded.
 5. **Directives**: `directives.jsonl` beside the receipts. Effects:
    - `avoid`: hard exclusion.
    - `prefer`: a rank key only.
@@ -275,8 +275,8 @@ destinations and unrelated providers retain their existing behavior.
 **Filters** apply in this order. Each removal records its reason.
 
 1. Not runnable (the existing `resolve_arm` rules).
-2. Billing is not `subscription`, and no `allow-metered` directive matches; or the account declares `funding` and its
-   `verified_until` is missing or past (`funding_unverified`).
+2. Billing is not `free` or `subscription`, and no `allow-metered` directive matches; or the account declares
+   `funding` and its `verified_until` is missing or past (`funding_unverified`).
 3. An `avoid` directive matches.
 4. A relevant window is exhausted.
 5. The independence requirement fails against the maker.

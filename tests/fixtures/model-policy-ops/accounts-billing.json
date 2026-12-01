@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "accounts": {
+    "dot": {"billing": "free"},
+    "muse": {"billing": "free"},
+    "opencode": {"billing": "subscription"},
+    "claude-api-pi": {"billing": "metered"},
+    "claude-api-dondo-pi": {"billing": "metered"},
+    "pi": {"billing": "metered"},
+    "strata-pi": {"billing": "metered"}
+  }
+}
