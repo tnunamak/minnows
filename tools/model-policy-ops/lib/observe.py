@@ -107,27 +107,31 @@ def open_call_index(state_path):
         db = sqlite3.connect(path)
     finally:
         os.umask(mask)
-    os.chmod(path, 0o600)
-    db.execute('PRAGMA journal_mode=WAL')
-    db.execute('PRAGMA synchronous=NORMAL')
-    db.execute('CREATE TABLE IF NOT EXISTS index_meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL)')
-    db.execute('CREATE TABLE IF NOT EXISTS known_calls (source_rowid INTEGER PRIMARY KEY, turn_item_id TEXT NOT NULL, child_run_id TEXT, decision_id TEXT, settled INTEGER NOT NULL DEFAULT 0)')
-    known_columns = {row[1] for row in db.execute('PRAGMA table_info(known_calls)')}
-    if 'settled' not in known_columns:
-        db.execute('ALTER TABLE known_calls ADD COLUMN settled INTEGER NOT NULL DEFAULT 0')
-    db.execute('CREATE INDEX IF NOT EXISTS known_calls_child_run_idx ON known_calls(child_run_id,decision_id)')
-    db.execute('CREATE INDEX IF NOT EXISTS known_calls_settled_rowid_idx ON known_calls(settled,source_rowid)')
-    db.execute('CREATE TABLE IF NOT EXISTS quarantined_rows (source_rowid INTEGER PRIMARY KEY, reason TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1)')
-    quarantine_columns = {row[1] for row in db.execute('PRAGMA table_info(quarantined_rows)')}
-    if 'attempts' not in quarantine_columns:
-        db.execute('ALTER TABLE quarantined_rows ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1')
-    identity = db.execute('SELECT instance FROM index_meta WHERE id=1').fetchone()
-    if identity is None:
-        identity = str(uuid.uuid4())
-        db.execute('INSERT INTO index_meta(id,instance) VALUES(1,?)', (identity,))
-        db.commit()
-    else:
-        identity = identity[0]
+    try:
+        os.chmod(path, 0o600)
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA synchronous=NORMAL')
+        db.execute('CREATE TABLE IF NOT EXISTS index_meta (id INTEGER PRIMARY KEY CHECK(id=1), instance TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS known_calls (source_rowid INTEGER PRIMARY KEY, turn_item_id TEXT NOT NULL, child_run_id TEXT, decision_id TEXT, settled INTEGER NOT NULL DEFAULT 0)')
+        known_columns = {row[1] for row in db.execute('PRAGMA table_info(known_calls)')}
+        if 'settled' not in known_columns:
+            db.execute('ALTER TABLE known_calls ADD COLUMN settled INTEGER NOT NULL DEFAULT 0')
+        db.execute('CREATE INDEX IF NOT EXISTS known_calls_child_run_idx ON known_calls(child_run_id,decision_id)')
+        db.execute('CREATE INDEX IF NOT EXISTS known_calls_settled_rowid_idx ON known_calls(settled,source_rowid)')
+        db.execute('CREATE TABLE IF NOT EXISTS quarantined_rows (source_rowid INTEGER PRIMARY KEY, reason TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 1)')
+        quarantine_columns = {row[1] for row in db.execute('PRAGMA table_info(quarantined_rows)')}
+        if 'attempts' not in quarantine_columns:
+            db.execute('ALTER TABLE quarantined_rows ADD COLUMN attempts INTEGER NOT NULL DEFAULT 1')
+        identity = db.execute('SELECT instance FROM index_meta WHERE id=1').fetchone()
+        if identity is None:
+            identity = str(uuid.uuid4())
+            db.execute('INSERT INTO index_meta(id,instance) VALUES(1,?)', (identity,))
+            db.commit()
+        else:
+            identity = identity[0]
+    except BaseException:
+        db.close()
+        raise
     return db, identity, exists
 
 
@@ -940,6 +944,14 @@ def database_identity(db_path, db):
             'user_version': db.execute('PRAGMA user_version').fetchone()[0], 'turn_items_rootpage': table[0] if table else None}
 
 
+def valid_anchor_checkpoint(anchors, cursor):
+    return (type(cursor) is int and 0 <= cursor < 2**63 and isinstance(anchors, dict)
+            and len(anchors) <= MAX_STATE_ANCHORS
+            and all(isinstance(rowid, str) and re.fullmatch(r'[1-9][0-9]{0,18}', rowid)
+                    and int(rowid) < 2**63 and isinstance(turn_item_id, str) and turn_item_id
+                    for rowid, turn_item_id in anchors.items()))
+
+
 def anchors_valid(db, anchors, cursor):
     kept = {}
     for rowid, turn_item_id in anchors.items():
@@ -1068,6 +1080,17 @@ def next_source_rowid(db_path, after, through):
         db.close()
 
 
+class T3Unavailable(Exception):
+    pass
+
+
+def require_t3_details(batch, fallback):
+    if batch['state'] == 'unavailable':
+        raise T3Unavailable(batch.get('reason') or fallback)
+    if batch['state'] not in ('ok', 'partial'):
+        raise sqlite3.OperationalError(batch.get('reason') or fallback)
+
+
 def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_marker=None):
     """Collect indexed rowid batches and resume from private, ledger-bound state."""
     if not db_path:
@@ -1092,8 +1115,11 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
         identity = database_identity(db_path, db)
         previous_ledger = state.get('ledger')
         ledger_matches = ledger_prefix_matches(previous_ledger, ledger_marker, deadline)
-        anchors_ok, anchors, reset_reason = anchors_valid(db, state.get('anchors', {}), state.get('rowid', 0)) \
-            if isinstance(state.get('anchors', {}), dict) else (False, {}, 'anchors_invalid')
+        current_anchors, current_rowid = state.get('anchors', {}), state.get('rowid', 0)
+        anchors_ok, anchors, reset_reason = (
+            anchors_valid(db, current_anchors, current_rowid)
+            if valid_anchor_checkpoint(current_anchors, current_rowid) else (False, {}, 'anchors_invalid')
+        )
         if type(state.get('rowid')) is int and state['rowid'] > high:
             reset_reason = 'high_water_rewound'
         elif state and not ledger_matches:
@@ -1101,7 +1127,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
         elif state.get('rowid') is not None and (state.get('database_identity') != identity or state.get('call_index_id') != call_index_id):
             reset_reason = 'database_identity_changed'
         valid = (state.get('database_identity') == identity and state.get('call_index_id') == call_index_id
-                 and ledger_matches and type(state.get('rowid')) is int and state['rowid'] <= high and anchors_ok)
+                 and ledger_matches and anchors_ok and 'rowid' in state and state['rowid'] <= high)
         if state and not valid:
             state = {}
             call_index_id = reset_call_index(call_db)
@@ -1153,8 +1179,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                 batch = collect_t3(db_path, scope_ids, targets, calls_override=calls, deadline=refresh_deadline,
                                    run_owner_override=run_owner, include_thread_snapshot=True,
                                    call_db=call_db) if calls else result('ok')
-                if batch['state'] not in ('ok', 'unavailable', 'partial'):
-                    raise sqlite3.OperationalError(batch.get('reason') or 'T3 row failed')
+                require_t3_details(batch, 'T3 row failed')
                 if batch['state'] == 'partial':
                     mark_calls_unsettled(call_db, calls, commit=False)
                 call_db.execute('RELEASE refresh_row')
@@ -1234,8 +1259,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                 run_owner = indexed_run_owners(call_db, [c.get('child_run_id') for c in calls])
                 batch = collect_t3(db_path, scope_ids, targets, calls_override=calls, deadline=retry_deadline,
                                    run_owner_override=run_owner, include_thread_snapshot=False, call_db=call_db) if calls else result('ok')
-                if batch['state'] not in ('ok', 'unavailable', 'partial'):
-                    raise sqlite3.OperationalError(batch.get('reason') or 'T3 retry failed')
+                require_t3_details(batch, 'T3 retry failed')
                 found.extend(batch['observations'])
                 subjects += batch['subjects_checked']
                 refreshed += count
@@ -1268,8 +1292,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                 batch = collect_t3(db_path, scope_ids, targets, calls_override=calls, deadline=deadline,
                                    run_owner_override=run_owner, include_thread_snapshot=next_cursor >= high,
                                    call_db=call_db) if calls else result('ok')
-                if batch['state'] not in ('ok', 'unavailable', 'partial'):
-                    raise sqlite3.OperationalError(batch.get('reason') or 'T3 batch failed')
+                require_t3_details(batch, 'T3 batch failed')
                 found.extend(batch['observations'])
                 subjects += batch['subjects_checked']
                 scanned += count
@@ -1305,8 +1328,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                         one = collect_t3(db_path, scope_ids, targets, calls_override=one_calls, deadline=deadline,
                                          run_owner_override=run_owner, include_thread_snapshot=one_cursor >= high,
                                          call_db=call_db) if one_calls else result('ok')
-                        if one['state'] not in ('ok', 'unavailable', 'partial'):
-                            raise sqlite3.OperationalError(one.get('reason') or 'T3 row failed')
+                        require_t3_details(one, 'T3 row failed')
                         found.extend(one['observations'])
                         subjects += one['subjects_checked']
                         if one['state'] == 'partial':
@@ -1398,9 +1420,14 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                 'ledger': state.get('ledger'), 'git_cursor': state.get('git_cursor'),
                 'destination_cursors': state.get('destination_cursors', {})})
         return result('partial', 'time_budget_exhausted')
-    except (OSError, ValueError, sqlite3.Error) as error:
+    except (OSError, ValueError, sqlite3.Error, T3Unavailable) as error:
+        state_name = 'error'
+        reason = short(error)
+        if isinstance(error, T3Unavailable):
+            state_name = 'partial' if locals().get('found') else 'unavailable'
+            reason = str(error)
         if 'call_index_id' in locals() and 'cursor' in locals():
-            return result('error', short(error), locals().get('subjects', 0), locals().get('found', []), _state={
+            return result(state_name, reason, locals().get('subjects', 0), locals().get('found', []), _state={
                 'database_identity': locals().get('identity'), 'call_index_id': call_index_id, 'rowid': cursor,
                 'anchors': locals().get('anchors', state.get('anchors', {})),
                 'refresh_after': locals().get('refresh_after', state.get('refresh_after', 0)),
@@ -1408,7 +1435,7 @@ def incremental_t3(db_path, scope_ids, targets, state_path, deadline, ledger_mar
                 'thread_after': locals().get('thread_after', state.get('thread_after', 0)),
                 'ledger': state.get('ledger'), 'git_cursor': state.get('git_cursor'),
                 'destination_cursors': state.get('destination_cursors', {})})
-        return result('error', short(error))
+        return result(state_name, reason)
     finally:
         if 'db' in locals():
             db.close()
@@ -1599,7 +1626,7 @@ def touched_files(repo, sha, deadline=None):
 
 def later_commits(repo, sha, start, end, deadline=None):
     """[(sha, committed_at, set of files)] for commits not reachable from `sha`, committed within [start, end]."""
-    text = git(repo, 'log', '--all', f'^{sha}', f'--after={start.isoformat()}', f'--before={end.isoformat()}', '--no-renames',
+    text = git(repo, 'log', '--all', f'^{sha}', f'--since-as-filter={start.isoformat()}', f'--before={end.isoformat()}', '--no-renames',
                f'--max-count={GIT_MAX_COMMITS}', '--name-only', '--format=%x01%H %cI', '--', deadline=deadline)
     commits = []
     for block in text.split('\x01')[1:]:
@@ -1611,7 +1638,7 @@ def later_commits(repo, sha, start, end, deadline=None):
 
 def reverting_commits(repo, sha, start, end, deadline=None):
     """Later commits whose message says 'This reverts commit <sha>'. The message is matched by git and never read."""
-    text = git(repo, 'log', '--all', f'^{sha}', f'--after={start.isoformat()}', f'--before={end.isoformat()}', '-F',
+    text = git(repo, 'log', '--all', f'^{sha}', f'--since-as-filter={start.isoformat()}', f'--before={end.isoformat()}', '-F',
                f'--grep=This reverts commit {sha}', f'--max-count={MAX_REVERTS}', '--format=%H %cI', '--', deadline=deadline)
     return [tuple(line.split(' ', 1)) for line in text.splitlines() if line.strip()]
 
@@ -1733,6 +1760,66 @@ def execute(args):
         release_observe_state_lock(lock_fd)
 
 
+def save_run_checkpoint(state_path, observations, pending, deadline):
+    state = pending['state']
+    if pending['refresh_ledger']:
+        try:
+            state['ledger'] = read_last_ledger_line(observations, deadline, state.get('ledger'))
+        except BudgetExhausted:
+            state['ledger'] = state.get('ledger') or pending['ledger_before'] or empty_ledger_marker(observations)
+    save_state(state_path, state)
+
+
+def recover_observe_run(state_path, pending_path, observations, deadline):
+    if not private_file(pending_path):
+        return None
+    pending = json.loads(pending_path.read_text())
+    if pending['observations'] != str(Path(observations).resolve()):
+        raise ValueError('pending observation run belongs to a different ledger')
+    try:
+        fd = os.open(observations, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('observation ledger must be private during recovery')
+        try:
+            fcntl.flock(stream, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError('observation ledger busy during run recovery') from error
+        before = pending['ledger_before']
+        if before is not None:
+            if (info.st_dev, info.st_ino) != (before['device'], before['inode']) or info.st_size < before['size']:
+                return None
+            try:
+                prefix = hash_ledger_prefix(observations, before['size'], deadline)
+            except BudgetExhausted as error:
+                raise ValueError('observation run recovery exceeded time budget') from error
+            if prefix != before['prefix_sha256']:
+                return None
+            stream.seek(before['size'])
+        while True:
+            if time.monotonic() >= deadline:
+                raise ValueError('observation run recovery exceeded time budget')
+            line = stream.readline(store.MAX_LEDGER_LINE + 1)
+            if not line:
+                return None
+            if not line.strip():
+                continue
+            if len(line) > store.MAX_LEDGER_LINE:
+                raise ValueError('observation ledger row exceeds size limit')
+            run = json.loads(line)
+            if not isinstance(run, dict):
+                raise ValueError('observation ledger row must be an object')
+            if run.get('kind') == 'source_run' and run.get('run_id') == pending['run_id']:
+                store.check_row(run)
+                os.fsync(stream.fileno())
+                save_run_checkpoint(state_path, observations, pending, deadline)
+                pending_path.unlink()
+                return run | pending['response']
+
+
 def _execute_locked(args):
     """Collect from every source, append the new facts and one source_run row. Source failures are recorded, not raised."""
     if args.git_window_days is None:
@@ -1746,6 +1833,11 @@ def _execute_locked(args):
         raise ValueError('--observe-time-budget-seconds must be an integer 1-3600')
     deadline = getattr(args, '_observe_deadline', time.monotonic() + budget)
     budget_start = deadline - budget
+    state_path = Path(getattr(args, 'observe_state', None) or default_observe_state(args.observations))
+    pending_path = state_path.with_name(state_path.name + '.pending-run')
+    recovered = recover_observe_run(state_path, pending_path, args.observations, deadline)
+    if recovered is not None:
+        return recovered
     receipts = [r for r in read_receipts(args.receipts) if not since or stamp(r['recorded_at']) >= since]
     outcome_rows = read_outcomes(args.outcomes)
     entries, _ = destination_store.read_destinations(args.destinations)
@@ -1753,7 +1845,6 @@ def _execute_locked(args):
     scope = store.decision_sources(receipts, outcome_rows)
     collected = {}
     pending_state = {}
-    state_path = getattr(args, 'observe_state', None) or default_observe_state(getattr(args, 'observations', None))
     try:
         previous_state = json.loads(state_path.read_text()) if state_path.exists() else {}
     except (OSError, ValueError):
@@ -1797,6 +1888,7 @@ def _execute_locked(args):
                 collected[source] = collect_destination(by_name.get(name), ids, slice_deadline, start_after, batch_size)
             except (OSError, ValueError) as error:
                 collected[source] = result('error', short(error))
+                continue  # No new progress was reported.
             cursor = collected[source].pop('_cursor', None)
             next_batch_size = collected[source].pop('_batch_size', BATCH)
             if type(next_batch_size) is not int or not 1 <= next_batch_size <= BATCH:
@@ -1812,21 +1904,24 @@ def _execute_locked(args):
             collected['git'] = collect_git(outcome_rows, scope.get('git', set()), args.git_window_days, started,
                                            deadline, previous_state.get('git_cursor'))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
-        collected['git'] = result('error', short(error))
+        collected['git'] = result('error', short(error), _cursor=previous_state.get('git_cursor'))
     git_cursor = collected['git'].pop('_cursor', None)
     incremental_info = collected.get('t3', {}).pop('incremental', None)
-    run = store.append_run(args.observations, str(uuid.uuid4()), started.isoformat(), datetime.now(timezone.utc).isoformat(), collected)
-    if pending_state is not None:
-        pending_state['destination_cursors'] = destination_cursors
-        pending_state['git_cursor'] = git_cursor
-        if t3_state_updated or not previous_state.get('rowid') or ledger_matches_on_entry:
-            try:
-                pending_state['ledger'] = read_last_ledger_line(args.observations, deadline, pending_state.get('ledger'))
-            except BudgetExhausted:
-                pending_state['ledger'] = pending_state.get('ledger') or ledger_before or empty_ledger_marker(args.observations)
-        save_state(state_path, pending_state)
-    # Printed, never stored: what each evidenced commit's close recorded, beside the live re-check above. Old rows are not_recorded.
+    pending_state['destination_cursors'] = destination_cursors
+    pending_state['git_cursor'] = git_cursor
     closes, _ = split_rows(outcome_rows)
     evidenced = [c for c in closes if c['decision_id'] in scope.get('git', set())]
-    return run | ({'incremental': incremental_info} if incremental_info else {}) | {
-        'recorded_commit_verification': commit_verification_summary(evidenced)}
+    response = {'recorded_commit_verification': commit_verification_summary(evidenced)}
+    if incremental_info:
+        response['incremental'] = incremental_info
+
+    run_id = str(uuid.uuid4())
+    pending = {'run_id': run_id, 'observations': str(Path(args.observations).resolve()), 'response': response,
+               'state': pending_state, 'ledger_before': ledger_before,
+               'refresh_ledger': t3_state_updated or not previous_state.get('rowid') or ledger_matches_on_entry}
+    # Keep the intent until the checkpoint is durable, including a failed fsync after its rename.
+    save_state(pending_path, pending)
+    run = store.append_run(args.observations, run_id, started.isoformat(), datetime.now(timezone.utc).isoformat(), collected)
+    save_run_checkpoint(state_path, args.observations, pending, deadline)
+    pending_path.unlink()
+    return run | response
