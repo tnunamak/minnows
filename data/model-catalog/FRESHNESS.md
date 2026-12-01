@@ -21,10 +21,16 @@ cites the board's source (for example, a board-coverage file). Superseded snapsh
 their original `retrieved_at` and are not checked one by one, because old dated snapshots
 are never rewritten. To clear a stale board, add a new dated snapshot or coverage note.
 
-Promo rates must carry `valid_until` (e.g. Sonnet 5 intro → 2026-08-31). Expired
-rows fail `validate_data_pack.py` — **unless** the row's model id resolves (via
-`models.json`) to `status: "historical"`, in which case a closed `valid_from`…`valid_until`
-window is the intended historical record (e.g. `gpt-5.6-sol-2026-07`, superseded by the
-current `gpt-5.6-sol` row) and is not flagged as a lapsed promo. Mark a model
-`"historical"` in `models.json` only when a current, non-expired row for the same
-model family already exists — never as a way to silence a genuinely stale live rate.
+Promo rates must carry `valid_until` (e.g. Sonnet 5 intro → 2026-08-31).
+An expired historical row is allowed when its model resolves to `status: "historical"`
+and a current, non-expired row for the same model family already exists; the closed
+`valid_from`…`valid_until` window records what used to apply, not a lapsed live rate.
+An expired live promo can also pass when its `post_valid_until` supplies a complete
+follow-on rate (all four prices, as for Argon); never mark a live model historical
+to silence a missing rate.
+
+The OpenAI Sol recheck requires an individually dated source for both GPT-6.2 Sol and
+GPT-5.6 Sol. In the card's notes, add a line per re-read:
+`[pricing-recheck gpt-6.2-sol retrieved_at=YYYY-MM-DD source=SOURCE_ID]`.
+Cite that evidence in the card's `source_ids`; changing the shared card date does not
+re-verify either model, and one model's note never re-verifies the other.
