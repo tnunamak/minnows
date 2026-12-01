@@ -15,7 +15,7 @@ import re
 import sqlite3
 import stat
 import fcntl
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
@@ -26,6 +26,8 @@ DEFAULT_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" 
 DEFAULT_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 SYNC_BATCH_SIZE = 250
 SYNC_BATCH_MESSAGE_BYTES = 8 * 1024 * 1024
+MAX_SEARCH_QUERY_BYTES = 4096
+MAX_SEARCH_TERMS = 64
 
 
 class LedgerSchemaError(ValueError):
@@ -96,12 +98,28 @@ def _completeness(status: str) -> str:
     return "normalized_snapshot_source_unavailable"
 
 
-def _require_private_mode(path: Path, mode: int) -> None:
+@contextmanager
+def _private_fd(path: Path, mode: int, *, directory: bool = False, dir_fd: Optional[int] = None):
+    flags = os.O_RDONLY | os.O_DIRECTORY if directory else os.O_CREAT | os.O_RDWR | os.O_NONBLOCK
     try:
-        path.chmod(mode)
+        fd = os.open(path if dir_fd is None else path.name, flags | os.O_NOFOLLOW, mode, dir_fd=dir_fd)
     except OSError as exc:
-        if stat.S_IMODE(path.stat().st_mode) != mode:
-            raise PermissionError(f"Could not make ledger path private: {path}") from exc
+        raise PermissionError(f"Could not safely open ledger path: {path}") from exc
+    try:
+        status = os.fstat(fd)
+        valid_type = stat.S_ISDIR(status.st_mode) if directory else stat.S_ISREG(status.st_mode) and status.st_nlink == 1
+        if not valid_type or status.st_uid != os.geteuid():
+            raise PermissionError(f"Ledger path must have the expected type and be owned by the current user: {path}")
+        if stat.S_IMODE(status.st_mode) != mode:
+            try:
+                os.fchmod(fd, mode)
+            except OSError as exc:
+                raise PermissionError(f"Could not make ledger path private: {path}") from exc
+            if stat.S_IMODE(os.fstat(fd).st_mode) != mode:
+                raise PermissionError(f"Could not make ledger path private: {path}")
+        yield fd
+    finally:
+        os.close(fd)
 
 
 class Ledger:
@@ -122,12 +140,20 @@ class Ledger:
 
     def close(self) -> None:
         """Release this command's SQLite handle deterministically."""
-        if self._conn is not None:
-            if self._batch_active:
-                self._conn.rollback()
-                self._batch_active = False
-            self._conn.close()
-            self._conn = None
+        conn = self._conn
+        if conn is None:
+            return
+        self._conn = None
+        batch_active = self._batch_active
+        self._batch_active = False
+        try:
+            if batch_active:
+                conn.rollback()
+        except BaseException:
+            with suppress(Exception):
+                conn.close()
+            raise
+        conn.close()
 
     def begin_batch(self) -> None:
         """Start one bounded sync batch; completed earlier batches stay durable."""
@@ -156,26 +182,21 @@ class Ledger:
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
             return self._conn
-        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _require_private_mode(self.data_dir, 0o700)
-        try:
-            fd = os.open(self.db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
-        _require_private_mode(self.db_path, 0o600)
-        conn = sqlite3.connect(self.db_path)
-        conn.row_factory = sqlite3.Row
-        try:
-            self._migrate(conn)
-            conn.execute("PRAGMA foreign_keys = ON")
-            conn.execute("PRAGMA journal_mode = WAL")
-        except Exception:
-            conn.close()
-            raise
+        # This lock is distinct from sync.lock: readers can open while another
+        # command is syncing, but all opens serialize schema and journal setup.
+        with self._locked_file(self.data_dir / "schema.lock", blocking=True) as dir_fd:
+            with _private_fd(self.db_path, 0o600, dir_fd=dir_fd):
+                conn = sqlite3.connect(self.db_path)
+            conn.row_factory = sqlite3.Row
+            try:
+                self._migrate(conn)
+                conn.execute("PRAGMA foreign_keys = ON")
+                conn.execute("PRAGMA journal_mode = WAL")
+            except Exception:
+                conn.close()
+                raise
         self._conn = conn
-        return self._conn
+        return conn
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
@@ -239,21 +260,22 @@ class Ledger:
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @contextmanager
+    def _locked_file(self, path: Path, *, blocking: bool):
+        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with _private_fd(self.data_dir, 0o700, directory=True) as dir_fd:
+            with _private_fd(path, 0o600, dir_fd=dir_fd) as fd:
+                flags = fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB
+                try:
+                    fcntl.flock(fd, flags)
+                except BlockingIOError as exc:
+                    raise LedgerBusyError("another convo sync is already running") from exc
+                yield dir_fd
+
+    @contextmanager
     def sync_lock(self):
         """Fail fast rather than let simultaneous syncs race source-state transitions."""
-        self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        fd = os.open(self.lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-        try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise LedgerBusyError("another convo sync is already running") from exc
+        with self._locked_file(self.lock_path, blocking=False):
             yield
-        finally:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_UN)
-            finally:
-                os.close(fd)
 
     def current_source_outcome(self, harness: str, path: Path, stat_result, parser_version: str,
                                policy_version: str, source_cap: Optional[int]) -> Optional[dict]:
@@ -348,7 +370,7 @@ class Ledger:
                              parser_version: str = "", policy_version: str = "",
                              source_cap: Optional[int] = None) -> None:
         """Record failure metadata without touching the last known-good message rows."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             conn.execute("""
                 INSERT INTO source_files(harness, path, size, mtime_ns, device, inode, ctime_ns,
@@ -420,7 +442,7 @@ class Ledger:
 
     def record_access_failure(self, harness: str, path: Path, error: Exception) -> None:
         """Keep an inaccessible discovered path from being mislabeled as disappeared."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             existing = conn.execute("SELECT id FROM source_files WHERE path = ?", (str(path),)).fetchone()
             if existing:
@@ -498,7 +520,11 @@ class Ledger:
     def _fts_query(query: str) -> Optional[str]:
         # FTS syntax is deliberately not exposed in V1: only Unicode word terms become
         # quoted literals, so punctuation and operators cannot alter the SQL/FTS program.
+        if len(query) > MAX_SEARCH_QUERY_BYTES or len(query.encode("utf-8", errors="surrogatepass")) > MAX_SEARCH_QUERY_BYTES:
+            raise ValueError(f"search query exceeds {MAX_SEARCH_QUERY_BYTES} UTF-8 bytes")
         terms = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
+        if len(terms) > MAX_SEARCH_TERMS:
+            raise ValueError(f"search query exceeds {MAX_SEARCH_TERMS} terms")
         return " AND ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms) or None
 
     def search(self, query: str, limit: int = 20, context: int = 1) -> list[dict]:
