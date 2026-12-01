@@ -27,8 +27,10 @@ HONE_ENABLE_EXTERNAL_LANE=1 hone lane emit|gate|land --packet <id> --repo /path/
 hone reset <id> --repo /path/to/repo           # deliberately reopen a terminal packet (landed needs --force)
 ```
 
-Requirements: Node >= 22.7; `biome` runnable inside the target repo (default `npx biome`);
-`typescript` resolvable from the target repo's node_modules (its own tsc — hone ships no deps).
+Requirements: Node >= 22.7 and `typescript` resolvable from the target repo's node_modules.
+Hone uses the absolute executable set by `HONE_BIOME_PATH`, its own Biome installation, or a
+pinned npm fallback. Set `HONE_TRUST_REPO_BIOME=1` to run a trusted repository's
+`commands.biome` in that checkout.
 Git history is used for churn; a non-git target degrades to churn 0 with `repo_sha: no-git`.
 
 ### Engine vs per-repo state
@@ -69,7 +71,7 @@ scalars replace). A fully specified real profile: [profiles/example-pdpp.yaml](p
 
 | key | default | meaning |
 |---|---|---|
-| `commands.biome` | `npx biome` | how to invoke biome (cwd = `--repo`) |
+| `commands.biome` | `null` | custom command, used with `HONE_TRUST_REPO_BIOME=1` (cwd = `--repo`) |
 | `commands.test` / `.typecheck` | `null` | oracle commands, used by `work` (wave 2) |
 | `analysis.owned_dirs` | `[]` | dirs to analyze (repo-relative); `[]` = auto-detect top-level dirs containing JS/TS |
 | `analysis.scan_depth` | `2` | `find -maxdepth` for the churn-ranking file walk |

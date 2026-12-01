@@ -40,6 +40,9 @@ const ok = (name, cond, detail = '') => {
   if (!cond) process.stderr.write(`FAIL ${name}${detail ? ` — ${detail}` : ''}\n`);
 };
 
+// The fixture controls its checkout and supplies a local measurement stub.
+process.env.HONE_TRUST_REPO_BIOME = '1';
+
 const BIOME_STUB = `process.stdout.write(JSON.stringify({ diagnostics: [{
   message: 'Excessive complexity of 9 detected (max: 1).',
   location: { path: { file: 'src/a.js' }, start: { line: 1, column: 0 } },

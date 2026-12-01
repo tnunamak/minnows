@@ -5,7 +5,7 @@
 version: 1
 
 commands:
-  biome: npx biome
+  biome: null               # use Hone’s Biome unless explicitly opting in to a custom command
   test: pnpm test
   typecheck: pnpm typecheck
 
