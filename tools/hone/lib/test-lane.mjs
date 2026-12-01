@@ -19,7 +19,9 @@
 //
 // Run: node lib/test-lane.mjs   (or: hone lane --self-test). Exit 0 iff all green.
 
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from 'node:fs';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { existsSync, rmSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -296,7 +298,38 @@ export async function laneSelfTest({ verbose = false } = {}) {
     check('baseline receipt file on disk', existsSync(join(root, `quality/receipts/${ID}/baseline-1-direct-test.txt`)));
     check('maker brief digest persisted (attempt 1)', /sha256\(full brief\)=/.test(read(root, `quality/receipts/${ID}/maker-brief-1.digest.txt`) ?? ''));
     check('JSON has brief + packet_yaml + baseline lines + next step', r.json.brief.length > 200 && /candidate_id/.test(r.json.packet_yaml) && r.json.baseline.length === 1 && /hone lane gate/.test(r.json.next));
-    check('re-emit refused (in_progress is not pending)', (await emit(root)).exitCode === 2);
+    const retry = await emit(root);
+    check('clean in-progress emit recovers the exact brief and baseline', retry.exitCode === 0 && retry.json.replayed === true
+      && retry.json.brief === r.json.brief && JSON.stringify(retry.json.baseline) === JSON.stringify(r.json.baseline));
+    check('emitting a brief does not record maker dispatch', st.maker_ran === false);
+    editUtil(root, ST_GOOD);
+    check('emit recovery refuses once maker edits exist', (await emit(root)).exitCode === 2);
+    await gate(root);
+    check('gate records maker dispatch', JSON.parse(read(root, `quality/.lane/${ID}/state.json`)).maker_ran === true);
+  });
+
+  await scenario('emit refuses stale pending snapshot after taking the work lock', async (check) => {
+    const root = fixtureRepo();
+    const original = fs.linkSync;
+    let peer;
+    fs.linkSync = (source, destination) => {
+      if (String(destination).endsWith(`/${ID}.lock`) && !peer) {
+        peer = spawnSync(process.execPath, [fileURLToPath(new URL('../hone', import.meta.url)),
+          'lane', 'emit', '--packet', ID, '--repo', root], { encoding: 'utf8' });
+      }
+      return original(source, destination);
+    };
+    syncBuiltinESMExports();
+    try {
+      const logs = [];
+      const r = await emit(root, { log: (line) => logs.push(line) });
+      check('peer emits; stale caller refuses without rerunning baseline',
+        peer?.status === 0 && r.exitCode === 2 && logs.every((line) => !line.includes('[baseline]')),
+        JSON.stringify({ peer: peer?.status, status: r.exitCode, logs }));
+    } finally {
+      fs.linkSync = original;
+      syncBuiltinESMExports();
+    }
   });
 
   // ---- gate: refusals ----
@@ -522,6 +555,33 @@ export async function laneSelfTest({ verbose = false } = {}) {
     check('claims include deterministic judged_design_claim', claims(root).some((c) => c.type === 'judged_design_claim' && c.judge?.provider === 'deterministic-proof' && /tier certified/.test(c.statement)));
   });
 
+  await scenario('land: a failed cleanup tells operators not to reset', async (check) => {
+    for (const certified of [false, true]) {
+      const packetOverrides = certified ? {
+        proof_class: 'exact_move',
+        certified_equivalence_rung: 'certified-equivalence',
+        evidence_required: [
+          { rung: 'direct-test', command: 'node test.js', expect: 'exit 0' },
+          { rung: 'certified-equivalence', command: 'node test.js', expect: 'exit 0', expect_check: { type: 'exit_code', value: 0 } },
+        ],
+      } : {};
+      const root = fixtureRepo({ packetOverrides });
+      await emit(root);
+      editUtil(root, ST_GOOD);
+      await gate(root);
+      const indexLock = join(root, '.git', 'index.lock');
+      writeFileSync(indexLock, '');
+      try {
+        const outcome = await land(root, certified ? {} : { verdictRaw: verdictJson('PASS', 'clean'), usageRaw: USAGE_OK });
+        check(`failed cleanup remains actionable (certified=${certified})`,
+          outcome.json.manual_cleanup_required === true && !treeClean(root)
+            && claims(root).some((c) => c.type === 'remaining_work' && /manual cleanup required.*do not reset/.test(c.statement)));
+      } finally {
+        rmSync(indexLock);
+      }
+    }
+  });
+
   await scenario('land: exact_move without equivalence rung falls back to normal judge requirement', async (check) => {
     const root = fixtureRepo({ packetOverrides: { proof_class: 'exact_move' } });
     await emit(root);
@@ -597,6 +657,10 @@ export async function laneSelfTest({ verbose = false } = {}) {
     check('verdict: valid parses', parseVerdictInput(verdictJson('PASS', 'ok')).errors.length === 0);
     check('verdict: missing reasoning refused', parseVerdictInput('{"verdict":"PASS","judge":{"provider":"claude"}}').errors.some((e) => /reasoning/.test(e)));
     check('verdict: confidence out of range refused', parseVerdictInput('{"verdict":"PASS","reasoning":"x","confidence":1.5,"judge":{"provider":"claude"}}').errors.some((e) => /confidence/.test(e)));
+    check('verdict: rejects coerced confidence', [false, '0.5'].every((confidence) => {
+      const payload = JSON.parse(verdictJson('PASS', 'fixture'));
+      return parseVerdictInput(JSON.stringify({ ...payload, confidence })).errors.some((e) => /confidence/.test(e));
+    }));
     check('verdict: missing judge refused', parseVerdictInput('{"verdict":"PASS","reasoning":"x"}').errors.some((e) => /judge/.test(e)));
     check('verdict: unknown key refused', parseVerdictInput('{"verdict":"PASS","reasoning":"x","judge":{"provider":"claude"},"extra":1}').errors.some((e) => /unknown key/.test(e)));
   });
@@ -847,6 +911,62 @@ export async function laneSelfTest({ verbose = false } = {}) {
     const l = await bland(root, [ID], { verdictRaw: verdictJson('PASS', 'survivor clean'), usageRaw: USAGE_STAGED });
     check('single-member remainder lands (no batch marker at size 1)', l.exitCode === 0 && packetOnDisk(root).status === 'landed' && !costs(root).find((c) => c.candidate_id === ID && c.landed)?.batch);
     check('tree clean after remainder land', treeClean(root));
+  });
+
+  await scenario('batch bisect: partial restore is cleared and both edits are saved', async (check) => {
+    const root = fixtureRepo({ secondPacket: {
+      files: ['src/extra.js'], touchset: ['src/extra.js'],
+      evidence_required: [{ rung: 'direct-test-2', command: 'test ! -e src/extra.js', expect: 'exit 0' }],
+    } });
+    await emit(root); await emit2(root);
+    editUtil(root, ST_GOOD);
+    const extra = join(root, 'src/extra.js');
+    writeFileSync(extra, 'new file\n');
+    const original = fs.writeFileSync;
+    fs.writeFileSync = (path, ...args) => {
+      if (path === extra) throw new Error('fixture cannot restore the second file');
+      return original(path, ...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      const result = await bgate(root, [ID, ID2]).catch((error) => ({ error: error.message }));
+      const saved = result.json?.recovery_path ? JSON.parse(readFileSync(result.json.recovery_path, 'utf8')) : null;
+      check('restore failure cleans up the first patch and keeps all original changes',
+        result.exitCode === 1 && treeClean(root) && saved?.[ID]?.patch.includes('clamp')
+          && Buffer.from(saved?.[ID2]?.untracked[0]?.content_b64 ?? '', 'base64').toString() === 'new file\n',
+        JSON.stringify({ result, saved }));
+    } finally {
+      fs.writeFileSync = original;
+      syncBuiltinESMExports();
+    }
+  });
+
+  await scenario('batch land: a receipt write failure preserves a durable commit', async (check) => {
+    const root = fixtureRepo({ secondPacket: {} });
+    await emit(root); await emit2(root);
+    editUtil(root, ST_GOOD);
+    writeFileSync(join(root, 'src/util2.js'), ST_GOOD2);
+    await bgate(root, [ID, ID2]);
+    const original = fs.appendFileSync;
+    let failed = false;
+    fs.appendFileSync = (path, ...args) => {
+      if (path === claimsPath(root) && !failed) {
+        failed = true;
+        throw new Error('fixture could not append claim');
+      }
+      return original(path, ...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      const result = await bland(root, [ID, ID2], { verdictRaw: verdictJson('PASS', 'clean'), usageRaw: USAGE_STAGED });
+      check('first commit stays landed and remaining edit is available for repair',
+        failed && result.exitCode === 1 && result.json.results?.[0]?.commit === headInfo(root).split('|').at(-1)
+          && packetOnDisk(root).status === 'landed' && packetOnDisk(root, ID2).status === 'in_progress'
+          && read(root, 'src/util2.js') === ST_GOOD2, JSON.stringify(result.json));
+    } finally {
+      fs.appendFileSync = original;
+      syncBuiltinESMExports();
+    }
   });
 
   await scenario('batch: no-diff member skipped, remainder proceeds; batch land refuses membership mismatch', async (check) => {

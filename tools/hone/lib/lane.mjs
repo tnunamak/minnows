@@ -27,7 +27,7 @@
 // non-landed or gate-red-awaiting-revision · 2 refused (no NEW side effects).
 // stdout is ALWAYS one JSON object (machine interface); logs go to stderr.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -224,6 +224,29 @@ function laneTerminal({ repoRoot, id, state, packet, packetPath, tokens, judgeRa
 
 // ---------------------------------------------------------------- emit
 
+function recoverLaneEmit(repoRoot, id, rawText, makerProvider, judgeProvider) {
+  try {
+    const state = loadState(repoRoot, id);
+    if (!state?.emit_receipt || state.maker_ran || state.gate_attempts) {
+      return refuse(id, 'emit', 'packet is in_progress with no recoverable initial brief; inspect the existing lane');
+    }
+    if (state.maker_provider !== makerProvider || state.judge_provider !== judgeProvider || state.packet_digest !== djb2(rawText)) {
+      return refuse(id, 'emit', 'recovery requires the same providers and unchanged packet contract');
+    }
+    const g = gitContext(repoRoot);
+    const receipt = state.emit_receipt;
+    if (g.git(['rev-parse', 'HEAD']) !== state.head_sha || g.branch !== state.branch || dirtyEntries(g).length) {
+      return refuse(id, 'emit', 'checkout changed since emit; inspect the existing lane before dispatching another maker');
+    }
+    if (readFileSync(receipt.brief_path, 'utf8') !== receipt.brief) {
+      return refuse(id, 'emit', 'saved maker brief disagrees with the sealed receipt');
+    }
+    return { exitCode: 0, json: { ...receipt, replayed: true } };
+  } catch (error) {
+    return refuse(id, 'emit', `cannot recover the saved brief: ${error.message}`);
+  }
+}
+
 export async function executeLaneEmit({ id, repoRoot, makerProvider, judgeProvider, dryRun = false, log = () => {} }) {
   // ---- pure gates (no side effects) ----
   if (!PROVIDERS.includes(makerProvider)) return refuse(id, 'emit', `unknown maker provider '${makerProvider}' (known: ${PROVIDERS.join(', ')})`);
@@ -236,6 +259,9 @@ export async function executeLaneEmit({ id, repoRoot, makerProvider, judgeProvid
   if (schemaErrs.length) return refuse(id, 'emit', `malformed packet (schema v1.1):\n  - ${schemaErrs.join('\n  - ')}`);
   if (packet.execution_gate !== 'autonomous') {
     return refuse(id, 'emit', `execution_gate is '${packet.execution_gate}' — lane executes ONLY autonomous packets (owner_ratify goes to the owner, fail-closed)`);
+  }
+  if (packet.status === 'in_progress' && !dryRun) {
+    return recoverLaneEmit(repoRoot, id, rawText, makerProvider, judgeProvider);
   }
   if (packet.status !== 'pending') {
     return refuse(id, 'emit', `packet status is '${packet.status}' — never re-litigate a persisted outcome; reset status to pending only by owner decision`);
@@ -299,6 +325,12 @@ export async function executeLaneEmit({ id, repoRoot, makerProvider, judgeProvid
   catch (e) { return refuse(id, 'emit', `cannot acquire packet lock: ${e.message}`); }
   if (!lock.ok) return refuse(id, 'emit', lock.reason);
   try {
+    let latest;
+    try { latest = loadPacket(repoRoot, id); }
+    catch (error) { return refuse(id, 'emit', error.message); }
+    if (latest.packet.status !== 'pending' || latest.rawText !== rawText) {
+      return refuse(id, 'emit', 'packet changed while taking the work lock — retry emit to use its current state');
+    }
     const startedAt = Date.now();
     const head = g.git(['rev-parse', 'HEAD']);
     if (/^[0-9a-f]{7,40}$/i.test(packet.repo_sha) && !head.startsWith(packet.repo_sha) && !packet.repo_sha.startsWith(head)) {
@@ -348,27 +380,26 @@ export async function executeLaneEmit({ id, repoRoot, makerProvider, judgeProvid
 
     state.brief_count = 1;
     persistMakerBriefDigest({ repoRoot, gitRoot: g.gitRoot, receiptsDirRel, id, via: 'lane', attempt: 1, briefText: brief });
-    state.maker_ran = true; // from here on a maker is presumed dispatched by the orchestrator
-    saveState(repoRoot, id, state);
-    // full brief on disk too: in-harness makers can Read it instead of a giant prompt relay
+    // Persist the complete brief before sealing its original receipt for read-only recovery.
     const briefPath = join(laneDir(repoRoot, id), 'maker-brief.txt');
+    ensureSelfIgnoredDir(join(repoRoot, 'quality', '.lane'));
+    mkdirSync(dirname(briefPath), { recursive: true });
     writeFileSync(briefPath, brief);
-
-    return {
-      exitCode: 0,
-      json: {
-        ok: true, candidate_id: id, packet_path: packetPath,
-        repo: { git_root: g.gitRoot, repo_root: repoRoot, branch: g.branch, head_sha: head },
-        action: packet.action, proof_class: packet.proof_class, behavior_status: packet.behavior_status,
-        routing,
-        maker_tier: packet.maker_tier, judge_tier: packet.judge_tier,
-        touchset_toplevel: touchTop, not_allowed: packet.not_allowed, plan: packet.plan,
-        evidence: packet.evidence_required.map((r) => ({ rung: r.rung, command: r.command, expect: r.expect, expect_check: r.expect_check ?? null })),
-        baseline: state.receiptLines.slice(),
-        brief, brief_path: briefPath, packet_yaml: rawText,
-        next: `run the maker (apply the brief), then: hone lane gate --packet ${id} --repo ${repoRoot}`,
-      },
+    const receipt = {
+      ok: true, candidate_id: id, packet_path: packetPath,
+      repo: { git_root: g.gitRoot, repo_root: repoRoot, branch: g.branch, head_sha: head },
+      action: packet.action, proof_class: packet.proof_class, behavior_status: packet.behavior_status,
+      routing,
+      maker_tier: packet.maker_tier, judge_tier: packet.judge_tier,
+      touchset_toplevel: touchTop, not_allowed: packet.not_allowed, plan: packet.plan,
+      evidence: packet.evidence_required.map((r) => ({ rung: r.rung, command: r.command, expect: r.expect, expect_check: r.expect_check ?? null })),
+      baseline: state.receiptLines.slice(),
+      brief, brief_path: briefPath, packet_yaml: rawText,
+      next: `run the maker (apply the brief), then: hone lane gate --packet ${id} --repo ${repoRoot}`,
     };
+    state.emit_receipt = receipt;
+    saveState(repoRoot, id, state);
+    return { exitCode: 0, json: receipt };
   } finally {
     lock.release();
   }
@@ -398,6 +429,8 @@ export async function executeLaneGate({ id, repoRoot, makerSummary = null, revis
     usage = u.entries;
   }
 
+  state.maker_ran = true;
+  delete state.emit_receipt;
   const g = gitContext(repoRoot);
   const agg = usage ? aggregateUsage(usage) : null;
   const term = (fields, extras) => laneTerminal({
@@ -593,6 +626,36 @@ export async function executeLaneGate({ id, repoRoot, makerSummary = null, revis
 
 // ---------------------------------------------------------------- land
 
+function recoverFailedChange(g, error, repoRoot) {
+  const pathCtx = { repoRoot, gitRoot: g.gitRoot };
+  const failure = portableErrorText(error.message, pathCtx);
+  try {
+    revertAll(g);
+    return { failure, guidance: 'changes (if any) reverted; reset to pending after fixing', manualCleanup: false };
+  } catch (cleanupError) {
+    const detail = portableErrorText(cleanupError.message, pathCtx);
+    return {
+      failure: `${failure} [REVERT FAILED: ${detail}]`,
+      guidance: 'manual cleanup required; do not reset until the worktree is repaired',
+      manualCleanup: true,
+    };
+  }
+}
+
+function blockFailedLaneLand(base, g, error, operation) {
+  const { failure, guidance, manualCleanup } = recoverFailedChange(g, error, base.repoRoot);
+  return laneTerminal({ ...base, extras: { manual_cleanup_required: manualCleanup } }, {
+    status: 'blocked',
+    blockedOn: `internal-error: ${failure.slice(0, 300)}`,
+    lesson: `engine fault at ${operation}; ${guidance}`,
+    claims: [
+      { type: 'uncertainty', statement: `hone lane ${operation} aborted on internal error: ${failure.slice(0, 200)}` },
+      { type: 'remaining_work', statement: `packet ${base.id} blocked on engine error; ${guidance}` },
+    ],
+    headline: `internal error at ${operation} (fail-closed): ${failure.slice(0, 120)}`,
+  });
+}
+
 export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRaw = null, abort = false, abortReason = null }) {
   let loaded;
   try { loaded = loadPacket(repoRoot, id); }
@@ -615,6 +678,7 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
     if (u.errors.length) return refuse(id, 'land', `malformed --usage:\n  - ${u.errors.join('\n  - ')}`);
     usage = u.entries;
   }
+  if (usage?.some((entry) => entry.role === 'maker')) state.maker_ran = true;
   const tokens = usage ? aggregateUsage(usage) : { inTok: null, outTok: null, total: null, usd: null };
   const stages = usage ?? undefined;
   const quotaPts = usage ? tokens.quotaPts : undefined;
@@ -637,6 +701,7 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
   // ---- explicit abort: infrastructure/maker failure with no final verdict ----
   if (abort) {
     if (!abortReason || !abortReason.trim()) return refuse(id, 'land', `--abort requires --reason TEXT (negative results are recorded knowledge, never silent)`);
+    if (dirtyEntries(g).length) state.maker_ran = true;
     revertAll(g);
     return laneTerminal({ repoRoot, id, state, packet, packetPath, tokens, stages, quotaPts }, {
       status: 'skipped',
@@ -689,17 +754,7 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
         headline: `landed ${commit.slice(0, 12)} on ${g.branch}`,
       });
     } catch (e) {
-      try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
-      return laneTerminal(base, {
-        status: 'blocked',
-        blockedOn: `internal-error: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-        lesson: 'engine fault at certified land time, not a packet fact — fix the engine, reset status to pending',
-        claims: [
-          { type: 'uncertainty', statement: `hone lane certified land aborted on internal error before/at commit: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-          { type: 'remaining_work', statement: `packet ${id} blocked on engine error; changes (if any) reverted; reset to pending after fixing` },
-        ],
-        headline: `internal error at certified land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
-      });
+      return blockFailedLaneLand(base, g, e, 'certified land');
     }
   }
 
@@ -761,18 +816,7 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
       headline: `landed ${commit.slice(0, 12)} on ${g.branch}`,
     });
   } catch (e) {
-    // fail-CLOSED: commit-time containment violation or unclean tree — revert + blocked
-    try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
-    return laneTerminal(base, {
-      status: 'blocked',
-      blockedOn: `internal-error: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-      lesson: 'engine fault at land time, not a packet fact — fix the engine, reset status to pending',
-      claims: [
-        { type: 'uncertainty', statement: `hone lane land aborted on internal error before/at commit: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-        { type: 'remaining_work', statement: `packet ${id} blocked on engine error; changes (if any) reverted; reset to pending after fixing` },
-      ],
-      headline: `internal error at land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
-    });
+    return blockFailedLaneLand(base, g, e, 'land');
   }
 }
 
@@ -795,7 +839,7 @@ const refuseBatch = (batchId, sub, reason) => ({
 
 /** capture one member's working-tree change: tracked patch + untracked file contents. */
 function captureMemberChange(g, touchTop) {
-  const patch = g.git(['diff', '--', ...touchTop]);
+  const patch = g.git(['diff', '--binary', 'HEAD', '--', ...touchTop]);
   const untracked = [];
   for (const e of dirtyEntries(g)) {
     if (e.x !== '?') continue;
@@ -880,6 +924,10 @@ export async function executeLaneBatchGate({ ids, repoRoot, log = () => {} }) {
     log(`  [${m.id}] green batch gate receipt VOID: tree changed since attempt ${m.state.gate.attempt} (receipt ${m.state.gate.tree_hash}, current ${currentHash}) — re-gating the new batch tree state`);
     m.state.gate = null;
     saveState(repoRoot, m.id, m.state);
+  }
+  for (const { state } of members) {
+    state.maker_ran = true;
+    delete state.emit_receipt;
   }
   const memberTerm = (m, fields, extras) => laneTerminal({
     repoRoot, id: m.id, state: m.state, packet: m.packet, packetPath: m.path, extras,
@@ -1044,7 +1092,28 @@ export async function executeLaneBatchGate({ ids, repoRoot, log = () => {} }) {
       await search(subset.slice(0, mid));
       await search(subset.slice(mid));
     };
-    await search(active);
+    const recoveryDir = mkdtempSync(join(batchDir(repoRoot, batchId), 'bisect-'));
+    const recoveryPath = join(recoveryDir, 'member-changes.json');
+    writeFileSync(recoveryPath, JSON.stringify(Object.fromEntries(active.map((m) => [m.id, m.change]))), { mode: 0o600 });
+    let remainder;
+    try {
+      await search(active);
+      const offenderSet = new Set(offenders.map((o) => o.m));
+      remainder = active.filter((m) => !offenderSet.has(m));
+      applyMemberChanges(g, remainder.map((m) => m.change));
+    } catch (error) {
+      const { failure, manualCleanup } = recoverFailedChange(g, error, repoRoot);
+      const detail = manualCleanup ? 'manual cleanup required; do not reset until repaired' : 'partially restored changes were cleared';
+      return {
+        exitCode: 1,
+        json: {
+          ok: false, green: false, batch_id: batchId, members: uniq, results,
+          manual_cleanup_required: manualCleanup, recovery_path: recoveryPath,
+          summary: `hone lane gate --batch — ${batchId}: bisect restore failed (${failure}); ${detail}; original changes saved at ${recoveryPath}`,
+        },
+      };
+    }
+    rmSync(recoveryDir, { recursive: true, force: true });
     for (const { m, red } of offenders) {
       writeFileSync(join(batchDir(repoRoot, batchId), `offender-${m.id}.diff`), m.change.patch + m.change.untracked.map((u) => `\n[untracked ${u.path}: ${u.content_b64.length} b64 bytes]`).join(''));
       m.state.receiptLines.push(`[bisect] batch ${batchId}: isolated as an offender — with ONLY this member's change applied, rung '${red.plan.rung.rung}' fails (${red.verdict.reason}); change reverted, saved to ${join('quality', '.lane', '.batch', batchId, `offender-${m.id}.diff`)}`);
@@ -1060,13 +1129,10 @@ export async function executeLaneBatchGate({ ids, repoRoot, log = () => {} }) {
       });
     }
     const offenderMembers = offenders.map((o) => o.m);
-    const remainder = active.filter((m) => !offenderMembers.includes(m));
     if (!remainder.length) {
-      revertAll(g);
       return { exitCode: 1, json: { ok: false, terminal: 'reverted', batch_id: batchId, members: uniq, results, summary: `hone lane gate --batch — ${batchId}: every member isolated as an offender; all reverted` } };
     }
-    // restore the green remainder, then the AUTHORITATIVE final gate on the exact landing tree
-    applyMemberChanges(g, remainder.map((m) => m.change));
+    // AUTHORITATIVE final gate on the restored, exact landing tree.
     const final = await runPlan(rungPlan(remainder), 'post-bisect');
     bookkeep(final, remainder);
     if (!final.green) {
@@ -1219,37 +1285,52 @@ export async function executeLaneBatchLand({ ids, repoRoot, verdictRaw = null, u
   for (const [i, m] of members.entries()) {
     const remainingTouch = members.slice(i + 1).flatMap((x) => x.state.touchset_toplevel);
     log(`  [land] batch ${batchId} order ${i + 1}/${members.length}: ${m.id}`);
+    const beforeCommit = g.git(['rev-parse', 'HEAD']);
+    let commit;
     try {
-      const commit = landCommit(g, {
+      const claims = buildLandClaims({ packet: m.packet, id: m.id, reasoning: verdict.reasoning, judgeProvider: judgeLabel, receiptLines: m.state.receiptLines, receiptsDirRel: m.state.receipts_dir_rel, pathCtx: { gitRoot: g.gitRoot, repoRoot, prefix: g.prefix } });
+      commit = landCommit(g, {
         packet: m.packet, id: m.id, touchTop: m.state.touchset_toplevel, receiptsDirRel: m.state.receipts_dir_rel,
         pipelineLabel: `hone lane batch ${batchId} (${members.length} orders): maker=${makerLabel} judge=${judgeLabel}`,
         confidence: verdict.confidence, revisionCount: 0, allowedLeftover: remainingTouch,
       });
-      const claims = buildLandClaims({ packet: m.packet, id: m.id, reasoning: verdict.reasoning, judgeProvider: judgeLabel, receiptLines: m.state.receiptLines, receiptsDirRel: m.state.receipts_dir_rel, pathCtx: { gitRoot: g.gitRoot, repoRoot, prefix: g.prefix } });
       const r = termFor(m, i === 0, judgeMeta, {
         status: 'landed', commit, judgeVerdict: verdictLine, lesson: null, claims,
         headline: `landed ${commit.slice(0, 12)} on ${g.branch} (batch ${batchId}, order ${i + 1}/${members.length})`,
       });
       landedResults.push({ id: m.id, terminal: 'landed', commit, summary: r.json.summary });
     } catch (e) {
-      // fail-CLOSED mid-sequence: earlier commits stand (their books are written);
-      // everything not yet committed reverts, remaining members block.
-      try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message}]`; }
+      const observedHead = commit ?? g.git(['rev-parse', 'HEAD']);
+      if (observedHead !== beforeCommit) {
+        const failure = portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot });
+        const result = commit
+          ? { id: m.id, terminal: 'landed', commit, recording_failed: true }
+          : { id: m.id, observed_head: observedHead, recording_failed: true };
+        return {
+          exitCode: 1,
+          json: {
+            ok: false, batch_id: batchId, members: uniq, results: [...landedResults, result],
+            manual_cleanup_required: true, remaining_members: members.slice(i + 1).map((rest) => rest.id),
+            summary: `hone lane land --batch — ${batchId}: HEAD advanced to ${observedHead} while landing ${m.id}; reconcile its records before retrying; remaining changes are still present (${failure})`,
+          },
+        };
+      }
+      const { failure, guidance, manualCleanup } = recoverFailedChange(g, e, repoRoot);
       for (const rest of members.slice(i)) {
-        termFor(rest, false, judgeMeta, {
+        termFor(rest, rest === members[0], judgeMeta, {
           status: 'blocked',
-          blockedOn: `internal-error during batch land: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-          lesson: 'engine fault mid-batch-land; earlier members landed, this one reverted — fix, reset to pending',
+          blockedOn: `internal-error during batch land: ${failure.slice(0, 300)}`,
+          lesson: `engine fault mid-batch-land; ${guidance}`,
           claims: [
-            { type: 'uncertainty', statement: `batch ${batchId} land aborted at ${rest.id}: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-            { type: 'remaining_work', statement: `packet ${rest.id} blocked mid-batch-land; changes reverted; reset to pending after fixing` },
+            { type: 'uncertainty', statement: `batch ${batchId} land aborted at ${rest.id}: ${failure.slice(0, 200)}` },
+            { type: 'remaining_work', statement: `packet ${rest.id} blocked mid-batch-land; ${guidance}` },
           ],
-          headline: `internal error mid-batch-land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
+          headline: `internal error mid-batch-land (fail-closed): ${failure.slice(0, 120)}`,
         });
-        landedResults.push({ id: rest.id, terminal: 'blocked', reason: portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 160) });
+        landedResults.push({ id: rest.id, terminal: 'blocked', reason: failure.slice(0, 160) });
       }
       rmSync(batchDir(repoRoot, batchId), { recursive: true, force: true });
-      return { exitCode: 1, json: { ok: false, terminal: 'blocked', batch_id: batchId, members: uniq, results: landedResults, summary: `hone lane land --batch — ${batchId}: internal error mid-sequence; ${i} landed, rest blocked` } };
+      return { exitCode: 1, json: { ok: false, terminal: 'blocked', batch_id: batchId, members: uniq, results: landedResults, manual_cleanup_required: manualCleanup, summary: `hone lane land --batch — ${batchId}: internal error mid-sequence; ${i} landed, rest blocked` } };
     }
   }
   rmSync(batchDir(repoRoot, batchId), { recursive: true, force: true });
@@ -1325,7 +1406,7 @@ export function parseVerdictInput(raw) {
   if (typeof v.reasoning !== 'string' || !v.reasoning.trim()) errors.push('reasoning: non-empty string required');
   let confidence = null;
   if (v.confidence != null) {
-    const n = Number(v.confidence);
+    const n = v.confidence;
     if (!Number.isFinite(n) || n < 0 || n > 1) errors.push('confidence: number in [0,1] or null required');
     else confidence = n;
   }
