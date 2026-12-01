@@ -1,6 +1,9 @@
 import json
+from datetime import date
 from pathlib import Path
 import unittest
+
+from scripts.recommend_ops import Catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,9 +36,20 @@ class Gemini4ArgonPricingTest(unittest.TestCase):
             with self.subTest(identifier=identifier):
                 self.assertNotEqual(resolve(identifier), 'gemini-4-argon')
         row = doc["models"]["gemini-4-argon"]
-        self.assertEqual((row["fresh_input_per_m"], row["cache_read_per_m"], row["output_per_m"]), (4.0, 0.2, 20.0))
-        self.assertNotIn("valid_until", row)
-        self.assertNotIn("post_valid_until", row)
+        self.assertEqual((row["fresh_input_per_m"], row["cache_read_per_m"], row["output_per_m"]), (2.0, 0.1, 10.0))
+        self.assertEqual(row["valid_until"], "2026-11-30")
+        self.assertEqual(row["post_valid_until"]["fresh_input_per_m"], 4.0)
+        self.assertEqual(row["post_valid_until"]["output_per_m"], 20.0)
+
+    def test_argon_rate_resolves_on_both_sides_of_intro_end(self):
+        catalog = Catalog.from_dir(ROOT / "data" / "model-catalog")
+        intro = catalog.price_at("gemini-4-argon", date(2026, 11, 30))
+        standard = catalog.price_at("gemini-4-argon", date(2026, 12, 1))
+
+        self.assertEqual((intro["fresh_input_per_m"], intro["cache_read_per_m"], intro["output_per_m"]),
+                         (2.0, 0.1, 10.0))
+        self.assertEqual((standard["fresh_input_per_m"], standard["cache_read_per_m"], standard["output_per_m"]),
+                         (4.0, 0.2, 20.0))
 
 
 if __name__ == "__main__":
