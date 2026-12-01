@@ -218,6 +218,72 @@ def test_state_path_must_differ_from_the_other_ledgers(world):
     assert result.returncode == 1 and 'applies to route only' in result.stderr
 
 
+def cli_with_fault(world, fault, *args):
+    world.write()
+    code = """import runpy, sys
+sys.path.insert(0, sys.argv[1])
+""" + fault + """
+sys.argv = sys.argv[2:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    env = dict(os.environ, XDG_CONFIG_HOME=str(world.tmp / 'xdg'), PINNED_NOW=NOW)
+    return subprocess.run([sys.executable, '-c', code, str(TOOL.parent / 'lib'),
+                           str(REPO / 'tests/pinned_clock_cli.py'), *map(str, args), '--json'],
+                          capture_output=True, text=True, env=env, timeout=30)
+
+
+@pytest.mark.parametrize('resume', ['same-decision', 'new-decision'])
+def test_failed_quota_projection_is_repaired_before_next_route(world, resume):
+    flags = ('--record', '--decision-id', 'original', '--parent-model', 'pm',
+             '--parent-provider-instance', 'pp', '--parent-thread', 'pt')
+    fault = """import quota_substitution
+def fail(*args):
+    raise OSError('fixture quota write failed')
+quota_substitution.write_state = fail
+"""
+    result = cli_with_fault(world, fault, 'route', 'review.audit', *world.args(), *flags)
+    assert result.returncode == 1 and 'recorded, but its quota projection is pending' in result.stderr
+    original_receipt = world.receipts.read_bytes()
+    original = json.loads(original_receipt)
+    assert not world.state.exists()
+    if resume == 'same-decision':
+        no_reroute = """import policy_decisions
+def fail(*args, **kwargs):
+    raise AssertionError('replay must not read runtime routing inputs')
+policy_decisions.read_source = fail
+"""
+        replay = cli_with_fault(world, no_reroute, 'route', 'review.audit', *world.args(), *flags)
+        assert replay.returncode == 0, replay.stderr
+        out = json.loads(replay.stdout)
+        assert out.pop('replayed') is True
+        assert out == original
+        assert 'codex' in world.stored()
+    world.codex(92)
+    assert active(world.route('review.audit')) == {'codex': 'held_by_hysteresis'}
+    assert world.receipts.read_bytes() == original_receipt
+    world.codex(80)
+    assert active(world.route('review.audit')) == {'codex': 'released'}
+    replay, _ = world.cli('route', 'review.audit', *world.args(), *flags)
+    assert replay.returncode == 0, replay.stderr
+    assert world.stored() == {}, 'a later release survives replay of the earlier decision'
+
+
+def test_unrecorded_quota_intent_does_not_change_next_route(world):
+    flags = ('--record', '--decision-id', 'never-recorded', '--parent-model', 'pm',
+             '--parent-provider-instance', 'pp', '--parent-thread', 'pt')
+    fault = """import policy_decisions
+def fail(*args):
+    raise OSError('fixture receipt write failed')
+policy_decisions.append_receipt = fail
+"""
+    result = cli_with_fault(world, fault, 'route', 'review.audit', *world.args(), *flags)
+    assert result.returncode != 0 and 'fixture receipt write failed' in result.stderr
+    assert not world.state.exists() and not world.receipts.exists()
+    world.codex(92)
+    assert active(world.route('review.audit')) == {}
+    assert world.stored() == {}
+
+
 # ---- substitution -----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('op, model, effort, extra', AFFECTED)

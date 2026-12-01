@@ -85,12 +85,12 @@ def _parse(value):
     return moment if moment.tzinfo else None
 
 
-def read_state(path):
-    """The stored rows. A missing file is no exhaustion. A malformed file is an error: silence would hide a dead pool."""
+def read_state_document(path):
+    """Read pool rows and completed close projections from the same atomic snapshot."""
     try:
         value = json.loads(Path(path).read_text())
     except FileNotFoundError:
-        return {}
+        return {}, {}
     except (OSError, ValueError) as error:
         raise ValueError(f'allowance state {path} is not valid JSON') from error
     rows = value.get('pools') if isinstance(value, dict) else None
@@ -99,7 +99,14 @@ def read_state(path):
     for key, row in rows.items():
         if not isinstance(row, dict) or _parse(row.get('until')) is None:
             raise ValueError(f'allowance state {path}: pool {key} needs a zoned "until" time')
-    return rows
+    projected = value.get('projected_closes', {})
+    if not isinstance(projected, dict) or any(_parse(until) is None for until in projected.values()):
+        raise ValueError(f'allowance state {path}: invalid projected closes')
+    return rows, projected
+
+
+def read_state(path):
+    return read_state_document(path)[0]
 
 
 def active(rows, key, now):
@@ -117,10 +124,13 @@ def locked(path):
         yield
 
 
-def write_state(path, rows):
+def write_state(path, rows, projected_closes):
     path = Path(path)
     temp = path.with_name(path.name + f'.{os.getpid()}.tmp')
-    temp.write_text(json.dumps({'schema_version': SCHEMA_VERSION, 'pools': rows}, indent=1, sort_keys=True) + '\n')
+    document = {'schema_version': SCHEMA_VERSION, 'pools': rows}
+    if projected_closes:
+        document['projected_closes'] = projected_closes
+    temp.write_text(json.dumps(document, indent=1, sort_keys=True) + '\n')
     os.chmod(temp, 0o600)
     os.replace(temp, path)
 
@@ -176,8 +186,9 @@ def record(path, routes, *, account, pool, message, at, until=None, source='call
     if when <= at:
         raise ValueError('the reset time must be later than now')
     with locked(path):
-        rows = merge(read_state(path), key, when, at, source, message)
-        write_state(path, rows)
+        rows, projected = read_state_document(path)
+        rows = merge(rows, key, when, at, source, message)
+        write_state(path, rows, projected)
     return key, rows[key]
 
 
@@ -188,10 +199,10 @@ def clear(path, routes, *, account, pool):
     if not keys:
         raise ValueError(f'no declared allowance pool {pool} on account {account}')
     with locked(path):
-        rows = read_state(path)
+        rows, projected = read_state_document(path)
         kept = {k: v for k, v in rows.items() if k not in keys}
         if len(kept) != len(rows):
-            write_state(path, kept)
+            write_state(path, kept, projected)
         return len(kept) != len(rows)
 
 
@@ -206,9 +217,24 @@ def sync(path, routes, events, now, *, write):
     updated = from_events(rows, routes, events, now)
     if write and updated != rows:
         with locked(path):
-            updated = from_events(read_state(path), routes, events, now)
-            write_state(path, updated)
+            rows, projected = read_state_document(path)
+            updated = from_events(rows, routes, events, now)
+            write_state(path, updated, projected)
     return updated
+
+
+def project_close(path, routes, event, now, close_key):
+    """Record exhaustion and the close's identity together so replay respects a later clear."""
+    proposed = from_events({}, routes, [event], now)
+    if not proposed:
+        return
+    with locked(path):
+        rows, projected = read_state_document(path)
+        if close_key in projected:
+            return
+        projected = {key: until for key, until in projected.items() if _parse(until) > now}
+        projected[close_key] = max(proposed.values(), key=lambda row: row['until'])['until']
+        write_state(path, from_events(rows, routes, [event], now), projected)
 
 
 def status(routes, rows, now):

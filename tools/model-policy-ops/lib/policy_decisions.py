@@ -2,7 +2,6 @@
 import json
 import math
 import os
-import sys
 import time
 import uuid
 from contextlib import ExitStack
@@ -176,19 +175,18 @@ def run_allowance(args, policy, at):
 def record_cap_from_close(args, policy, close):
     """A close whose `--note` reads as a cap notice exhausts the pool that served the decision.
 
-    The note is the caller's own report of what the arm returned ("Usage Limit Reached ... resets in 6 days"). The
-    pool is the declared one for the receipt's target account and model. A replayed close is skipped: its first
-    recording already stored the row. The event time is the close's `recorded_at`, so the reset is the provider's
-    stated one, counted from the close.
+    The event uses the stored close time and note. A replay can finish a failed projection
+    without extending the provider's reset time or undoing a later allowance clear.
     """
     routes = policy.get('free_routes', [])
-    if not args.note or close.get('replayed') or not allowance.pools(routes):
+    if not close.get('note') or not allowance.pools(routes):
         return
-    target = (find_receipt(args.receipts, args.op) or {}).get('target') or {}
+    target = (find_receipt(args.receipts, close['decision_id']) or {}).get('target') or {}
     event = {'instance': target.get('providerInstanceId'), 'model': target.get('model'), 'kind': 'message', 'source': 'close_note',
-             'at': close['recorded_at'], 'message': args.note}
+             'at': close['recorded_at'], 'message': close['note']}
     path = args.allowance_state or allowance.default_path(args.receipts)
-    allowance.sync(path, routes, [event], directive_store.now(), write=True)
+    close_key = digest([str(args.outcomes.resolve()), close['decision_id'], close['close_id'], close['recorded_at']])
+    allowance.project_close(path, routes, event, directive_store.now(), close_key)
 
 
 def route_choice(args, policy, op, available, available_meta, quota, quota_meta, at, stack):
@@ -474,6 +472,7 @@ def execute_locked(args, policy, stack):
         for other, name in ((args.receipts, '--receipts'), (args.directives, '--directives'), (args.outcomes, '--outcomes'), (args.observations, '--observations')):
             outcomes.refuse_shared_ledger(other, args.quota_state, '--quota-state', first=name)
             outcomes.refuse_shared_ledger(other, lock_path, '--quota-state lock', first=name)
+            outcomes.refuse_shared_ledger(other, quota_substitution.pending_path(args.quota_state), '--quota-state pending', first=name)
     if args.command in ('audit', 'calibrate', 'observe'):
         outcomes.refuse_shared_ledger(args.receipts, args.observations, '--observations')
         outcomes.refuse_shared_ledger(args.outcomes, args.observations, '--observations', first='--outcomes')
@@ -578,6 +577,8 @@ def execute_locked(args, policy, stack):
     old = None if simulation else find_receipt(args.receipts, decision_id)
     if old:
         replayed = replay_receipt(old, request, facts, extensions)
+        if route:
+            quota_substitution.recover_replay(args.quota_state)
         proposed = next((entry.get('target') for entry in dest_entries if entry['name'] == replayed.get('destination')), None)
         apply_experimental_route_policy(replayed, policy, datetime.now(timezone.utc), replay=True, destination_target=proposed)
         return destinations.historical_handoff(replayed)
@@ -835,20 +836,27 @@ def execute_locked(args, policy, stack):
                 if state['write_error']:
                     summary['state_write_error'] = state['write_error']
             elif state['write_error']:
-                # The receipt is already stored and must stay identical on replay, so say it on stderr.
-                print(f"WARN quota substitution state not written after the receipt: {state['write_error']}", file=sys.stderr)
+                raise OSError(f'decision {decision_id} was recorded, but its quota projection is pending: '
+                              f'{state["write_error"]}; retry with the same decision ID')
 
     if (facts or {}).get('snapshot') and return_value.get('destination') != 'dot':
         snapshot_inputs.delete(decision_id)
     if args.record:
+        pending = False
         if route and ctx['substitution']:
             return_value['routing']['quota_substitution']['state_commit'] = 'after_receipt'
+            quota_state = ctx['substitution']['state']
+            pending = quota_substitution.prepare_pending(args.quota_state, quota_state, args.receipts, return_value)
         recorded = append_receipt(args.receipts, return_value, extensions)
         if recorded.get('replayed'):
+            if pending:
+                quota_substitution.recover_pending(args.quota_state)
             proposed = next((entry.get('target') for entry in dest_entries if entry['name'] == recorded.get('destination')), None)
             apply_experimental_route_policy(recorded, policy, datetime.now(timezone.utc), replay=True, destination_target=proposed)
             return destinations.historical_handoff(recorded)
         commit_quota()
+        if pending and quota_state['written']:
+            quota_substitution.clear_pending(args.quota_state)
         return recorded
     commit_quota()
     return return_value

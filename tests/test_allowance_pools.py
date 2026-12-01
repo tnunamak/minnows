@@ -12,7 +12,7 @@ import pytest
 import test_route
 from test_normal_free_routes import PUBLIC, JUDGED, free_rows
 from test_quota_bands import ORACLE, BandWorld
-from test_quota_substitution import NOW
+from test_quota_substitution import NOW, cli_with_fault
 from test_route import DEEPSEEK_FREE, REPO, add_opencode_fixture, event
 
 sys.path.insert(0, str(REPO / 'tools' / 'model-policy-ops' / 'lib'))
@@ -197,6 +197,32 @@ def test_a_close_note_that_reports_a_cap_exhausts_the_pool_that_served_the_run(w
     out = route(world, decision='after-cap')
     assert removed(out, GEMINI, 'antigravity') == 'allowance_exhausted'
     assert removed(out, SONNET, 'antigravity') is None, 'the other pool of the account keeps its allowance'
+
+
+def test_close_replay_repairs_failed_cap_projection_and_respects_clear(world):
+    out = route(world, '--record', '--parent-model', 'pm', '--parent-provider-instance', 'pp', '--parent-thread', 'pt')
+    flags = ('close', out['decision_id'], '--policy', world.tmp / 'policy.json', '--receipts', world.receipts,
+             '--close-id', 'cap-close', '--outcome', 'rejected', '--judged-by', 'parent', '--check', 'none', '--note', CAP_NOTE)
+    fault = """import allowance
+def fail(*args, **kwargs):
+    raise OSError('fixture allowance write failed')
+allowance.write_state = fail
+"""
+    failed = cli_with_fault(world, fault, *flags)
+    assert failed.returncode == 1 and 'fixture allowance write failed' in failed.stderr
+    state = world.receipts.with_name('allowance-exhaustion.json')
+    outcomes = world.receipts.with_name('outcomes.jsonl')
+    before = outcomes.read_bytes()
+    assert not state.exists()
+    result, replay = world.cli(*flags)
+    assert result.returncode == 0 and replay['replayed'] is True, result.stderr
+    assert allowance.read_state(state)['antigravity/antigravity/gemini']['source'] == 'close_note'
+    assert outcomes.read_bytes() == before
+    result, cleared = run_allowance(world, 'clear', '--account', 'antigravity', '--pool', 'gemini')
+    assert result.returncode == 0 and cleared['cleared'] is True
+    result, replay = world.cli(*flags)
+    assert result.returncode == 0 and replay['replayed'] is True
+    assert allowance.read_state(state) == {}
 
 
 def test_a_close_note_that_only_mentions_a_limit_leaves_the_pool_alone(world):

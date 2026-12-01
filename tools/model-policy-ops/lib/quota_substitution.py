@@ -21,6 +21,9 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
+from decision_receipts import find_receipt
+from runtime_sources import digest
+
 STATE_FILE = 'quota-substitution.json'
 SCHEMA_VERSION = 1
 ACTIVE_STATES = ('activated', 'held_by_hysteresis')
@@ -108,20 +111,79 @@ def exclusive(path):
         yield
 
 
-def write_state(path, accounts):
-    """Write a temporary file in the same directory, fsync, close, then replace. The mode is 0600."""
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_document(path, value):
+    """Publish a private, durable snapshot while the caller holds the quota lock."""
     path = Path(path)
     temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
-            stream.write(json.dumps({'schema_version': SCHEMA_VERSION, 'accounts': accounts}, sort_keys=True, indent=1) + '\n')
+            stream.write(json.dumps(value, sort_keys=True, indent=1) + '\n')
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        sync_directory(path.parent)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+
+
+def write_state(path, accounts):
+    write_document(path, {'schema_version': SCHEMA_VERSION, 'accounts': accounts})
+
+
+def pending_path(path):
+    path = Path(path)
+    return path.with_name(path.name + '.pending')
+
+
+def prepare_pending(path, state, receipts, receipt):
+    if state['state'] == 'unreadable' or not state['_changed']:
+        return False
+    write_document(pending_path(path), {'receipt_path': str(Path(receipts).resolve()),
+                                       'decision_id': receipt['decision_id'], 'receipt_sha256': digest(receipt),
+                                       'accounts': state['_accounts']})
+    return True
+
+
+def clear_pending(path):
+    pending = pending_path(path)
+    pending.unlink()
+    sync_directory(pending.parent)
+
+
+def recover_pending(path):
+    """Reconcile the one in-flight transition under the quota lock before reading memory."""
+    try:
+        fd = os.open(pending_path(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return
+    with os.fdopen(fd, encoding='utf-8') as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError('pending quota substitution state must be private')
+        pending = json.load(stream)
+    receipt = find_receipt(pending['receipt_path'], pending['decision_id'])
+    if receipt is not None and digest(receipt) == pending['receipt_sha256']:
+        if read_memory(path)[1] == 'unreadable':
+            raise ValueError('cannot recover pending quota projection while the quota state is unreadable')
+        write_state(path, pending['accounts'])
+    clear_pending(path)
+
+
+def recover_replay(path):
+    pending = pending_path(path)
+    if pending.exists() or pending.is_symlink():
+        with exclusive(path):
+            recover_pending(path)
 
 
 def decide(memory, observed, thresholds, at):
@@ -197,20 +259,25 @@ def evaluate(path, thresholds, observed, at, *, write, stack=None):
     `observed` may be a function of the locked memory snapshot when a held window
     must be read again before choosing the account's current binding window.
     """
-    issue = None
     try:
         if write:
             stack.enter_context(exclusive(path))
-        try:
-            parent_mode = Path(path).parent.stat().st_mode
-        except FileNotFoundError:
-            parent_mode = None  # read-only evaluation with no state directory
-        if parent_mode is not None and parent_mode & 0o022:
-            memory, state, issue = None, 'unreadable', 'state directory must not be group- or world-writable'
-        else:
-            memory, state, issue = read_memory(path)
     except OSError as error:
         memory, state, issue = None, 'unreadable', error.strerror or str(error)
+    else:
+        if write:
+            recover_pending(path)
+        try:
+            try:
+                parent_mode = Path(path).parent.stat().st_mode
+            except FileNotFoundError:
+                parent_mode = None  # read-only evaluation with no state directory
+            if parent_mode is not None and parent_mode & 0o022:
+                memory, state, issue = None, 'unreadable', 'state directory must not be group- or world-writable'
+            else:
+                memory, state, issue = read_memory(path)
+        except OSError as error:
+            memory, state, issue = None, 'unreadable', error.strerror or str(error)
     if callable(observed):
         observed = observed(memory or {})
     accounts, report, constrained, known, unknown = decide(memory, observed, thresholds, at)
@@ -222,7 +289,7 @@ def evaluate(path, thresholds, observed, at, *, write, stack=None):
 def commit(path, state):
     """Commit a prepared transition while the caller still holds the sidecar lock.
 
-    State-file failures remain advisory, as before; a rejected route never calls this.
+    The caller decides how to report a state-file failure; a rejected route never calls this.
     """
     if state['state'] == 'unreadable' or not state['_changed']:
         return
