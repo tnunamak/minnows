@@ -171,17 +171,44 @@ def named_model(world):
     return ('--override', 'provider=codex', '--override', 'model=gpt-6-luna', '--override', 'effort=medium', '--reason', 'named by the caller')
 
 
-def test_resolve_offers_the_destination_beside_the_unchanged_model(pool):
+def test_resolve_prefers_the_destination_instead_of_the_model(pool):
     out = resolve(pool, '--inputs', 'github')
-    alt = out['destination_alternative']
-    assert alt['name'] == 'pool' and alt['target'] == TARGET
-    assert alt['brief_first_line'] == '[pool-decision:res-alt-0001]' and alt['clientRequestId'] == 'res-alt-0001'
-    assert alt['how'] == ('To send this job to pool instead of the resolved model, call delegate_task with this target, '
-                          'clientRequestId, mode async, and a task whose first line is brief_first_line.')
-    assert out['target'] is not None and out['target'] != TARGET and out['launch_ready'] is True
-    assert out['destination_skip']['destinations'] == [{'name': 'pool', 'listed_for_purpose': True}]
+    assert out['destination'] == 'pool' and out['target'] == TARGET and out['launch_ready'] is True
+    assert out['dispatch']['brief_first_line'] == '[pool-decision:res-alt-0001]'
+    assert out['dispatch']['clientRequestId'] == 'res-alt-0001' and out['dispatch']['mode'] == 'async'
+    assert out['model_alternative']['requires_skip_destination'] is True
+    assert out['selection']['target'] is None
+    assert out['reason'].startswith('pool: free,')
     absent = resolve(pool, '--inputs', 'github', cfg=pool.tmp / 'absent.json')
-    assert 'destination_alternative' not in absent and absent['target'] == out['target'], 'the resolved model is the same'
+    assert 'destination_alternative' not in absent and absent['target'] != TARGET
+
+
+def test_eligible_resolve_skip_is_recorded_without_reason_note(pool):
+    out = resolve(pool, '--inputs', 'github', '--skip-destination', 'interactive')
+    assert out['target'] and out['target'] != TARGET
+    assert out['request']['skip_destination'] == ['interactive']
+    assert out['resolve_destination']['parent_skip'] == {'reasons': ['interactive'], 'note': None}
+    assert out['resolve_destination']['fallback']['reasons'] == ['interactive']
+
+
+def test_resolve_local_inputs_decline_and_unlisted_skips_are_refused(pool):
+    out = resolve(pool, '--inputs', 'local')
+    assert out['target'] != TARGET
+    assert out['resolve_destination']['fallback']['reasons'] == ['local-inputs']
+    for why in ('other', 'use-another-worker'):
+        result, _ = pool.cli('resolve', 'review.audit', *pool.args(), '--destinations', pool.cfg,
+                             '--purpose', 'review', '--inputs', 'github', '--skip-destination', why)
+        assert result.returncode != 0 and 'unavailable' in result.stderr
+    missing, _ = pool.cli('resolve', 'review.audit', *pool.args(), '--destinations', pool.cfg,
+                          '--purpose', 'review', '--inputs', 'github', '--skip-destination')
+    assert missing.returncode != 0 and '--skip-destination' in missing.stderr
+
+
+def test_resolve_shows_capacity_from_the_chosen_probe(pool, tmp_path):
+    probe = 'import json; print(json.dumps(dict(available=True, free_lanes=3, lane_capacity=8)))'
+    cfg = config(tmp_path, pool_entry(tmp_path, capacity_command=[sys.executable, '-c', probe]), name='lane-counts.json')
+    out = resolve(pool, '--inputs', 'github', cfg=cfg)
+    assert out['reason'] == 'pool: free, 3 of 8 lanes open today'
 
 
 def test_resolve_alternative_is_declined_by_launch_facts(pool):
@@ -199,9 +226,10 @@ def test_resolve_alternative_needs_the_op_in_scope(pool, tmp_path):
 
 def test_resolve_alternative_without_the_target_in_the_catalog_has_no_target(world, tmp_path):
     world.cfg = config(tmp_path, pool_entry(tmp_path))
-    alt = resolve(world, '--inputs', 'github')['destination_alternative']
-    assert 'target' not in alt and alt['brief_first_line'] == '[pool-decision:res-alt-0001]'
-    assert 'instead of the resolved model' in alt['how'] and 'not in the live catalog' in alt['how']
+    out = resolve(world, '--inputs', 'github')
+    assert out['target'] != TARGET
+    assert out['resolve_destination']['fallback']['source'] == 'catalog'
+    assert 'destination_offer' not in out
 
 
 def compact_resolve(world, *extra):
@@ -216,15 +244,14 @@ def compact_resolve(world, *extra):
     return json.loads(result.stdout)
 
 
-def test_a_named_model_resolve_keeps_the_model_and_the_compact_line_offers_the_destination(pool):
+def test_a_named_model_resolve_uses_free_destination_unless_skipped(pool):
     full = resolve(pool, '--inputs', 'github', *named_model(pool))
-    assert full['target']['model'] == 'gpt-6-luna' and full['target'] != TARGET and full['launch_ready'] is True
-    assert full['destination_alternative']['target'] == TARGET
+    assert full['target'] == TARGET and full['launch_ready'] is True
+    assert full['model_alternative']['arm']['model'] == 'gpt-6-luna'
     compact = compact_resolve(pool, '--inputs', 'github', *named_model(pool))
-    assert compact['target'] == full['target'], "the caller's named model is never overridden"
-    assert compact['alternative'].startswith('the pool also fits this job at no cost: delegate_task ')
-    for part in ('pool', 'acpRegistry', 'res-alt-0001', 'mode=async', '[pool-decision:res-alt-0001]'):
-        assert part in compact['alternative']
+    assert compact['target'] == full['target']
+    assert compact['reason'] == full['reason']
+    assert compact['reason'].startswith('pool: free,')
     assert 'alternative' not in compact_resolve(pool, '--inputs', 'local', *named_model(pool))
 
 

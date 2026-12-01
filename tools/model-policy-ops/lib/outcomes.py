@@ -6,6 +6,7 @@ Every enum is a caller claim. Evidence checks verify existence or a file hash on
 import fcntl
 import hashlib
 import json
+import snapshot_inputs
 import os
 import re
 import stat
@@ -670,6 +671,8 @@ def write_close(args, receipt):
         if assessment['state'] != 'not_applicable':
             record['op_proof_assessment'] = assessment
         append_row(stream, record)
+    if (receipt.get('launch_facts') or {}).get('snapshot'):
+        snapshot_inputs.delete(decision_id)  # the job is decided: its throwaway branch goes
     return record
 
 

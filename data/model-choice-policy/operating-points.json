@@ -1,9 +1,9 @@
 {
   "id": "model-choice-policy",
   "schema_version": 1,
-  "policy_version": "0.2.13",
+  "policy_version": "0.2.14",
   "generated_at": "2026-11-30",
-  "catalog_ref": "data-model-catalog-v0.5.19",
+  "catalog_ref": "data-model-catalog-v0.5.20",
   "doctrine": [
     "Task-shaped operating points, not cheap/default/max ladders",
     "Enumerate and explain; no silent auto-routing",
@@ -989,7 +989,7 @@
       "provider": "opencode",
       "model": "opencode/deepseek-v4.1-flash-free",
       "account": "opencode",
-      "status": "free_as_of_2026-10-15",
+      "status": "free_as_of_2099-01-01",
       "cost_usd": 0,
       "authentication": {
         "state": "none_observed_owner_smoke",
@@ -1322,7 +1322,7 @@
       "provider": "opencode",
       "model": "opencode-go/glm-5.3",
       "account": "opencode",
-      "status": "prepaid_as_of_2026-11-26",
+      "status": "prepaid_as_of_2099-01-01",
       "cost_usd": 0,
       "authentication": {
         "state": "none_observed_owner_smoke",

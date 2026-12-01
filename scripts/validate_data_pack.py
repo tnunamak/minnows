@@ -519,7 +519,7 @@ def validate_pricing(
                     canonical = resolve_model_id(mid, model_registry)
                     if canonical is not None and model_status.get(canonical) == "historical":
                         is_historical = True
-                if not is_historical and date.fromisoformat(vu) < date.today():
+                if not is_historical and future is None and date.fromisoformat(vu) < date.today():
                     errors.add(rp, f"pricing expired valid_until={vu} (remove or update promo rates)")
             except ValueError:
                 pass

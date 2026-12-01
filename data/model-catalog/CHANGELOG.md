@@ -2,6 +2,12 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.20 — 2026-12-01
+
+- Gemini 4 Argon keeps its $2 / $0.10 / $10 introductory rate through 2026-11-30, then uses Google's published $4 / $0.20 / $20 standard rate from 2026-12-01. The resolver is checked on both dates.
+- GPT-5.6 Sol remains at the $4 / $0.40 / $5 / $20 rate shown by OpenAI. The pricing card has a test that requires a re-read by 2026-12-08; no new rate is assigned.
+- Updated the model-choice policy's catalog pin to this release.
+
 ## v0.5.19 — 2026-11-30
 
 - Added OpenAI GPT-6.2 Sol (`gpt-6.2-sol`, tier `sol`, status `ga`, released 2026-11-17 per OpenAI's launch article). API price is $2.00 input, $0.10 cached input, $2.50 cache write (30 minutes) and $10.00 output per M tokens, and the Codex credit rate is 50 / 2.5 / 250 per M tokens; both are identical to GPT-6.1 Sol. Rows are in `pricing/openai-api-2026-07.json` and `pricing/codex-credits-2026-07.json`, each ahead of the GPT-6.1 Sol rule.

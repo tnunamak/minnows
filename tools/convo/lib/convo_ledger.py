@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import stat
 import fcntl
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -95,6 +96,14 @@ def _completeness(status: str) -> str:
     return "normalized_snapshot_source_unavailable"
 
 
+def _require_private_mode(path: Path, mode: int) -> None:
+    try:
+        path.chmod(mode)
+    except OSError as exc:
+        if stat.S_IMODE(path.stat().st_mode) != mode:
+            raise PermissionError(f"Could not make ledger path private: {path}") from exc
+
+
 class Ledger:
     """SQLite-backed session snapshots with idempotent source synchronization."""
 
@@ -148,10 +157,14 @@ class Ledger:
         if self._conn is not None:
             return self._conn
         self.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _require_private_mode(self.data_dir, 0o700)
         try:
-            self.data_dir.chmod(0o700)
-        except OSError:
+            fd = os.open(self.db_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
             pass
+        else:
+            os.close(fd)
+        _require_private_mode(self.db_path, 0o600)
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         try:
@@ -161,10 +174,6 @@ class Ledger:
         except Exception:
             conn.close()
             raise
-        try:
-            self.db_path.chmod(0o600)
-        except OSError:
-            pass
         self._conn = conn
         return self._conn
 

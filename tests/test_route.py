@@ -194,6 +194,12 @@ def add_opencode_fixture(world):
         {'slug': DEEPSEEK_FREE, 'options': [{'id': 'variant', 'values': [{'id': v} for v in ('low', 'high', 'max')]}]},
         {'slug': 'opencode/paid-model', 'options': [{'id': 'variant', 'values': [{'id': 'high'}]}]},
     ]})
+    # The shipped declaration is deliberately paused until its launch gate is complete.
+    # Route behavior tests use this active fixture so they continue to exercise dispatch.
+    route = next(route for route in world.policy['free_routes']
+                 if route['provider'] == 'opencode' and route['model'] == DEEPSEEK_FREE)
+    latest_evidence = max(item['accessed'] for item in route['evidence'])
+    route['status'] = f"free_as_of_{latest_evidence}"
 
 
 def deepseek_flags(*, classification=None, sensitive=False):

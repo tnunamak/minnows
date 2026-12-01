@@ -17,6 +17,23 @@ from runtime_sources import digest, provider_instance, providers, runnable
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,31}')
 NAME_TEXT = '^[a-z0-9][a-z0-9_-]{0,31}$'
 SKIP_REASONS = ('local-inputs', 'synchronous', 'credential', 'unavailable', 'other')
+RESOLVE_SKIP_REASONS = ('local-inputs', 'credential', 'interactive', 'synchronous', 'unavailable')
+CLI_SKIP_REASONS = (*SKIP_REASONS, 'interactive')
+
+
+def resolve_preference(purpose, op, inputs):
+    op = op or ''
+    return (purpose in ('research', 'test-design') or op.startswith('review.')
+            or op in ('fanout.explore', 'docs.lookup')
+            or op.startswith('implement.') and inputs in ('github', 'local'))
+
+
+def free_capacity_reason(name, probe):
+    opened = probe.get('free_lanes', probe.get('lanes_open'))
+    total = probe.get('lane_capacity', probe.get('total_lanes'))
+    if type(opened) is int and type(total) is int and 0 <= opened <= total:
+        return f'{name}: free, {opened} of {total} lanes open today'
+    return f'{name}: free, lane counts not reported'
 MAX_PROBE_BYTES = 64 * 1024
 MAX_STDIN_BYTES = 32 * 1024
 CHUNK = 8192
