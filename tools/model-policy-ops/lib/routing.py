@@ -20,6 +20,7 @@ ROUTER_VERSION = 1
 ARM_KEYS = ('provider', 'model', 'effort')
 PACE_RANK = {'on_track': 0, 'unknown': 1, 'at_risk': 2}
 USED_PCT_FALLBACK_MAX_AGE = timedelta(hours=1)
+USED_PCT_FALLBACK_MAX_PCT = 90   # at 90% used or more, no pace stays unknown: usage alone is not evidence the account is on track
 AVAILABILITY_RANK = {'healthy': 0, 'unknown': 1, 'demoted': 2}
 DEMOTING = ('rate_limit', 'transport')
 SELECTION_BASIS = {'primary': 'primary', 'task_benchmark_prior': 'evidence_prior', 'qualified_free': 'qualified_free_route',
@@ -77,7 +78,7 @@ def quota_view(quota, quota_meta, arm, entry, pace_windows, now, bands=None, dra
         sample_is_fresh = (fetched_at is not None and timedelta(0) <= now - fetched_at <= USED_PCT_FALLBACK_MAX_AGE)
         if (name not in projections and isinstance(raw, dict) and raw.get('indicator') == 'unknown'
                 and sample_is_fresh and window['state'] == 'reported' and type(utilization) in (int, float)
-                and math.isfinite(utilization) and 0 <= utilization < 100 and reset and reset > now):
+                and math.isfinite(utilization) and 0 <= utilization < USED_PCT_FALLBACK_MAX_PCT and reset and reset > now):
             projections[name] = {'projected_pct': utilization, 'projection_basis': 'used_pct_no_pace'}
     forecast = {name: detail['projected_pct'] for name, detail in projections.items()}
     runout = quota_runout(quota, provider_id, source_id)
