@@ -111,9 +111,9 @@ def parse_evidence(raw):
         ref = json.loads(raw)
     except ValueError as error:
         raise ValueError('evidence must be a JSON object') from error
-    if not isinstance(ref, dict) or ref.get('type') not in EVIDENCE_KEYS:
+    kind = ref.get('type') if isinstance(ref, dict) else None
+    if not isinstance(kind, str) or kind not in EVIDENCE_KEYS:
         raise ValueError('evidence needs "type": commit, file, check or pr')
-    kind = ref['type']
     if set(ref) != EVIDENCE_KEYS[kind]:
         raise ValueError(f'{kind} evidence takes exactly: {", ".join(sorted(EVIDENCE_KEYS[kind]))}')
     if kind == 'commit':
@@ -145,18 +145,23 @@ def file_hash_state(path, expected):
         return 'missing'
     except OSError:
         return 'unreadable'
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return 'unreadable'
+            with os.fdopen(fd, 'rb', closefd=False) as stream:
+                digest = hashlib.sha256()
+                total = 0
+                # Count bytes as they are read, in case the file grows during the check.
+                for block in iter(lambda: stream.read(min(1 << 20, MAX_HASH_BYTES - total + 1)), b''):
+                    total += len(block)
+                    if total > MAX_HASH_BYTES:
+                        return 'too_large'
+                    digest.update(block)
+        finally:
+            os.close(fd)
+    except OSError:
         return 'unreadable'
-    with os.fdopen(fd, 'rb') as stream:
-        digest = hashlib.sha256()
-        total = 0
-        # The cap counts bytes actually read, so a file that grows during the read stays bounded.
-        for block in iter(lambda: stream.read(min(1 << 20, MAX_HASH_BYTES - total + 1)), b''):
-            total += len(block)
-            if total > MAX_HASH_BYTES:
-                return 'too_large'
-            digest.update(block)
     return 'hash_matches' if digest.hexdigest() == expected else 'mismatch'
 
 
@@ -371,9 +376,11 @@ def check_row(row):
     check_verification(row)
     stamp = 'recorded_at' if kind == 'close' else 'observed_at'
     try:
-        datetime.fromisoformat(row[stamp])
+        timestamp = datetime.fromisoformat(row[stamp])
     except (TypeError, ValueError):
         raise ValueError(f'{stamp} must be an ISO timestamp') from None
+    if timestamp.utcoffset() is None:
+        raise ValueError(f'{stamp} must include a timezone offset')
     if kind == 'close':
         summary = row['evidence_summary']
         if not isinstance(summary, dict) or type(summary.get('accepted_with_hash_matched_check_log')) is not bool:
@@ -638,7 +645,7 @@ def write_close(args, receipt):
         for old in closes:
             if old['close_id'] == close_id:
                 stored = {k: old[k] for k in intent if k != 'evidence'} | {'evidence': [{k: e[k] for k in e if k not in ('verified_state', 'verified_at', 'verification_scope')} for e in old['evidence']]}
-                if stored != intent or (task_result is not None and old.get('task_result') != task_result):
+                if stored != intent or old.get('task_result') != task_result:
                     raise ValueError('close ID already recorded with changed inputs; use --supersedes with a new ID')
                 return old | {'replayed': True}
         if any(r.get('close_id') == close_id or r.get('followup_id') == close_id for r in rows):
