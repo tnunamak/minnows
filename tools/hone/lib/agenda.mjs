@@ -6,7 +6,7 @@
 // selects and sequences; it does NOT author packets and cannot choose proof tiers (the risk
 // router runs on final packets as always).
 //
-//   hone agenda --repo PATH [--dry-run] [--challenge] [--doctrine PATH]
+//   hone agenda --repo PATH [--dry-run] [--challenge] [--doctrine PATH] [--publication-id ID]
 //
 // Artifacts (all the agenda is allowed to write in the target repo):
 //   quality/AGENDA.md + AGENDA.json            incumbent agenda (human + machine forms)
@@ -31,16 +31,18 @@
 // profile carries `agenda.doctrine_path` (or pass --doctrine); the model receives its text
 // verbatim and the report's threshold flags consume the profile's machine-readable projection
 // (`agenda.named_targets`, `agenda.budget_bands`). The agenda call itself never edits it.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, appendFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactPath, buildContext } from './profile.mjs';
 import { CLAUDE_NO_MCP_ARGS, codexNoMcpArgs, extractFencedJson, noMcpEnv, requireGpt56, runCli } from '../providers/provider.mjs';
 import { slug } from './util.mjs';
 import { hostScrubber, scrubDeep } from './portable.mjs';
 import { readPacketPool } from './report.mjs';
 import { loadVerifiedInventorySnapshot } from './inventory-snapshot.mjs';
-import { notChosenPath, selectionLedgerPath, readAgendaArtifacts } from './agenda-consume.mjs';
+import { acquireWorkLock } from './work.mjs';
+import { agendaCurrentPath, agendaGenerationPath, notChosenPath, selectionLedgerPath, readAgendaArtifacts } from './agenda-consume.mjs';
 
 const AGENDA_TIMEOUT_MS = Number(process.env.HONE_AGENDA_TIMEOUT_MS ?? 20 * 60 * 1000);
 const EVIDENCE_TYPES = ['sensor', 'corpus', 'b-inventory', 'test-gap', 'incident'];
@@ -172,15 +174,31 @@ function digestPackets(repoRoot) {
   return L.join('\n');
 }
 
+function parseDigestRows(text) {
+  const rows = [];
+  let malformed = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line);
+      if (!row || typeof row !== 'object' || Array.isArray(row)) malformed++;
+      else rows.push(row);
+    } catch { malformed++; }
+  }
+  return { rows, malformed };
+}
+
 function digestCost(repoRoot) {
   const path = join(repoRoot, 'quality', 'cost.jsonl');
   if (!existsSync(path)) return 'cost ledger: (empty)';
-  const rows = readFileSync(path, 'utf8').split('\n').filter((l) => l.trim()).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-  if (!rows.length) return 'cost ledger: (empty)';
+  const { rows, malformed } = parseDigestRows(readFileSync(path, 'utf8'));
+  if (!rows.length && !malformed) return 'cost ledger: (empty)';
   const usd = rows.filter((r) => Number.isFinite(r.cost_usd)).reduce((s, r) => s + r.cost_usd, 0);
   const landed = rows.filter((r) => r.outcome === 'landed').length;
-  const L = [`cost actuals: ${rows.length} jobs · $${usd.toFixed(2)} total · ${landed} landed (${landed ? `$${(usd / landed).toFixed(2)}/landed` : 'n/a'})`,
-    'job · outcome · $ · wall_s · revisions · judge:'];
+  const header = malformed
+    ? `cost actuals: INCOMPLETE (${malformed} malformed rows; showing valid entries only)`
+    : `cost actuals: ${rows.length} jobs · $${usd.toFixed(2)} total · ${landed} landed (${landed ? `$${(usd / landed).toFixed(2)}/landed` : 'n/a'})`;
+  const L = [header, 'job · outcome · $ · wall_s · revisions · judge:'];
   for (const r of rows.slice(-25)) {
     L.push(`  ${r.candidate_id} · ${r.outcome} · ${Number.isFinite(r.cost_usd) ? `$${r.cost_usd.toFixed(2)}` : 'n/a'} · ${r.wall_time_s} · ${r.revision_count} · ${r.judge_result ?? '-'}`);
   }
@@ -222,8 +240,7 @@ function digestQueue(repoRoot, gitRoot) {
   return null;
 }
 
-function digestPriorAgenda(repoRoot) {
-  const { agenda } = readAgendaArtifacts(repoRoot);
+function digestPriorAgenda(agenda) {
   if (!agenda) return null;
   const L = [`prior agenda ${agenda.agenda_id} (${agenda.created}) — rank · id · class · verification · what:`];
   for (const it of agenda.items ?? []) {
@@ -234,17 +251,18 @@ function digestPriorAgenda(repoRoot) {
   return L.join('\n');
 }
 
-function digestSelectionLedger(repoRoot) {
-  const path = selectionLedgerPath(repoRoot);
-  if (!existsSync(path)) return null;
-  const rows = readFileSync(path, 'utf8').split('\n').filter((l) => l.trim()).slice(-30);
-  return ['selection ledger (predicted, most recent last):',
-    ...rows.map((l) => { try { const r = JSON.parse(l); return `  ${r.agenda_id} · #${r.rank} ${r.item_id} · ${r.predicted?.class} · est $${r.predicted?.est_cost_usd ?? '?'}`; } catch { return null; } }).filter(Boolean),
+function digestSelectionLedger(text) {
+  if (!text) return null;
+  const { rows, malformed } = parseDigestRows(text);
+  const header = malformed
+    ? `selection ledger: INCOMPLETE (${malformed} malformed rows; showing valid entries only)`
+    : 'selection ledger (predicted, most recent last):';
+  return [header,
+    ...rows.slice(-30).map((r) => `  ${r.agenda_id} · #${r.rank} ${r.item_id} · ${r.predicted?.class} · est $${r.predicted?.est_cost_usd ?? '?'}`),
   ].join('\n');
 }
 
-function digestNotChosen(repoRoot) {
-  const entries = readAgendaArtifacts(repoRoot).notChosen;
+function digestNotChosen(entries) {
   const keys = Object.keys(entries);
   if (!keys.length) return null;
   return ['NOT-chosen aging (age_count = consecutive agendas not chosen; ≥3 triggers the run floor):',
@@ -271,9 +289,10 @@ export function assembleAgendaContext({ repoRoot, gitRoot, doctrinePath, profile
     ['doctrine:named-targets', digestNamedTargets(profileAgenda)],
   ];
   if (!blind) {
-    raw.push(['prior-agenda', digestPriorAgenda(repoRoot)]);
-    raw.push(['selection-ledger', digestSelectionLedger(repoRoot)]);
-    raw.push(['not-chosen-aging', digestNotChosen(repoRoot)]);
+    const { agenda, notChosen, raws } = readAgendaArtifacts(repoRoot);
+    raw.push(['prior-agenda', digestPriorAgenda(agenda)]);
+    raw.push(['selection-ledger', digestSelectionLedger(raws.ledger)]);
+    raw.push(['not-chosen-aging', digestNotChosen(notChosen)]);
   }
   const sections = raw
     .filter(([, text]) => text != null)
@@ -497,7 +516,7 @@ export function verifySensorCitation(citation, idx) {
     }
     if (!candidates.length) return { ok: false, detail: `'${name}' not found in the inventory for metric '${metric}'` };
   }
-  if (candidates.some((c) => Number(c) === value)) return { ok: true, detail: `reproduced: ${name}:${metric}${fn ? `[${fn}]` : ''}=${value}` };
+  if (candidates.some((c) => Number.isFinite(c) && c === value)) return { ok: true, detail: `reproduced: ${name}:${metric}${fn ? `[${fn}]` : ''}=${value}` };
   return { ok: false, detail: `does not reproduce — inventory says ${candidates.join(' or ')}, citation says ${value}` };
 }
 
@@ -580,11 +599,8 @@ export function renderAgendaMd(a, { agedEntries = {} } = {}) {
   return L.join('\n');
 }
 
-/** merge this agenda's not_chosen into quality/agendas/not-chosen.json (aging counters). */
-export function mergeNotChosen(repoRoot, agendaDoc) {
-  const path = notChosenPath(repoRoot);
-  const prior = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : { version: 1, entries: {} };
-  const entries = prior.entries ?? {};
+/** Age omissions against the preceding published generation. */
+function mergeNotChosen(entries, agendaDoc) {
   const ts = agendaDoc.created;
   const chosen = new Set(agendaDoc.items.flatMap((it) => [it.id, ...it.packet_ids]));
   for (const nc of agendaDoc.not_chosen) {
@@ -600,27 +616,102 @@ export function mergeNotChosen(repoRoot, agendaDoc) {
     }
   }
   for (const key of Object.keys(entries)) if (chosen.has(key)) delete entries[key];
-  mkdirSync(join(repoRoot, 'quality', 'agendas'), { recursive: true });
-  writeFileSync(path, JSON.stringify({ version: 1, updated: ts, entries }, null, 2) + '\n');
   return entries;
 }
 
-/** one selection-ledger line per ranked item (design amendment 6 — meta-evaluate the chooser). */
-export function appendSelectionLedger(repoRoot, agendaDoc) {
-  const path = selectionLedgerPath(repoRoot);
-  mkdirSync(join(repoRoot, 'quality'), { recursive: true });
-  for (const it of agendaDoc.items) {
-    appendFileSync(path, JSON.stringify({
-      agenda_id: agendaDoc.agenda_id,
-      agenda_ts: agendaDoc.created,
-      item_id: it.id,
-      rank: it.rank,
-      model_rank: it.model_rank,
-      verification: it.verification,
-      predicted: { gain: it.predicted_gain, est_cost_usd: it.est_cost.usd, class: it.workflow_class },
-      packet_ids: it.packet_ids,
-      campaign_id: it.campaign_id,
-    }) + '\n');
+function selectionRows(agendaDoc) {
+  return agendaDoc.items.map((it) => JSON.stringify({
+    agenda_id: agendaDoc.agenda_id,
+    agenda_ts: agendaDoc.created,
+    item_id: it.id,
+    rank: it.rank,
+    model_rank: it.model_rank,
+    verification: it.verification,
+    predicted: { gain: it.predicted_gain, est_cost_usd: it.est_cost.usd, class: it.workflow_class },
+    packet_ids: it.packet_ids,
+    campaign_id: it.campaign_id,
+  }) + '\n').join('');
+}
+
+function replaceSymlink(path, target) {
+  const tmp = `${path}.tmp-${randomUUID()}`;
+  try {
+    symlinkSync(relative(dirname(path), target), tmp);
+    renameSync(tmp, path);
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+}
+
+function findPublishedAgenda(repoRoot, id) {
+  const { agenda, ledger } = readAgendaArtifacts(repoRoot);
+  if (agenda?.agenda_id === id) return agenda;
+  if (!ledger.some((row) => row?.agenda_id === id)) return null;
+  const history = join(repoRoot, 'quality', 'agendas');
+  return readJson(join(history, 'generations', id, 'AGENDA.json')) ?? readJson(join(history, `${id}.json`));
+}
+
+function publishAgenda(repoRoot, agenda, log) {
+  const lock = acquireWorkLock(repoRoot, '.agenda-publication', log, { requirePackets: false });
+  if (!lock.ok) throw new Error(lock.reason);
+  try {
+    const id = agenda.agenda_id;
+    const priorReceipt = findPublishedAgenda(repoRoot, id);
+    if (priorReceipt) return { replay: priorReceipt };
+    const qdir = join(repoRoot, 'quality');
+    const history = join(qdir, 'agendas');
+    const generations = join(history, 'generations');
+    const pointer = agendaCurrentPath(repoRoot);
+    const files = new Map([
+      ['AGENDA.json', join(qdir, 'AGENDA.json')],
+      ['AGENDA.md', join(qdir, 'AGENDA.md')],
+      ['not-chosen.json', notChosenPath(repoRoot)],
+      ['selection-ledger.jsonl', selectionLedgerPath(repoRoot)],
+    ]);
+    mkdirSync(generations, { recursive: true });
+    if (!agendaGenerationPath(repoRoot)) {
+      // Preserve the legacy view while installing the compatibility symlinks.
+      const legacy = join(generations, 'legacy');
+      mkdirSync(legacy, { recursive: true });
+      for (const [name, file] of files) {
+        if (existsSync(file)) copyFileSync(file, join(legacy, name));
+      }
+      replaceSymlink(pointer, legacy);
+    }
+    for (const [name, file] of files) replaceSymlink(file, join(pointer, name));
+
+    const previous = agendaGenerationPath(repoRoot);
+    const omissionPath = join(previous, 'not-chosen.json');
+    const ledgerPath = join(previous, 'selection-ledger.jsonl');
+    const entries = mergeNotChosen(readJson(omissionPath)?.entries ?? {}, agenda);
+    const ledger = existsSync(ledgerPath) ? readFileSync(ledgerPath, 'utf8') : '';
+    const generation = join(generations, id);
+    // An earlier attempt can leave an unpublished directory. The receipt check
+    // above distinguishes it from a generation that already applied this ID.
+    mkdirSync(generation, { recursive: true });
+    writeFileSync(join(generation, 'AGENDA.json'), JSON.stringify(agenda, null, 2) + '\n');
+    writeFileSync(join(generation, 'AGENDA.md'), renderAgendaMd(agenda, { agedEntries: entries }));
+    writeFileSync(join(generation, 'not-chosen.json'),
+      JSON.stringify({ version: 1, updated: agenda.created, entries }, null, 2) + '\n');
+    writeFileSync(join(generation, 'selection-ledger.jsonl'),
+      ledger + (ledger && !ledger.endsWith('\n') ? '\n' : '') + selectionRows(agenda));
+    // Retain the outgoing history at its permanent path. Stage the incoming
+    // aliases through the pointer, where both become readable on the same switch.
+    const previousId = basename(previous);
+    for (const ext of ['md', 'json']) {
+      if (previousId !== 'legacy') {
+        replaceSymlink(join(history, `${previousId}.${ext}`), join(previous, `AGENDA.${ext}`));
+      }
+      const name = `${id}.${ext}`;
+      replaceSymlink(join(generation, name), join(generation, `AGENDA.${ext}`));
+      replaceSymlink(join(history, name), join(pointer, name));
+    }
+    replaceSymlink(pointer, generation);
+    return {
+      written: ['quality/AGENDA.json', 'quality/AGENDA.md', `quality/agendas/${id}.{json,md}`, 'quality/agendas/not-chosen.json', 'quality/selection-ledger.jsonl'],
+    };
+  } finally {
+    lock.release();
   }
 }
 
@@ -685,34 +776,42 @@ export function diffAgendas(incumbent, challenger) {
 async function claudeExec(prompt, { timeoutMs = AGENDA_TIMEOUT_MS } = {}) {
   const model = process.env.HONE_AGENDA_CLAUDE_MODEL || 'opus'; // strong tier by default
   const cwd = mkdtempSync(join(tmpdir(), 'hone-agenda-'));
-  const args = ['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', ...CLAUDE_NO_MCP_ARGS];
-  const { stdout, durationMs } = await runCli('claude', args, { input: prompt, timeoutMs, cwd, env: noMcpEnv() });
-  let envelope;
-  try { envelope = JSON.parse(stdout); }
-  catch { throw Object.assign(new Error(`claude -p emitted non-JSON envelope: ${stdout.slice(0, 300)}`), { kind: 'bad-envelope' }); }
-  if (envelope.is_error) throw Object.assign(new Error(`claude -p returned is_error: ${String(envelope.result).slice(0, 300)}`), { kind: 'provider-error' });
-  return {
-    text: envelope.result ?? '',
-    meta: {
-      provider: 'claude', model, durationMs,
-      costUsd: envelope.total_cost_usd ?? null,
-      tokens: envelope.usage ? { input: envelope.usage.input_tokens ?? null, output: envelope.usage.output_tokens ?? null } : null,
-    },
-  };
+  try {
+    const args = ['-p', '--model', model, '--output-format', 'json', '--no-session-persistence', ...CLAUDE_NO_MCP_ARGS];
+    const { stdout, durationMs } = await runCli('claude', args, { input: prompt, timeoutMs, cwd, env: noMcpEnv() });
+    let envelope;
+    try { envelope = JSON.parse(stdout); }
+    catch { throw Object.assign(new Error(`claude -p emitted non-JSON envelope: ${stdout.slice(0, 300)}`), { kind: 'bad-envelope' }); }
+    if (envelope.is_error) throw Object.assign(new Error(`claude -p returned is_error: ${String(envelope.result).slice(0, 300)}`), { kind: 'provider-error' });
+    return {
+      text: envelope.result ?? '',
+      meta: {
+        provider: 'claude', model, durationMs,
+        costUsd: envelope.total_cost_usd ?? null,
+        tokens: envelope.usage ? { input: envelope.usage.input_tokens ?? null, output: envelope.usage.output_tokens ?? null } : null,
+      },
+    };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 async function codexExec(prompt, { timeoutMs = AGENDA_TIMEOUT_MS } = {}) {
   const model = requireGpt56(process.env.HONE_AGENDA_CODEX_MODEL || process.env.HONE_CODEX_MODEL || 'gpt-5.6-sol');
   const dir = mkdtempSync(join(tmpdir(), 'hone-agenda-'));
-  const outFile = join(dir, 'last-message.txt');
-  const mcpArgs = await codexNoMcpArgs(dir);
-  const args = ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--color', 'never', '-m', model, ...mcpArgs, '-o', outFile, '-'];
-  const { stdout, stderr, durationMs } = await runCli('codex', args, { input: prompt, timeoutMs, cwd: dir });
-  let text = '';
-  try { text = readFileSync(outFile, 'utf8'); }
-  catch { throw Object.assign(new Error(`codex exec produced no last-message file; stderr: ${stderr.slice(0, 300)}`), { kind: 'no-output' }); }
-  const m = /tokens used[^\d]*([\d,]+)/i.exec(stdout + '\n' + stderr);
-  return { text, meta: { provider: 'codex', model, durationMs, costUsd: null, tokens: { total: m ? Number(m[1].replaceAll(',', '')) : null } } };
+  try {
+    const outFile = join(dir, 'last-message.txt');
+    const mcpArgs = await codexNoMcpArgs(dir);
+    const args = ['exec', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '--color', 'never', '-m', model, ...mcpArgs, '-o', outFile, '-'];
+    const { stdout, stderr, durationMs } = await runCli('codex', args, { input: prompt, timeoutMs, cwd: dir });
+    let text = '';
+    try { text = readFileSync(outFile, 'utf8'); }
+    catch { throw Object.assign(new Error(`codex exec produced no last-message file; stderr: ${stderr.slice(0, 300)}`), { kind: 'no-output' }); }
+    const m = /tokens used[^\d]*([\d,]+)/i.exec(stdout + '\n' + stderr);
+    return { text, meta: { provider: 'codex', model, durationMs, costUsd: null, tokens: { total: m ? Number(m[1].replaceAll(',', '')) : null } } };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function realDeps() {
@@ -725,7 +824,17 @@ function realDeps() {
 // ---------------------------------------------------------------- the executor
 
 export async function executeAgenda(opts, deps) {
-  const { repoRoot, gitRoot, repoSha, doctrinePath, profileAgenda = null, challenge = false, dryRun = false } = opts;
+  const { repoRoot, gitRoot, repoSha, doctrinePath, profileAgenda = null, challenge = false, dryRun = false, publicationId } = opts;
+  if (publicationId !== undefined && (typeof publicationId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(publicationId) || challenge)) {
+    throw new Error('publication-id must be 1–80 letters, digits, underscores or hyphens, start with a letter or digit, and be used for an incumbent agenda');
+  }
+  const replayResult = (agenda) => ({
+    outcome: 'agenda', exitCode: 0, agenda, summary: `hone agenda — ${agenda.agenda_id}: already published`,
+  });
+  if (publicationId && !dryRun) {
+    const receipt = findPublishedAgenda(repoRoot, `agenda-${publicationId}`);
+    if (receipt) return replayResult(receipt);
+  }
   loadVerifiedInventorySnapshot(repoRoot, repoSha);
   const log = deps.log;
   const provider = challenge ? 'codex' : 'claude'; // challenger uses the OTHER family (amendment 4)
@@ -786,7 +895,7 @@ export async function executeAgenda(opts, deps) {
   // model prose lands in AGENDA.*, agendas/*, not-chosen.json and the selection ledger: scrub once, here
   const agendaDoc = scrubDeep({
     version: 1,
-    agenda_id: `${challenge ? 'challenge' : 'agenda'}-${stamp}`,
+    agenda_id: challenge ? `challenge-${stamp}` : `agenda-${publicationId ?? `${stamp}-${randomUUID()}`}`,
     created,
     trigger: 'manual', // automated triggers documented in the header, wired later
     challenge,
@@ -822,14 +931,9 @@ export async function executeAgenda(opts, deps) {
     writeFileSync(join(histDir, `${agendaDoc.agenda_id}-diff.md`), diff);
     written.push(`quality/agendas/${agendaDoc.agenda_id}.json`, `quality/agendas/${agendaDoc.agenda_id}.md`, `quality/agendas/${agendaDoc.agenda_id}-diff.md`);
   } else {
-    const agedEntries = mergeNotChosen(repoRoot, agendaDoc); // before render: md annotates ages
-    const md = renderAgendaMd(agendaDoc, { agedEntries });
-    writeFileSync(join(qdir, 'AGENDA.json'), jsonText);
-    writeFileSync(join(qdir, 'AGENDA.md'), md);
-    writeFileSync(join(histDir, `${agendaDoc.agenda_id}.json`), jsonText);
-    writeFileSync(join(histDir, `${agendaDoc.agenda_id}.md`), md);
-    appendSelectionLedger(repoRoot, agendaDoc);
-    written.push('quality/AGENDA.json', 'quality/AGENDA.md', `quality/agendas/${agendaDoc.agenda_id}.{json,md}`, 'quality/agendas/not-chosen.json', 'quality/selection-ledger.jsonl');
+    const publication = publishAgenda(repoRoot, agendaDoc, log);
+    if (publication.replay) return replayResult(publication.replay);
+    written.push(...publication.written);
   }
 
   const costLine = meta?.costUsd != null ? `$${meta.costUsd.toFixed(4)}` : (meta?.tokens?.total != null ? `${meta.tokens.total} tokens (no $ reported)` : 'cost unreported');
@@ -867,6 +971,7 @@ export async function runAgenda(flags) {
     profileAgenda: profAgenda,
     challenge: !!flags.challenge,
     dryRun: !!flags['dry-run'],
+    publicationId: flags['publication-id'],
   }, realDeps());
   process.stdout.write(res.summary + '\n');
   process.exitCode = res.exitCode;
