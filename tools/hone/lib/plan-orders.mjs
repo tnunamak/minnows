@@ -5,7 +5,7 @@
 // the authority. Invalid or malformed-baseline packets get at most two repair rounds;
 // anything still invalid is discarded, never written.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildContext, HONE_ROOT, repoRootArtifact } from './profile.mjs';
@@ -32,7 +32,8 @@ export async function runPlanOrders(flags) {
     return;
   }
   const repoRoot = flags.repo || '.';
-  const max = Number(flags.max ?? 10);
+  const max = planLimit(flags.max ?? 10);
+  const timeoutMs = planTimeout();
   const classFilter = String(flags.class ?? 'both');
   const targetDirs = typeof flags['target-dirs'] === 'string'
     ? flags['target-dirs'].split(',').map((s) => s.trim()).filter(Boolean)
@@ -40,6 +41,7 @@ export async function runPlanOrders(flags) {
   const provider = (await import('../providers/codex.mjs')).default;
   const res = await executePlanOrders({ repoRoot, max, classFilter, targetDirs }, {
     provider,
+    timeoutMs,
     collect: collectFreshMeasurements,
     authoringMode: flags.freeform || flags['free-form'] || flags.legacy || flags['legacy-authoring'] ? 'freeform' : 'structured',
   });
@@ -95,9 +97,23 @@ async function collectFreshMeasurements({ repoRoot, max, targetDirs }) {
   };
 }
 
-const PLAN_ORDERS_TIMEOUT_MS = Number(process.env.HONE_PLAN_TIMEOUT_MS ?? 20 * 60 * 1000);
+function planLimit(value) {
+  const max = typeof value === 'string' && value.trim() ? Number(value) : value;
+  if (!Number.isSafeInteger(max) || max < 0) throw new Error('--max must be a nonnegative integer');
+  return max;
+}
+
+function planTimeout() {
+  const timeoutMs = Number(process.env.HONE_PLAN_TIMEOUT_MS ?? 20 * 60 * 1000);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647) {
+    throw new Error('HONE_PLAN_TIMEOUT_MS must be an integer between 1 and 2147483647 milliseconds');
+  }
+  return timeoutMs;
+}
 
 export async function executePlanOrders({ repoRoot, max = 10, classFilter = 'both', targetDirs = [] }, deps) {
+  max = planLimit(max);
+  const timeoutMs = deps.timeoutMs ?? planTimeout();
   const ctx = buildContext(repoRoot);
   const repoAbs = ctx.repoRoot;
   const measurements = await deps.collect({ repoRoot: repoAbs, max, targetDirs });
@@ -110,7 +126,7 @@ export async function executePlanOrders({ repoRoot, max = 10, classFilter = 'bot
   let preflight = { passed: [], discarded: [] };
   const preflightHistory = [];
   for (let round = 0; round < 3; round++) {
-    const reply = await deps.provider.complete(prompt, { timeoutMs: PLAN_ORDERS_TIMEOUT_MS });
+    const reply = await deps.provider.complete(prompt, { timeoutMs });
     const parsed = parseOrdersReply(reply.text);
     const materialized = authoringMode === 'structured'
       ? materializeStructuredOrders(parsed.orders, measurements)
@@ -139,6 +155,7 @@ export async function executePlanOrders({ repoRoot, max = 10, classFilter = 'bot
   }
 
   const written = [];
+  const alreadyFiled = [];
   const discarded = [];
   const outDir = join(repoAbs, 'quality', 'packets');
   mkdirSync(outDir, { recursive: true });
@@ -156,13 +173,19 @@ export async function executePlanOrders({ repoRoot, max = 10, classFilter = 'bot
       continue;
     }
     const path = join(outDir, `${order.candidate_id}.yaml`);
-    writePacket(path, order); // validated + host paths scrubbed from free text
-    written.push({ candidate_id: order.candidate_id, path, action: order.action, proof_class: order.proof_class });
+    const publication = writePacket(path, order, { exclusive: true });
+    if (publication === 'already-filed') {
+      alreadyFiled.push(order.candidate_id);
+    } else if (publication === 'conflict') {
+      discarded.push({ candidate_id: order.candidate_id, reason: 'existing canonical packet conflicts with proposed order' });
+    } else {
+      written.push({ candidate_id: order.candidate_id, path, action: order.action, proof_class: order.proof_class });
+    }
   }
   for (const bad of invalid) {
     discarded.push({ candidate_id: bad.candidate_id ?? '(parse)', reason: bad.errors.join('; ') });
   }
-  return { repoRoot: repoAbs, measurements, attempts, written, invalid, discarded, preflight, preflightHistory, templatePath, authoringMode };
+  return { repoRoot: repoAbs, measurements, attempts, written, alreadyFiled, invalid, discarded, preflight, preflightHistory, templatePath, authoringMode };
 }
 
 function renderAuthorPrompt(template, { repoRoot, max, classFilter, targetDirs, measurements }) {
@@ -447,6 +470,7 @@ function printSummary(res) {
     w(`candidate_id                         | action              | proof_class`);
     for (const x of res.written) w(`${x.candidate_id.padEnd(36)} | ${x.action.padEnd(19)} | ${x.proof_class}`);
   }
+  if (res.alreadyFiled.length) w(`already filed: ${res.alreadyFiled.join(', ')}`);
   if (res.discarded.length) {
     w(`discarded:`);
     for (const x of res.discarded) w(`  ${x.candidate_id}: ${x.reason}`);
@@ -543,14 +567,22 @@ function structuredOrder(overrides = {}) {
 export async function planOrdersSelfTest() {
   const results = [];
   const w = (s) => process.stdout.write(s + '\n');
+  const roots = [];
   async function scenario(name, fn) {
     const checks = [];
     const check = (label, cond, detail = '') => checks.push({ label, ok: !!cond, detail });
-    try { await fn(check); } catch (e) { checks.push({ label: 'no-unexpected-throw', ok: false, detail: e.message }); }
+    try {
+      await fn(check);
+    } catch (e) {
+      checks.push({ label: 'no-unexpected-throw', ok: false, detail: e.message });
+    } finally {
+      for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+    }
     results.push({ name, checks });
   }
   const mkRepo = () => {
     const root = mkdtempSync(join(tmpdir(), 'hone-author-'));
+    roots.push(root);
     mkdirSync(join(root, 'src'), { recursive: true });
     mkdirSync(join(root, 'test'), { recursive: true });
     mkdirSync(join(root, 'quality', 'packets'), { recursive: true });
@@ -575,6 +607,89 @@ export async function planOrdersSelfTest() {
     const res = await executePlanOrders({ repoRoot: root, max: 1, classFilter: 'both', targetDirs: ['src'] }, freeformDepsFor([reply([testPacket(root)])], prompts));
     check('prompt includes collector payload', prompts[0].includes('"top_candidates"') && prompts[0].includes('src/a.js') && prompts[0].includes('class_filter'), prompts[0].slice(0, 400));
     check('clean order written', res.written.length === 1 && existsSync(join(root, 'quality/packets/author-src-a-t0-0001.yaml')));
+    const repeated = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([testPacket(root)])]));
+    check('exact replay recognized without rewriting', repeated.alreadyFiled[0] === res.written[0]?.candidate_id
+      && repeated.written.length === 0 && repeated.discarded.length === 0);
+  });
+
+  await scenario('invalid plan limits fail before collection', async (check) => {
+    const root = mkRepo();
+    for (const max of [-1, 1.5, NaN, true]) {
+      let message = '';
+      let collected = false;
+      try {
+        await executePlanOrders({ repoRoot: root, max }, {
+          collect: async () => { collected = true; throw new Error('unexpected collector call'); },
+        });
+      } catch (error) { message = error.message; }
+      check(`invalid max ${max} rejected`, !collected && /--max/.test(message), message);
+    }
+  });
+
+  await scenario('invalid provider timeouts fail before collection', async (check) => {
+    const root = mkRepo();
+    const original = process.env.HONE_PLAN_TIMEOUT_MS;
+    try {
+      for (const timeout of ['abc', '0', '-1', '1.25', '2147483648']) {
+        process.env.HONE_PLAN_TIMEOUT_MS = timeout;
+        let message = '';
+        let collected = false;
+        try {
+          await executePlanOrders({ repoRoot: root }, {
+            collect: async () => { collected = true; throw new Error('unexpected collector call'); },
+          });
+        } catch (error) { message = error.message; }
+        check(`invalid timeout ${timeout} rejected`, !collected && /HONE_PLAN_TIMEOUT_MS/.test(message), message);
+      }
+    } finally {
+      if (original === undefined) delete process.env.HONE_PLAN_TIMEOUT_MS;
+      else process.env.HONE_PLAN_TIMEOUT_MS = original;
+    }
+  });
+
+  await scenario('conflicting nonterminal packet stays unchanged', async (check) => {
+    const root = mkRepo();
+    const packet = testPacket(root);
+    const path = join(root, 'quality/packets', `${packet.candidate_id}.yaml`);
+    const prior = stringifyYaml({ ...packet, why_this_matters: 'Different pending work already owns this ID' });
+    writeFileSync(path, prior);
+    const res = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([packet])]));
+    check('existing packet retained and conflict reported',
+      readFileSync(path, 'utf8') === prior && /conflict/.test(res.discarded[0]?.reason));
+  });
+
+  await scenario('corrupt canonical packet stays unchanged', async (check) => {
+    const root = mkRepo();
+    const packet = testPacket(root);
+    const path = join(root, 'quality/packets', `${packet.candidate_id}.yaml`);
+    const prior = 'corrupt: [';
+    writeFileSync(path, prior);
+    const res = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([packet])]));
+    check('corrupt bytes retained and conflict reported',
+      readFileSync(path, 'utf8') === prior && /conflict/.test(res.discarded[0]?.reason));
+  });
+
+  await scenario('a candidate filed after the terminal scan is not overwritten', async (check) => {
+    const root = mkRepo();
+    const packet = testPacket(root);
+    const path = join(root, 'quality/packets', `${packet.candidate_id}.yaml`);
+    const prior = stringifyYaml({ ...packet, status: 'landed' });
+    const fs = (await import('node:fs')).default;
+    const { syncBuiltinESMExports } = await import('node:module');
+    const readDir = fs.readdirSync;
+    fs.readdirSync = (dir, ...args) => {
+      const files = readDir(dir, ...args);
+      if (dir === join(root, 'quality/packets')) writeFileSync(path, prior);
+      return files;
+    };
+    syncBuiltinESMExports();
+    try {
+      const res = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([packet])]));
+      check('late terminal file retained', readFileSync(path, 'utf8') === prior && !res.written.length);
+    } finally {
+      fs.readdirSync = readDir;
+      syncBuiltinESMExports();
+    }
   });
 
   await scenario('invalid order triggers one repair round', async (check) => {

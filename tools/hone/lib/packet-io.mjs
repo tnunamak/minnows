@@ -4,7 +4,7 @@
 // (hand-authored packets may not follow the id-as-filename convention); writes are
 // schema-validated AND YAML round-trip-verified so a malformed packet can never corrupt
 // the packet stream (the stream IS the engine's memory).
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, linkSync, lstatSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { hostScrubber, scrubDeep } from './portable.mjs';
 import { parseYaml, stringifyYaml } from './yaml.mjs';
@@ -36,7 +36,7 @@ export function loadPacket(repoRoot, id) {
 const AUTHORED_RUNG_FIELDS = new Set(['command', 'expect_check']);
 const isAuthoredRungField = (p) => p[0] === 'evidence_required' && p.length >= 3 && AUTHORED_RUNG_FIELDS.has(p[2]);
 
-export function writePacket(path, packet) {
+export function writePacket(path, packet, { exclusive = false } = {}) {
   // packets live at <repo>/quality/packets/<id>.yaml
   packet = scrubDeep(packet, hostScrubber(dirname(dirname(dirname(path)))), isAuthoredRungField);
   assertValidPacket(packet, packet.candidate_id);
@@ -45,5 +45,27 @@ export function writePacket(path, packet) {
   if (!deepEqual(packet, back)) {
     throw new Error(`YAML round-trip mismatch for ${packet.candidate_id} — refusing to corrupt the packet stream`);
   }
-  writeFileSync(path, yaml);
+  if (!exclusive) {
+    writeFileSync(path, yaml);
+    return;
+  }
+
+  // Publish a complete file in one step, without replacing a concurrently filed packet.
+  const stagingDir = mkdtempSync(join(dirname(path), '.packet-'));
+  const staged = join(stagingDir, 'packet');
+  try {
+    writeFileSync(staged, yaml);
+    linkSync(staged, path);
+    return 'written';
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    try {
+      if (lstatSync(path).isFile() && deepEqual(parseYaml(readFileSync(path, 'utf8')), packet)) {
+        return 'already-filed';
+      }
+    } catch { /* Preserve unreadable targets and report a conflict. */ }
+    return 'conflict';
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true });
+  }
 }
