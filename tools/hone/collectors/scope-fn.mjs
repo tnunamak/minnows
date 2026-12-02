@@ -11,25 +11,15 @@
 // `hone work` (wave 2) consumes this; until then it is runnable standalone:
 //   node collectors/scope-fn.mjs --repo <path> --target 'server/records.js::queryRecords' [--cog 5]
 //   node collectors/scope-fn.mjs --repo <path> --file 'runtime/scheduler.ts' [--cog 5]
-import { existsSync, readFileSync, rmSync, writeFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { countWordInFiles, markerHits, walkSourceFiles } from '../lib/util.mjs';
+import { runBiome } from './biome.mjs';
 
 /** per-file biome run, maxAllowedComplexity=1 so EVERY function reports its real score. */
 function biomeFnScores(ctx, absFile) {
-  const cfg = join(tmpdir(), `hone-scope-fn-${process.pid}.json`);
-  writeFileSync(cfg, JSON.stringify({
-    linter: { rules: { complexity: { noExcessiveCognitiveComplexity: { level: 'warn', options: { maxAllowedComplexity: 1 } } } } },
-  }));
-  const biome = ctx.profile.commands?.biome || 'npx biome';
-  let out = '';
-  try {
-    out = ctx.sh(`${biome} lint --config-path=${cfg} --only=complexity/noExcessiveCognitiveComplexity --max-diagnostics=none --reporter=json '${absFile}' 2>/dev/null`);
-  } finally {
-    rmSync(cfg, { force: true });
-  }
+  const { text: out } = runBiome(ctx, [absFile]);
   let diags = [];
   try { diags = JSON.parse(out).diagnostics || []; } catch {}
   return diags.map((d) => {
