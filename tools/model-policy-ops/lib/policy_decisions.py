@@ -535,13 +535,11 @@ def execute_locked(args, policy, stack):
         raise ValueError('--critical-path applies to route only')
     skip = list(dict.fromkeys(args.skip_destination))
     prefer_destination = not route and destinations.resolve_preference(args.purpose, args.op, args.inputs)
-    if prefer_destination and any(item not in destinations.RESOLVE_SKIP_REASONS for item in skip):
-        raise ValueError('--skip-destination value other is route only; eligible resolve must use one of: ' + ', '.join(destinations.RESOLVE_SKIP_REASONS))
-    if skip and not route and not prefer_destination:
-        raise ValueError('--skip-destination applies to route only')
     if route and any(item not in destinations.SKIP_REASONS for item in skip):
         raise ValueError('--skip-destination for route must be one of: ' + ', '.join(destinations.SKIP_REASONS))
-    if skip and route and not (args.reason and args.reason.strip()):
+    if not route and any(item not in destinations.CLI_SKIP_REASONS for item in skip):
+        raise ValueError('--skip-destination for resolve must be one of: ' + ', '.join(destinations.CLI_SKIP_REASONS))
+    if skip and not (args.reason and args.reason.strip()):
         raise ValueError('--skip-destination requires --reason')
     if route:
         dest_entries, dest_meta = destinations.read_destinations(args.destinations)
@@ -573,11 +571,19 @@ def execute_locked(args, policy, stack):
         # Added only when a destinations file or a skip exists, so a route without them keeps its old request shape.
         if dest_meta['state'] == 'loaded' or skip:
             request |= {'skip_destination': skip, 'destinations_sha256': dest_meta['sha256']}
-    if prefer_destination and (dest_meta['state'] == 'loaded' or skip):
-        request |= {'skip_destination': skip, 'destinations_sha256': dest_meta['sha256']}
+    if not route:
+        if skip or (prefer_destination and dest_meta['state'] == 'loaded'):
+            request['destinations_sha256'] = dest_meta['sha256']
+        if skip:
+            request['skip_destination'] = skip
     old = None if simulation else find_receipt(args.receipts, decision_id)
     if old:
-        replayed = replay_receipt(old, request, facts, extensions)
+        replay_request = request
+        if prefer_destination and not skip and (old.get('request') or {}).get('skip_destination') == []:
+            # Prior preferred resolves stored an empty list, not an explicit skip.
+            # Keep exact legacy replay without emitting that key on fresh resolves.
+            replay_request = request | {'skip_destination': []}
+        replayed = replay_receipt(old, replay_request, facts, extensions)
         proposed = next((entry.get('target') for entry in dest_entries if entry['name'] == replayed.get('destination')), None)
         apply_experimental_route_policy(replayed, policy, datetime.now(timezone.utc), replay=True, destination_target=proposed)
         return destinations.historical_handoff(replayed)
