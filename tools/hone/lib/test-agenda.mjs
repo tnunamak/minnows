@@ -22,7 +22,8 @@
 //   9. chooser calibration + computed budget line + formula-vs-agenda diff in the report
 //
 // Exit 0 iff every check passes.
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -510,6 +511,153 @@ const MODEL_AGENDA = {
   ok('diff: no-incumbent case handled', /every challenger item is new/i.test(diffAgendas(null, { agenda_id: 'c-1', items: [{ id: 'a', rank: 1, what: 'w', packet_ids: [] }] })));
   ok('formula prior still exported for compat', typeof packetPriority(makePacket('rr-zz')) === 'number');
   rmSync(root, { recursive: true, force: true });
+}
+
+// ---------------------------------------------------------------- publication and digest regressions
+
+{
+  const { root, doctrine } = newAgendaRepo('publication');
+  try {
+    const opts = { repoRoot: root, gitRoot: root, repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine };
+    const fixture = mockDeps([fence(MODEL_AGENDA)]);
+    await executeAgenda({ ...opts, publicationId: 'regression-first' }, fixture.deps);
+    await executeAgenda({ ...opts, publicationId: 'regression-first' }, fixture.deps);
+    let artifacts = readAgendaArtifacts(root);
+    ok('publication: replay preserves omission age and receipts',
+      fixture.state.calls.length === 1 && artifacts.notChosen['low-mass-tidy']?.age_count === 1 && artifacts.ledger.length === 3);
+
+    const previous = artifacts.agenda.agenda_id;
+    // A directory at the new history path blocks preparing that publication.
+    mkdirSync(join(root, 'quality', 'agendas', 'agenda-regression-blocked.md'));
+    let rejected = false;
+    try { await executeAgenda({ ...opts, publicationId: 'regression-blocked' }, fixture.deps); }
+    catch { rejected = true; }
+    artifacts = readAgendaArtifacts(root);
+    ok('publication: preparation failure preserves current agenda, age and receipts',
+      rejected && artifacts.agenda.agenda_id === previous && artifacts.notChosen['low-mass-tidy']?.age_count === 1 && artifacts.ledger.length === 3);
+
+    rmSync(join(root, 'quality', 'agendas', 'agenda-regression-blocked.md'), { recursive: true });
+    await executeAgenda({ ...opts, publicationId: 'regression-blocked' }, fixture.deps);
+    const replay = await executeAgenda({ ...opts, publicationId: 'regression-first' }, fixture.deps);
+    artifacts = readAgendaArtifacts(root);
+    ok('publication: retry after failed preparation applies once and an older receipt stays replayable',
+      replay.agenda.agenda_id === previous && artifacts.agenda.agenda_id === 'agenda-regression-blocked'
+        && artifacts.notChosen['low-mass-tidy']?.age_count === 2 && artifacts.ledger.length === 6 && fixture.state.calls.length === 3);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+{
+  const { root, doctrine } = newAgendaRepo('concurrent');
+  try {
+    mkdirSync(join(root, 'quality', 'agendas'));
+    writeFileSync(join(root, 'quality', 'agendas', 'not-chosen.json'), JSON.stringify({
+      version: 1, entries: { 'low-mass-tidy': { age_count: 1 } },
+    }));
+    const script = `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const [root, doctrine, publicationId, text] = process.argv.slice(1);
+      let publishing = false;
+      if (publicationId === 'parallel-paused') {
+        const read = fs.readFileSync;
+        let paused = false;
+        fs.readFileSync = (path, ...args) => {
+          const value = read(path, ...args);
+          if (publishing && !paused && String(path).endsWith('/not-chosen.json')) {
+            paused = true;
+            process.stdout.write('read');
+            fs.readSync(0, Buffer.alloc(1));
+          }
+          return value;
+        };
+        syncBuiltinESMExports();
+      }
+      const { executeAgenda } = await import(${JSON.stringify(new URL('./agenda.mjs', import.meta.url).href)});
+      await executeAgenda({ repoRoot: root, gitRoot: root,
+        repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine, publicationId },
+        { exec: async () => { publishing = true; return { text, meta: {} }; }, log: () => {} });
+    `;
+    const publish = (id) => spawn(process.execPath, ['--input-type=module', '-e', script, root, doctrine, id, fence(MODEL_AGENDA)]);
+    const paused = publish('parallel-paused');
+    const firstDone = once(paused, 'close');
+    try {
+      const ready = await Promise.race([once(paused.stdout, 'data'), firstDone]);
+      if (String(ready[0]) !== 'read') throw new Error('publisher did not reach the omission read');
+      const [second] = await once(publish('parallel-peer'), 'close');
+      paused.stdin.end('x');
+      const [first] = await firstDone;
+      const artifacts = readAgendaArtifacts(root);
+      const published = [first, second].filter((code) => code === 0).length;
+      ok('publication: concurrent successes each increment omission age once',
+        published > 0 && artifacts.notChosen['low-mass-tidy']?.age_count === published + 1 && artifacts.ledger.length === published * 3,
+        JSON.stringify({ first, second, age: artifacts.notChosen['low-mass-tidy']?.age_count, rows: artifacts.ledger.length }));
+    } finally {
+      paused.stdin.end();
+      await firstDone;
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+{
+  const { root, doctrine } = newAgendaRepo('broken-ledgers');
+  try {
+    const idx = loadSensorIndex(root);
+    for (const attention of [null, '', false, '0']) {
+      idx.byFile.set('srva/absent.mjs', { attention });
+      ok(`verifier: rejects nonnumeric observation ${JSON.stringify(attention)}`,
+        !verifySensorCitation('srva/absent.mjs:attention=0', idx).ok);
+    }
+    idx.byFile.set('srva/observed.mjs', { attention: 0 });
+    ok('verifier: accepts a measured zero', verifySensorCitation('srva/observed.mjs:attention=0', idx).ok);
+
+    writeFileSync(join(root, 'quality', 'cost.jsonl'), '{"candidate_id":"valid","outcome":"landed","cost_usd":2}\n{"broken"\n');
+    writeFileSync(join(root, 'quality', 'selection-ledger.jsonl'), '{"agenda_id":"valid","rank":1,"item_id":"valid"}\n{"broken"\n');
+    const { sections } = assembleAgendaContext({ repoRoot: root, gitRoot: root, doctrinePath: doctrine });
+    const cost = sections.find((s) => s.label === 'cost-actuals').text;
+    const selection = sections.find((s) => s.label === 'selection-ledger').text;
+    ok('digests: malformed rows label both histories incomplete',
+      /incomplete.*1 malformed/i.test(cost) && /incomplete.*1 malformed/i.test(selection)
+        && cost.includes('valid') && selection.includes('valid') && !cost.includes('total'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+{
+  const { root } = newAgendaRepo('provider-scratch');
+  try {
+    // Executable stubs only. Record the cwd even when discovery or response parsing fails.
+    const bin = join(root, 'bin');
+    const temp = join(root, 'temp');
+    mkdirSync(bin);
+    mkdirSync(temp);
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\ncat >/dev/null\nif [ "$FIXTURE_FAIL" = 1 ]; then echo invalid; else printf "%s" "$FIXTURE_ENVELOPE"; fi\n', { mode: 0o700 });
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = mcp ]; then [ "$FIXTURE_FAIL" != 1 ] && echo "[]"; exit; fi\ncat >/dev/null\nprintf "%s" "$FIXTURE_TEXT" > last-message.txt\n', { mode: 0o700 });
+    // The CLI normally validates the inventory against the real checkout SHA.
+    const sha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+    for (const file of readdirSync(join(root, 'quality', 'inventory'))) {
+      const path = join(root, 'quality', 'inventory', file);
+      writeFileSync(path, readFileSync(path, 'utf8').replaceAll('fixtureinventorysha0000000000000000000000', sha));
+    }
+    for (const [challenge, fail] of [[false, false], [false, true], [true, false], [true, true]]) {
+      let status = 0;
+      try {
+        execFileSync(process.execPath, [join(HERE, '..', 'hone'), 'agenda', '--repo', root, ...(challenge ? ['--challenge'] : [])], {
+          stdio: 'pipe',
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: temp, FIXTURE_FAIL: fail ? '1' : '0',
+            FIXTURE_ENVELOPE: JSON.stringify({ result: fence(MODEL_AGENDA) }), FIXTURE_TEXT: fence(MODEL_AGENDA) },
+        });
+      } catch (error) { status = error.status; if (!fail) process.stderr.write(String(error.stderr)); }
+      ok(`adapters: scratch removed (challenge=${challenge}, failed=${fail})`,
+        (status === 0) === !fail && readdirSync(temp).length === 0, JSON.stringify({ status, remaining: readdirSync(temp) }));
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 }
 
 // ---------------------------------------------------------------- verdict

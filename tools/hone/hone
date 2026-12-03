@@ -20,7 +20,7 @@ commands:
   agenda      one strong-model selection call over sensor/ledger/doctrine digests →
               <repo>/quality/AGENDA.{md,json} (+ history, not-chosen aging, selection ledger);
               citations machine-verified, UNVERIFIED items demoted
-              [--repo .] [--dry-run] [--challenge] [--doctrine PATH]
+              [--repo .] [--dry-run] [--challenge] [--doctrine PATH] [--publication-id ID]
   work <id>   execute one packet (maker ≠ judge)
               [--repo .] [--maker claude|codex] [--judge codex|claude] [--dry-run] [--defer-judge]
   review-batch  run deferred model review over landed packets with outcome.review_status=pending

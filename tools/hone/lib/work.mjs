@@ -839,7 +839,7 @@ function pidAlive(pid) {
 
 export function acquireWorkLock(repoRoot, id, log, hooks = {}) {
   // no quality/packets → nothing to race on; loadPacket will refuse.
-  if (!existsSync(join(repoRoot, 'quality', 'packets'))) return { ok: true, release: () => {} };
+  if (hooks.requirePackets !== false && !existsSync(join(repoRoot, 'quality', 'packets'))) return { ok: true, release: () => {} };
   const dir = join(repoRoot, 'quality', '.locks');
   const path = join(dir, `${id}.lock`);
   const prefix = `.${id}.lock.displaced-`;
