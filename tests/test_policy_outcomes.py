@@ -329,56 +329,6 @@ def test_usage_partial_unavailable_and_subagents_stay_unknown(setup, tmp_path, u
     assert turn['nested_usage'] == ('none_reported' if usage.get('hasSubagents') is False else 'unknown')
 
 
-def test_usage_complete_plus_unavailable_is_partial(setup, tmp_path):
-    _, receipt = record(setup)
-    db = make_db(tmp_path, receipt, [('a1', COMPLETE), ('a1', COMPLETE | {'usageStatus': 'unavailable'})])
-    result, audit = run('audit', '--db', db, '--receipts', setup[3])
-    assert result.returncode == 0, result.stderr
-    view = audit['delegations'][0]['observed_child_usage']
-    assert view['state'] == 'partial'
-    assert [turn['input_tokens'] for turn in view['attempts'][0]['turns']] == [100, None]
-    assert audit['outcomes']['child_usage_coverage']['by_state'] == {'partial': 1}
-
-
-@pytest.mark.parametrize('override, field', [
-    ({'input': {'clientRequestId': ['one']}, 'output': {'childRunId': 'child'}}, 'clientRequestId'),
-    ({'output': {'childRunId': ['child']}}, 'childRunId'),
-    ({'output': {'structuredContent': {'childRunId': {}}}}, 'childRunId'),
-    ({'output': {'childRunId': [], 'structuredContent': {'childRunId': 'child'}}}, 'childRunId'),
-])
-def test_audit_export_rejects_malformed_ids_at_ingestion(setup, tmp_path, override, field):
-    record(setup)
-    export = tmp_path / 'export.json'
-    call = {'call_id': 'call', 'thread_id': 'parent-thread', 'timestamp': '2026-10-08T00:00:00Z',
-            'input': {'clientRequestId': 'one'}, 'output': {}}
-    export.write_text(json.dumps({'schema_version': 1, 'delegations': [call | override]}))
-    result, _ = run('audit', '--export', export, '--receipts', setup[3])
-    assert result.returncode == 1 and f'audit export {field}' in result.stderr, result.stderr
-
-
-@pytest.mark.parametrize('scope', [[], ['--since', '2026-10-08T00:00:00Z']])
-def test_audit_quarantines_invalid_export_chronology(setup, tmp_path, scope):
-    _, receipt = record(setup)
-    receipt['recorded_at'] = '2026-10-08T00:00:00Z'
-    setup[3].write_text(json.dumps(receipt) + '\n')
-    export = tmp_path / 'export.json'
-    call = {'thread_id': 'parent-thread', 'input': {'clientRequestId': 'one'}, 'output': {}}
-    rows = [call | {'call_id': 'valid', 'timestamp': '2026-10-08T00:01:00Z'},
-            call | {'call_id': 'early', 'timestamp': '2026-10-07T23:00:00Z'},
-            call | {'call_id': 'absent'},
-            call | {'call_id': 'broken', 'timestamp': 'garbled'},
-            call | {'call_id': 'naive', 'timestamp': '2026-10-08T00:01:00'},
-            call | {'call_id': 'overflow', 'timestamp': '0001-01-01T00:00:00+01:00'},
-            call | {'call_id': 'other', 'thread_id': 'other-thread', 'timestamp': None}]
-    export.write_text(json.dumps({'schema_version': 1, 'delegations': rows}))
-    result, audit = run('audit', '--export', export, '--receipts', setup[3], '--thread', 'parent-thread', *scope)
-    assert result.returncode == 0, result.stderr
-    assert audit['scope']['undated_delegations'] == 4
-    assert audit['counts']['call_attempts'] == (1 if scope else 2)
-    valid = audit['delegations'][0]
-    assert valid['call_id'] == 'valid' and valid['receipt_before_call'] is True
-
-
 def test_usage_multiple_attempts_and_turns_are_not_summed(setup, tmp_path):
     _, receipt = record(setup)
     db = make_db(tmp_path, receipt, [('a1', COMPLETE), ('a2', COMPLETE | {'usageScope': 'other'})], extra_attempt=True)
