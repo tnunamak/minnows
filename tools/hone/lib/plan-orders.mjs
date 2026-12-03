@@ -610,6 +610,33 @@ export async function planOrdersSelfTest() {
     const repeated = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([testPacket(root)])]));
     check('exact replay recognized without rewriting', repeated.alreadyFiled[0] === res.written[0]?.candidate_id
       && repeated.written.length === 0 && repeated.discarded.length === 0);
+    const repinned = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([
+      testPacket(root, { created: '2026-07-07T00:00:00.000Z', repo_sha: 'authored-new-pin' }),
+    ])]));
+    check('freeform authored metadata still conflicts', repinned.discarded.length > 0 && repinned.alreadyFiled.length === 0);
+  });
+
+  await scenario('structured replay ignores collector metadata but preserves authored changes', async (check) => {
+    const root = mkRepo();
+    const order = structuredOrder();
+    const first = await executePlanOrders({ repoRoot: root, max: 1 }, depsFor([structuredReply([order])]));
+    const path = join(root, 'quality/packets', `${order.candidate_id}.yaml`);
+    const saved = readFileSync(path, 'utf8');
+    const laterDeps = depsFor([structuredReply([order])]);
+    laterDeps.collect = async () => {
+      const measurements = fixtureMeasurements(root);
+      measurements.meta.generated_at = '2026-07-07T00:00:00.000Z';
+      measurements.meta.repo_sha = 'newer-fixture-sha';
+      return measurements;
+    };
+    const repeated = await executePlanOrders({ repoRoot: root, max: 1 }, laterDeps);
+    check('later collection recognizes same structured work', first.written.length === 1
+      && repeated.alreadyFiled[0] === order.candidate_id && repeated.discarded.length === 0);
+    check('replay preserves original packet bytes and pin', readFileSync(path, 'utf8') === saved);
+    const changed = await executePlanOrders({ repoRoot: root, max: 1 },
+      depsFor([structuredReply([{ ...order, why: 'Different authored intent.' }])]));
+    check('authored change remains a conflict', changed.discarded.length > 0
+      && changed.alreadyFiled.length === 0 && readFileSync(path, 'utf8') === saved);
   });
 
   await scenario('invalid plan limits fail before collection', async (check) => {

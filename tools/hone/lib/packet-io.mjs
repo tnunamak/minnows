@@ -60,8 +60,13 @@ export function writePacket(path, packet, { exclusive = false } = {}) {
   } catch (error) {
     if (error.code !== 'EEXIST') throw error;
     try {
-      if (lstatSync(path).isFile() && deepEqual(parseYaml(readFileSync(path, 'utf8')), packet)) {
-        return 'already-filed';
+      if (lstatSync(path).isFile()) {
+        const existing = parseYaml(readFileSync(path, 'utf8'));
+        // Structured authoring supplies these collection facts, not authored intent.
+        const replay = packet.plan?.transform_class?.startsWith('structured-')
+          && existing && typeof existing === 'object'
+          ? { ...existing, created: packet.created, repo_sha: packet.repo_sha } : existing;
+        if (deepEqual(replay, packet)) return 'already-filed';
       }
     } catch { /* Preserve unreadable targets and report a conflict. */ }
     return 'conflict';
