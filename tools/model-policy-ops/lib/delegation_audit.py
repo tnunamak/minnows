@@ -34,6 +34,15 @@ def stamp(value):
         raise ValueError('audit timestamps must be ISO-8601 with timezone') from error
 
 
+def observed_stamp(value):
+    if value is not None:
+        try:
+            return stamp(value)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
 def normalize_since(since):
     return stamp(since).isoformat() if since else None
 
@@ -277,7 +286,7 @@ def _read_child_usage(db, child_run_id, close_batches=False, deadline=None):
         state = 'no_turn_rows'
     elif all(t['usage_status'] == 'complete' for t in turns):
         state = 'complete'
-    elif any(t['usage_status'] == 'partial' for t in turns):
+    elif any(t['usage_status'] in ('complete', 'partial') for t in turns):
         state = 'partial'
     else:
         state = 'unavailable'
@@ -370,14 +379,20 @@ def read_db(path, since=None, thread=None):
             db.close()
 
 
+def export_id(value, field):
+    if value is not None and safe_id(value) is None:
+        raise ValueError(f'audit export {field} must be an ID string or null')
+    return value
+
+
 def read_export(path):
     value = json.loads(Path(path).read_text())
     if not isinstance(value, dict) or value.get('schema_version') != 1 or not isinstance(value.get('delegations'), list):
         raise ValueError('audit export requires schema_version=1 and delegations array; see README')
     rows = []
     for row in value['delegations']:
-        if not isinstance(row, dict) or not all(k in row for k in ('call_id', 'thread_id', 'timestamp', 'input', 'output')):
-            raise ValueError('audit export delegation needs call_id/thread_id/timestamp/input/output')
+        if not isinstance(row, dict) or not all(k in row for k in ('call_id', 'thread_id', 'input', 'output')):
+            raise ValueError('audit export delegation needs call_id/thread_id/input/output')
         source_input = row['input']
         output = row['output']
         if not isinstance(source_input, dict):
@@ -386,9 +401,14 @@ def read_export(path):
         nested = output.get('structuredContent') or {}
         if not isinstance(nested, dict):
             nested = {}
-        rows.append({'call_id': row['call_id'], 'thread_id': row['thread_id'], 'timestamp': row['timestamp'],
-                     'decision_id': source_input.get('clientRequestId'), 'target': source_input.get('target'),
-                     'child_run_id': output.get('childRunId') or nested.get('childRunId'),
+        decision_id = export_id(source_input.get('clientRequestId'), 'clientRequestId')
+        child_id = export_id(output.get('childRunId'), 'childRunId')
+        nested_child_id = export_id(nested.get('childRunId'), 'childRunId')
+        timestamp = row.get('timestamp')
+        rows.append({'call_id': row['call_id'], 'thread_id': row['thread_id'],
+                     'timestamp': timestamp if observed_stamp(timestamp) is not None else None,
+                     'decision_id': decision_id, 'target': source_input.get('target'),
+                     'child_run_id': child_id or nested_child_id,
                      'status': row.get('status'), 'parent_provider': row.get('parent_provider'),
                      'parent_model': row.get('parent_model'), 'child_status': row.get('child_status'),
                      'child_provider': row.get('child_provider'), 'child_requested_model': row.get('child_requested_model'),
@@ -639,8 +659,23 @@ def spend_first_daily(receipts):
 
 def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp', out_of_scope=None, outcome_rows=(), observations=((), 'not_read', None)):
     start = stamp(since) if since else None
-    rows = [r for r in rows if (not thread or r['thread_id'] == thread) and (not start or stamp(r['timestamp']) >= start)]
-    scoped_receipts = [r for r in receipts if (not thread or r['parent']['thread_id'] == thread) and (not start or stamp(r['recorded_at']) >= start)]
+    scoped_rows = []
+    undated = 0
+    for row in rows:
+        if thread and row['thread_id'] != thread:
+            continue
+        called_at = observed_stamp(row.get('timestamp'))
+        if called_at is None:
+            undated += 1
+        elif start is None or called_at >= start:
+            scoped_rows.append((row, called_at))
+    scoped_receipts = []
+    for receipt in receipts:
+        if thread and receipt['parent']['thread_id'] != thread:
+            continue
+        recorded_at = observed_stamp(receipt.get('recorded_at'))
+        if start is None or (recorded_at is not None and recorded_at >= start):
+            scoped_receipts.append(receipt)
     by_id = {}
     for receipt in receipts:
         decision_id = receipt['decision_id']
@@ -648,15 +683,16 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
             raise ValueError(f'duplicate decision_id in receipts: {decision_id}')
         by_id[decision_id] = receipt
     children_by_id = {}
-    for row in rows:
+    for row, _ in scoped_rows:
         if row.get('decision_id') and row.get('child_run_id'):
             children_by_id.setdefault(row['decision_id'], set()).add(row['child_run_id'])
     closes, followups = split_rows(list(outcome_rows))
     heads = chain_heads(closes)
     matched_ids = set()
     reports = []
-    for row in rows:
+    for row, called_at in scoped_rows:
         receipt = by_id.get(row['decision_id'])
+        recorded_at = observed_stamp(receipt.get('recorded_at')) if receipt else None
         if receipt:
             matched_ids.add(receipt['decision_id'])
         target = row.get('target')
@@ -667,7 +703,7 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
             'options_state': {'call': options_state(target),
                               'receipt': options_state(receipt['target']) if receipt else None,
                               'child': options_state(child_target) if row.get('child_run_id') else None},
-            'receipt_before_call': stamp(receipt['recorded_at']) <= stamp(row['timestamp']) if receipt else None,
+            'receipt_before_call': recorded_at <= called_at if recorded_at is not None else None,
             'decision_id_multiple_children': len(children_by_id.get(row['decision_id'], set())) > 1,
             'parent_match': {'thread': row['thread_id'] == receipt['parent']['thread_id'],
                              'provider': row.get('parent_provider') == receipt['parent']['provider_instance_id'],
@@ -692,7 +728,8 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
                       'denominator': total, 'rate': sources.count('route') / total if total else None,
                       'meaning': 'app-owned delegate calls by the origin of their receipt; a call with no receipt did not use route or resolve'}
     return {'schema_version': 1, 'outcomes': summary, 'scope': {'since': since, 'thread': thread, 'time_anchor': time_anchor,
-                'delegation_kind': 'T3 app-owned delegate_task', 'receipt_time_anchor': 'receipt.recorded_at'},
+                'delegation_kind': 'T3 app-owned delegate_task', 'receipt_time_anchor': 'receipt.recorded_at',
+                'undated_delegations': undated},
             'coverage': rate(sum(r['matched_receipt'] for r in reports)) | {'metric': 'app_owned_receipt_coverage'},
             'effort_explicitness': rate(sum(r['effort_explicit'] for r in reports)),
             'reason_coverage': rate(sum(r['reason_present'] for r in reports)),
