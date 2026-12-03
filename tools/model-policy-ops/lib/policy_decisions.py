@@ -538,9 +538,13 @@ def execute_locked(args, policy, stack):
     if route and any(item not in destinations.SKIP_REASONS for item in skip):
         raise ValueError('--skip-destination for route must be one of: ' + ', '.join(destinations.SKIP_REASONS))
     if not route and any(item not in destinations.CLI_SKIP_REASONS for item in skip):
-        raise ValueError('--skip-destination for resolve must be one of: ' + ', '.join(destinations.CLI_SKIP_REASONS))
-    if skip and not (args.reason and args.reason.strip()):
-        raise ValueError('--skip-destination requires --reason')
+        raise ValueError('--skip-destination value unavailable for resolve; must be one of: ' + ', '.join(destinations.CLI_SKIP_REASONS))
+    # Existing eligible resolve callers supply a typed decline without a free-text
+    # note. New general skips and every route still need an explicit reason.
+    needs_skip_note = route or not prefer_destination or any(item not in destinations.RESOLVE_SKIP_REASONS for item in skip)
+    if skip and needs_skip_note and not (args.reason and args.reason.strip()):
+        suffix = '' if route else '; unavailable without an explicit explanation'
+        raise ValueError('--skip-destination requires --reason' + suffix)
     if route:
         dest_entries, dest_meta = destinations.read_destinations(args.destinations)
     else:
