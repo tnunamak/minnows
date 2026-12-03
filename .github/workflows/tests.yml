@@ -28,3 +28,6 @@ jobs:
           # Fail rather than skip the baseline checks if history is missing.
           MODEL_POLICY_REQUIRE_BASELINE: "1"
         run: python3 -m pytest tests -q -p no:cacheprovider
+
+      - name: Planning fixture cleanup regression
+        run: node --test tools/hone/lib/plan-orders.test.mjs
