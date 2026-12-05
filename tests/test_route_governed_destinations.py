@@ -93,6 +93,8 @@ def prior_tool(tmp_path_factory):
 def write_prior_policy(world):
     """The archived CLI requires the policy contract that existed with it, and the era's legacy declaration."""
     policy = copy.deepcopy(world.policy)
+    # This archived executable predates the optional review-destination preference.
+    policy.get('routing', {}).pop('destination_priority_by_task_family', None)
     policy['experimental_free_routes'] = json.loads(LEGACY_ROUTE.read_text(encoding='utf-8'))
     for route in policy['experimental_free_routes']:
         route['qualified_operations'] = []
