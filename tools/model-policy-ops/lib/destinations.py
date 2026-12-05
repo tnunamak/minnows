@@ -32,8 +32,20 @@ def free_capacity_reason(name, probe):
     opened = probe.get('free_lanes', probe.get('lanes_open'))
     total = probe.get('lane_capacity', probe.get('total_lanes'))
     if type(opened) is int and type(total) is int and 0 <= opened <= total:
+        if opened == 0:
+            return f'{name}: full, 0 of {total} lanes open today'
         return f'{name}: free, {opened} of {total} lanes open today'
     return f'{name}: free, lane counts not reported'
+
+
+def verified_full(capacity):
+    """True only when a probe proves no lane is free. Missing or malformed lane
+    counts are unknown, not full: they neither prove a free lane nor a full one,
+    so the probe's own `available` verdict and reason stand unchanged."""
+    opened = capacity.get('free_lanes', capacity.get('lanes_open'))
+    total = capacity.get('lane_capacity', capacity.get('total_lanes'))
+    return (type(opened) is int and opened == 0
+            and (total is None or (type(total) is int and total >= 0)))
 MAX_PROBE_BYTES = 64 * 1024
 MAX_STDIN_BYTES = 32 * 1024
 CHUNK = 8192
@@ -156,13 +168,21 @@ def validate_typed(entry, where):
 
 
 def eligibility(entry, purpose, op):
-    """None when the entry may take this purpose and op, else the reason it may not."""
+    """None when the entry may take this purpose and op, else the reason it may not.
+
+    Muse mapping: the Muse destination is listed for build work, and the same
+    lanes take review work, so a review purpose/op is eligible for a Muse entry
+    listed for `build` even when `review` is not in its purposes or op_scope.
+    Build routing is unchanged; capacity still decides whether Muse is chosen.
+    An explicit `review` op_scope, when present, is respected as written."""
     if purpose is None:
         return 'purpose_unknown'
-    if purpose not in entry['purposes']:
+    review = purpose == 'review' or op == 'review' or (isinstance(op, str) and op.startswith('review.'))
+    muse_review = review and entry.get('name') == 'muse' and 'build' in entry.get('purposes', [])
+    if purpose not in entry['purposes'] and not (muse_review and purpose == 'review'):
         return 'purpose_not_listed'
     scoped = (entry.get('op_scope') or {}).get(purpose)
-    if scoped is not None and op not in scoped:
+    if scoped is not None and op not in scoped and not (muse_review and 'review' not in (entry.get('op_scope') or {})):
         return 'op_not_in_scope'
     return None
 
@@ -602,6 +622,10 @@ def decide(entries, *, purpose, facts, skip, reason, request_id, simulate, indep
         return block | {'considered': considered, 'fallback': fallback}, None
     for position, entry in enumerate(listed):
         capacity = run_probe(entry)
+        if capacity.get('available') and verified_full(capacity):
+            # A probe that proves zero free lanes is verified full, whatever its
+            # `available` flag says; unknown lane counts never reach this branch.
+            capacity = capacity | {'available': False, 'reason': 'capacity_full'}
         if is_typed(entry) and not capacity['available']:
             capacity = typed_unavailable(capacity)
         elif is_typed(entry):

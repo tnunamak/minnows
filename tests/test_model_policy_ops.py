@@ -645,3 +645,61 @@ def test_compact_waiting_claim_prevents_launch_recipe(world, command, claim):
     assert brief["waiting"]["state"] == "selected_waiting"
     assert brief["receipt"]["stored"] is False
     assert world.receipts.read_bytes() == original
+
+
+def _muse_entry():
+    return {"name": "muse", "purposes": ["build"], "vendor": "meta",
+            "how_to": "submit to the Muse bridge",
+            "submit": {"command": "submit <request_id> <purpose>"},
+            "capacity_command": ["/bin/true"], "timeout_seconds": 5}
+
+
+def _decide_muse(capacity, purpose="review", op="review.audit"):
+    import sys
+    lib = str(REPO / "tools" / "model-policy-ops" / "lib")
+    if lib not in sys.path:
+        sys.path.insert(0, lib)
+    import destinations
+    return destinations.decide(
+        [_muse_entry()], purpose=purpose, facts={}, skip=None, reason=None,
+        request_id="fixture-1", simulate=False, op=op,
+        run_probe=lambda entry: dict(capacity))
+
+
+def test_review_selects_muse_when_capacity_fixture_proves_a_free_lane():
+    block, offer = _decide_muse(
+        {"available": True, "free_lanes": 1, "lane_capacity": 8})
+    assert block["chosen"] == "muse"
+    assert offer["name"] == "muse" and offer["purpose"] == "review"
+
+
+def test_review_does_not_select_muse_when_verified_full():
+    block, offer = _decide_muse(
+        {"available": True, "free_lanes": 0, "lane_capacity": 8})
+    assert block["chosen"] == "model" and offer is None
+    considered = block["considered"][0]
+    assert considered["state"] == "unavailable"
+    assert considered["capacity"]["reason"] == "capacity_full"
+    assert block["fallback"]["probe_reason"] == "capacity_full"
+
+
+def test_review_preserves_unknown_capacity_as_unknown():
+    # No lane counts and no availability proof: unknown stays unknown, it is
+    # neither upgraded to a free lane nor rewritten as verified full.
+    block, offer = _decide_muse(
+        {"available": False, "reason": "capacity_probe_error: timeout"})
+    assert block["chosen"] == "model" and offer is None
+    assert block["considered"][0]["capacity"] == {
+        "available": False, "reason": "capacity_probe_error: timeout"}
+    assert block["fallback"]["probe_reason"] == "capacity_probe_error: timeout"
+
+
+def test_build_routing_to_muse_is_unchanged():
+    block, offer = _decide_muse(
+        {"available": True, "free_lanes": 2, "lane_capacity": 8},
+        purpose="build", op="implement.standard")
+    assert block["chosen"] == "muse" and offer["purpose"] == "build"
+    block, offer = _decide_muse(
+        {"available": True, "free_lanes": 0, "lane_capacity": 8},
+        purpose="build", op="implement.standard")
+    assert block["chosen"] == "model" and offer is None
