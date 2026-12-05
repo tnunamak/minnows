@@ -10,14 +10,14 @@ contaminate pricing or benchmark evidence.
 
 | | |
 |---|---|
-| **This version** | [data-model-choice-policy-v0.2.14](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.14) — unreleased; published by CI after merge to main |
+| **This version** | [data-model-choice-policy-v0.2.15](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.15) — unreleased; published by CI after merge to main |
 | **Latest** | [releases](https://github.com/tnunamak/minnows/releases?q=data-model-choice-policy&expanded=true) |
 | **Facts catalog** | [model-catalog](../model-catalog/) — pin is `catalog_ref` in the policy file |
 
 ```bash
 ./scripts/fetch-data-pack.sh model-choice-policy
 # or
-TAG=data-model-choice-policy-v0.2.14
+TAG=data-model-choice-policy-v0.2.15
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
@@ -150,6 +150,10 @@ not silently route by model name.
 | `grok.explore-only` | grok / grok-4.7 / medium |
 
 ## Changelog
+
+### v0.2.15 — 2026-12-04
+
+- Prefer Muse for review task-family destination routing when it has capacity; fall through to Jev and then Dot. Jev remains ahead of Dot for its scoped review rule-check when Muse is unavailable. Other task families retain configured destination order.
 
 ### v0.2.14 — 2026-12-01
 

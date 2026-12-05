@@ -22,6 +22,7 @@ Root also carries:
 - `catalog_ref` — pinned model-catalog tag
 - `policy_version` — pack semver
 - `doctrine` — short non-goals
+- `routing.destination_priority_by_task_family` — optional ordered destination names; listed workers are tried first and unlisted workers keep their configured order.
 
 ## Normal free routes (`free_routes`)
 

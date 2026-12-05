@@ -1,8 +1,8 @@
 {
   "id": "model-choice-policy",
   "schema_version": 1,
-  "policy_version": "0.2.14",
-  "generated_at": "2026-11-30",
+  "policy_version": "0.2.15",
+  "generated_at": "2026-12-04",
   "catalog_ref": "data-model-catalog-v0.5.20",
   "doctrine": [
     "Task-shaped operating points, not cheap/default/max ladders",
@@ -982,6 +982,13 @@
       "claude": "family",
       "codex": "tier",
       "grok": "family"
+    },
+    "destination_priority_by_task_family": {
+      "review": [
+        "muse",
+        "jev",
+        "dot"
+      ]
     }
   },
   "free_routes": [

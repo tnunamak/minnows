@@ -233,6 +233,47 @@ def test_only_destinations_that_list_the_purpose_are_considered(world, tmp_path)
     assert out['destination'] == 'research-only' and not ran(tmp_path, 'a')
 
 
+def test_review_prefers_muse_when_muse_and_dot_have_capacity(world, tmp_path):
+    cfg = config(tmp_path,
+                 entry(capacity(tmp_path, 'jev'), name='jev'),
+                 entry(capacity(tmp_path, 'dot'), name='dot'),
+                 entry(capacity(tmp_path, 'muse'), name='muse'))
+    value = json.loads(cfg.read_text())
+    value['destinations'][0]['op_scope'] = {'review': ['review.rule-check']}
+    cfg.write_text(json.dumps(value))
+
+    out = route(world, cfg, '--purpose', 'review', '--inputs', 'github', op='review.audit')
+
+    assert out['destination'] == 'muse'
+    assert ran(tmp_path, 'muse') and not ran(tmp_path, 'dot') and not ran(tmp_path, 'jev')
+
+
+def test_review_uses_dot_when_preferred_muse_has_no_capacity(world, tmp_path):
+    cfg = config(tmp_path,
+                 entry(capacity(tmp_path, 'jev'), name='jev'),
+                 entry(capacity(tmp_path, 'dot'), name='dot'),
+                 entry(capacity(tmp_path, 'muse', available=False), name='muse'))
+    value = json.loads(cfg.read_text())
+    value['destinations'][0]['op_scope'] = {'review': ['review.rule-check']}
+    cfg.write_text(json.dumps(value))
+
+    out = route(world, cfg, '--purpose', 'review', '--inputs', 'github', op='review.audit')
+
+    assert out['destination'] == 'dot'
+    assert ran(tmp_path, 'muse') and ran(tmp_path, 'dot') and not ran(tmp_path, 'jev')
+
+
+def test_non_review_tasks_keep_configured_destination_order(world, tmp_path):
+    cfg = config(tmp_path,
+                 entry(capacity(tmp_path, 'dot'), name='dot', purposes=['execution']),
+                 entry(capacity(tmp_path, 'muse'), name='muse', purposes=['execution']))
+
+    out = route(world, cfg, '--purpose', 'execution', '--inputs', 'github', op='implement.standard')
+
+    assert out['destination'] == 'dot'
+    assert ran(tmp_path, 'dot') and not ran(tmp_path, 'muse')
+
+
 # ---- unchanged paths -------------------------------------------------------------------------------------------------
 
 def test_unlisted_purpose_and_unknown_purpose_stay_on_the_model_and_say_why(one, tmp_path):
@@ -962,6 +1003,7 @@ def test_schema_1_refuses_v2_keys_and_old_cli_rejects_schema_2(typed_world, tmp_
     old.mkdir()
     archive = subprocess.run(['git', 'archive', TYPED_BASELINE, 'tools/model-policy-ops', 'data/model-choice-policy'], cwd=REPO, capture_output=True, check=True)
     subprocess.run(['tar', '-x', '-C', str(old)], input=archive.stdout, check=True)
+    typed_world.policy['routing'].pop('destination_priority_by_task_family', None)
     typed_world.write()
     code, out, err = run_tool(old / 'tools/model-policy-ops/model-policy-ops', 'route', OP, *typed_world.args(), '--destinations', config2(tmp_path, typed_entry(tmp_path)),
                               '--decision-id', 'old')

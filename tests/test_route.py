@@ -40,7 +40,7 @@ def load(name):
 
 def apply_overlay(policy, overlay):
     policy = copy.deepcopy(policy)
-    policy['routing'] = overlay['routing']
+    policy['routing'] = (policy.get('routing') or {}) | overlay['routing']
     for op in policy['operating_points']:
         if op['id'] in overlay['candidates']:
             op['candidates'] = overlay['candidates'][op['id']]
@@ -1521,7 +1521,8 @@ def test_f11_trace_keeps_one_quota_view_per_account_not_one_per_row(world):
     # Keep the original payload budget: choice is a separate additive extension,
     # and must point at trace rows rather than copy their quota snapshots.
     original = {k: v for k, v in out.items() if k != 'choice'}
-    assert len(json.dumps(original, sort_keys=True, separators=(',', ':')).encode()) + 1 < 19000
+    # The routed review now records its task-family destination priority for audit replay.
+    assert len(json.dumps(original, sort_keys=True, separators=(',', ':')).encode()) + 1 < 20000
     for item in out['choice']['considered']:
         assert 'quota' not in item and item['reason']['source'].startswith('#/')
     for row in out['routing']['trace']:

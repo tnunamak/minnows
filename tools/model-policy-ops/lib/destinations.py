@@ -34,6 +34,14 @@ def free_capacity_reason(name, probe):
     if type(opened) is int and type(total) is int and 0 <= opened <= total:
         return f'{name}: free, {opened} of {total} lanes open today'
     return f'{name}: free, lane counts not reported'
+
+
+def prioritize(entries, priorities):
+    """Put named destinations first in policy order; keep every other entry in config order."""
+    if not priorities:
+        return entries
+    rank = {name: index for index, name in enumerate(priorities)}
+    return sorted(entries, key=lambda entry: rank.get(entry.get('name'), len(rank)))
 MAX_PROBE_BYTES = 64 * 1024
 MAX_STDIN_BYTES = 32 * 1024
 CHUNK = 8192
