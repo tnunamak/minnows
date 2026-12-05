@@ -108,12 +108,23 @@ def check_routing(routing) -> list[str]:
     if not isinstance(routing, dict):
         return ["routing must be an object"]
     errors: list[str] = []
-    unknown = sorted(set(routing) - {"pace_windows", "failure_lookback_minutes", "failure_demote_count", "review_task_families", "independence_default", "directive_max_days", "lineage_key", "observation_max_age_hours", "observation_window_days", "quota_substitution", "quota_bands", "drain_accounts"})
+    unknown = sorted(set(routing) - {"pace_windows", "failure_lookback_minutes", "failure_demote_count", "review_task_families", "destination_priority_by_task_family", "independence_default", "directive_max_days", "lineage_key", "observation_max_age_hours", "observation_window_days", "quota_substitution", "quota_bands", "drain_accounts"})
     if unknown:
         errors.append(f"routing: unknown keys {', '.join(unknown)}")
     for key in ("pace_windows", "review_task_families"):
         if key in routing and not (isinstance(routing[key], list) and all(isinstance(v, str) and v for v in routing[key])):
             errors.append(f"routing.{key} must be a list of strings")
+    priorities = routing.get("destination_priority_by_task_family")
+    if "destination_priority_by_task_family" in routing:
+        if not isinstance(priorities, dict) or not priorities:
+            errors.append("routing.destination_priority_by_task_family must map task families to non-empty destination lists")
+        else:
+            for family, names in priorities.items():
+                if (not isinstance(family, str) or not family or not isinstance(names, list) or not names
+                        or any(not isinstance(name, str) or not name for name in names)
+                        or len(names) != len(set(names))):
+                    errors.append("routing.destination_priority_by_task_family values must be non-empty lists of unique destination names")
+                    break
     for key in ("failure_lookback_minutes", "failure_demote_count", "directive_max_days", "observation_max_age_hours", "observation_window_days"):
         if key in routing and not (type(routing[key]) is int and routing[key] > 0):
             errors.append(f"routing.{key} must be a positive integer")
@@ -199,6 +210,12 @@ def check_policy(policy: dict, *, base: Path | None = None) -> list[str]:
                 errors.append(f"{where}: missing expands_to.{key}")
         errors.extend(check_candidates(op, where))
     errors.extend(check_routing(policy.get("routing")))
+    priorities = (policy.get("routing") or {}).get("destination_priority_by_task_family", {})
+    task_families = {op.get("task_family") for op in policy.get("operating_points", []) if op.get("task_family")}
+    if isinstance(priorities, dict):
+        for family in priorities:
+            if family not in task_families:
+                errors.append(f"routing.destination_priority_by_task_family: unknown task family {family}")
     errors.extend(check_retired_experimental(policy))
     errors.extend(check_normal_free_routes(policy.get("free_routes")))
     if base is not None:

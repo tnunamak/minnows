@@ -19,6 +19,21 @@ def test_model_policy_ops_check():
     assert "PASS model-choice-policy" in result.stdout
 
 
+@pytest.mark.parametrize("malformed", [None, 3])
+def test_model_policy_ops_check_reports_malformed_destination_priorities(tmp_path, malformed):
+    policy = json.loads((REPO / "data/model-choice-policy/operating-points.json").read_text())
+    policy.setdefault("routing", {})["destination_priority_by_task_family"] = malformed
+    path = tmp_path / "operating-points.json"
+    path.write_text(json.dumps(policy))
+
+    result = subprocess.run([str(TOOL), "--policy", str(path), "check"], cwd=REPO,
+                            text=True, capture_output=True)
+
+    assert result.returncode == 1
+    assert "destination_priority_by_task_family" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
 def test_model_policy_ops_list_names_standard_op():
     result = subprocess.run([str(TOOL), "list"], cwd=REPO, text=True, capture_output=True)
     assert result.returncode == 0

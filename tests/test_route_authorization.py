@@ -89,6 +89,8 @@ def test_r2_replay_requires_current_exact_authorization(world, change):
 def test_r2_genuine_legacy_sibling_receipt_is_refused(world):
     add_opencode_fixture(world)
     sibling(world)
+    current_policy = copy.deepcopy(world.policy)
+    world.policy.get('routing', {}).pop('destination_priority_by_task_family', None)
     world.write()
     archive = world.tmp / 'historical'
     archive.mkdir()
@@ -104,6 +106,8 @@ def test_r2_genuine_legacy_sibling_receipt_is_refused(world):
     original = json.loads(old.stdout)
     assert original['launch_ready'] is True and 'data_policy' not in original
     assert original['target']['model'] == SIBLING
+    world.policy = current_policy
+    world.write()
     out = run(world, *flags)
     assert out['replayed'] is True
     refused(out)

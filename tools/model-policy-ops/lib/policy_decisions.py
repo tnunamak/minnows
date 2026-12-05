@@ -698,8 +698,11 @@ def execute_locked(args, policy, stack):
         vendors, complete = routing.maker_vendor_coverage(required['maker'])
         independence = {'level': required['required'], 'maker_vendors': vendors, 'maker_complete': complete} if required['required'] else None
         receipt_rows = read_receipts(args.receipts) if args.relaunch_of else []
+        family = (next((item.get('task_family') for item in policy.get('operating_points', [])
+                        if item.get('id') == args.op), None))
+        priority = (policy.get('routing', {}).get('destination_priority_by_task_family', {}).get(family, []))
         routing_block['destination'], offer = destinations.decide(
-            dest_entries, purpose=args.purpose, facts=facts, skip=skip, reason=args.reason, request_id=decision_id, simulate=simulation,
+            destinations.prioritize(dest_entries, priority), purpose=args.purpose, facts=facts, skip=skip, reason=args.reason, request_id=decision_id, simulate=simulation,
             independence=independence, lineage=lambda name: destinations.chain(receipt_rows, args.relaunch_of, name), op=args.op, now=at, at_monotonic=at_monotonic)
     elif routing_block:
         routing_block['destination'] = destinations.not_considered(dest_meta['state'])
