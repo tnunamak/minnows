@@ -212,9 +212,10 @@ def check_policy(policy: dict, *, base: Path | None = None) -> list[str]:
     errors.extend(check_routing(policy.get("routing")))
     priorities = (policy.get("routing") or {}).get("destination_priority_by_task_family", {})
     task_families = {op.get("task_family") for op in policy.get("operating_points", []) if op.get("task_family")}
-    for family in priorities:
-        if family not in task_families:
-            errors.append(f"routing.destination_priority_by_task_family: unknown task family {family}")
+    if isinstance(priorities, dict):
+        for family in priorities:
+            if family not in task_families:
+                errors.append(f"routing.destination_priority_by_task_family: unknown task family {family}")
     errors.extend(check_retired_experimental(policy))
     errors.extend(check_normal_free_routes(policy.get("free_routes")))
     if base is not None:
