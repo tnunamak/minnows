@@ -1,0 +1,157 @@
+diff --git a/tools/hone/lib/agenda-consume.mjs b/tools/hone/lib/agenda-consume.mjs
+index 9dd1a81..cff2ffe 100644
+--- a/tools/hone/lib/agenda-consume.mjs
++++ b/tools/hone/lib/agenda-consume.mjs
+@@ -55,10 +55,17 @@ export const selectionLedgerPath = (repoRoot) => join(repoRoot, 'quality', 'sele
+ 
+ export const agendaCurrentPath = (repoRoot) => join(repoRoot, 'quality', 'agendas', 'current');
+ 
+-export function agendaGenerationPath(repoRoot) {
++export function agendaGenerationPath(repoRoot, { onInvalidPointer } = {}) {
+   const pointer = agendaCurrentPath(repoRoot);
+   try { return resolve(dirname(pointer), readlinkSync(pointer)); }
+-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
++  catch (error) {
++    if (error.code === 'ENOENT') return null;
++    if (error.code === 'EINVAL' && onInvalidPointer) {
++      onInvalidPointer();
++      return null;
++    }
++    throw error;
++  }
+ }
+ 
+ function readJsonSoft(path, errors, what) {
+@@ -83,14 +90,17 @@ function readJsonlSoft(path, errors, what) {
+ /** every agenda artifact in one read: { agenda, notChosen, batches, ledger, raws, errors }. */
+ export function readAgendaArtifacts(repoRoot) {
+   const errors = [];
+-  const generation = agendaGenerationPath(repoRoot);
++  let invalidPointer = false;
++  const resolveGeneration = () => agendaGenerationPath(repoRoot, { onInvalidPointer: () => { invalidPointer = true; } });
++  const generation = resolveGeneration();
+   const a = readJsonSoft(generation ? join(generation, 'AGENDA.json') : agendaJsonPath(repoRoot), errors, 'quality/AGENDA.json');
+   const nc = readJsonSoft(generation ? join(generation, 'not-chosen.json') : notChosenPath(repoRoot), errors, 'quality/agendas/not-chosen.json');
+   const b = readJsonlSoft(batchesPath(repoRoot), errors, 'quality/agendas/batches.jsonl');
+   const l = readJsonlSoft(generation ? join(generation, 'selection-ledger.jsonl') : selectionLedgerPath(repoRoot), errors, 'quality/selection-ledger.jsonl');
+   // If the first publication bootstrapped a pointer during this legacy read,
+   // discard the loose-file view and resolve all three files from one generation.
+-  if (!generation && agendaGenerationPath(repoRoot)) return readAgendaArtifacts(repoRoot);
++  if (!generation && resolveGeneration()) return readAgendaArtifacts(repoRoot);
++  if (invalidPointer) errors.push('quality/agendas/current — expected a symlink; using loose agenda files. Publish an agenda to save the invalid entry in history and rebuild the pointer.');
+   const agenda = a.doc && Array.isArray(a.doc.items) ? a.doc : null;
+   if (a.doc && !agenda) errors.push('quality/AGENDA.json — parses but has no items[] array; ignored (fallback ordering)');
+   return {
+diff --git a/tools/hone/lib/agenda.mjs b/tools/hone/lib/agenda.mjs
+index b40f5d3..eed2324 100644
+--- a/tools/hone/lib/agenda.mjs
++++ b/tools/hone/lib/agenda.mjs
+@@ -669,13 +669,21 @@ function publishAgenda(repoRoot, agenda, log) {
+       ['selection-ledger.jsonl', selectionLedgerPath(repoRoot)],
+     ]);
+     mkdirSync(generations, { recursive: true });
+-    if (!agendaGenerationPath(repoRoot)) {
+-      // Preserve the legacy view while installing the compatibility symlinks.
++    let invalidPointer = false;
++    if (!agendaGenerationPath(repoRoot, { onInvalidPointer: () => { invalidPointer = true; } })) {
++      // Nothing points to this bootstrap generation yet. A stopped copy can
++      // leave files with no loose counterpart, so rebuild it under the lock.
+       const legacy = join(generations, 'legacy');
+-      mkdirSync(legacy, { recursive: true });
++      rmSync(legacy, { recursive: true, force: true });
++      mkdirSync(legacy);
+       for (const [name, file] of files) {
+         if (existsSync(file)) copyFileSync(file, join(legacy, name));
+       }
++      if (invalidPointer) {
++        // Keep either a file or an entire directory intact as user history.
++        const recovery = mkdtempSync(join(history, 'invalid-current-'));
++        renameSync(pointer, join(recovery, 'current'));
++      }
+       replaceSymlink(pointer, legacy);
+     }
+     for (const [name, file] of files) replaceSymlink(file, join(pointer, name));
+diff --git a/tools/hone/lib/test-agenda.mjs b/tools/hone/lib/test-agenda.mjs
+index e5fe027..6a197fb 100644
+--- a/tools/hone/lib/test-agenda.mjs
++++ b/tools/hone/lib/test-agenda.mjs
+@@ -24,7 +24,7 @@
+ // Exit 0 iff every check passes.
+ import { execFileSync, execSync, spawn } from 'node:child_process';
+ import { once } from 'node:events';
+-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
++import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+@@ -515,6 +515,70 @@ const MODEL_AGENDA = {
+ 
+ // ---------------------------------------------------------------- publication and digest regressions
+ 
++for (const kind of ['file', 'directory']) {
++  const { root, doctrine } = newAgendaRepo(`invalid-current-${kind}`);
++  try {
++    const history = join(root, 'quality', 'agendas');
++    mkdirSync(history, { recursive: true });
++    const pointer = join(history, 'current');
++    const preserved = 'Owner-supplied content; keep exactly.\n';
++    if (kind === 'directory') mkdirSync(pointer);
++    writeFileSync(kind === 'file' ? pointer : join(pointer, 'kept.txt'), preserved);
++    const loose = { agenda_id: 'loose-before-repair', items: [] };
++    writeFileSync(join(root, 'quality', 'AGENDA.json'), JSON.stringify(loose));
++    const prior = readAgendaArtifacts(root);
++    ok(`invalid current ${kind}: reads loose agenda and describes repair`,
++      prior.agenda?.agenda_id === loose.agenda_id && prior.errors.some((msg) =>
++        msg.includes('quality/agendas/current') && msg.includes('expected a symlink') && msg.includes('history')));
++
++    const opts = { repoRoot: root, gitRoot: root, repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine };
++    const fixture = mockDeps([fence(MODEL_AGENDA)]);
++    await executeAgenda({ ...opts, publicationId: `repair-current-${kind}` }, fixture.deps);
++    const recovered = readdirSync(history).filter((name) => name.startsWith('invalid-current-'));
++    const saved = join(history, recovered[0] ?? 'missing-history', 'current');
++    const savedFile = kind === 'file' ? saved : join(saved, 'kept.txt');
++    ok(`invalid current ${kind}: publication preserves original and installs symlink`,
++      recovered.length === 1 && readFileSync(savedFile, 'utf8') === preserved
++        && lstatSync(saved).isDirectory() === (kind === 'directory') && lstatSync(pointer).isSymbolicLink());
++    const current = readAgendaArtifacts(root);
++    ok(`invalid current ${kind}: repaired agenda reads normally`,
++      current.agenda?.agenda_id === `agenda-repair-current-${kind}` && current.errors.length === 0);
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++}
++
++{
++  const { root, doctrine } = newAgendaRepo('interrupted-bootstrap');
++  try {
++    const history = join(root, 'quality', 'agendas');
++    mkdirSync(history, { recursive: true });
++    const generations = join(history, 'generations');
++    const legacy = join(generations, 'legacy');
++    const retained = join(generations, 'unrelated-history');
++    mkdirSync(legacy, { recursive: true });
++    mkdirSync(retained);
++    writeFileSync(join(legacy, 'not-chosen.json'), JSON.stringify({ entries: { 'abandoned-omission': { age_count: 90 } } }));
++    writeFileSync(join(legacy, 'selection-ledger.jsonl'), '{"agenda_id":"unpublished-receipt"}\n');
++    writeFileSync(join(retained, 'keep.txt'), 'untouched history');
++    const looseAgenda = { agenda_id: 'existing-loose-agenda', items: [] };
++    writeFileSync(join(root, 'quality', 'AGENDA.json'), JSON.stringify(looseAgenda));
++    const opts = { repoRoot: root, gitRoot: root, repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine };
++    const fixture = mockDeps([fence(MODEL_AGENDA)]);
++    await executeAgenda({ ...opts, publicationId: 'interrupted-bootstrap' }, fixture.deps);
++    const current = readAgendaArtifacts(root);
++    ok('interrupted bootstrap: only loose artifacts seed the new publication',
++      !current.notChosen['abandoned-omission'] && current.notChosen['low-mass-tidy']?.age_count === 1
++        && current.ledger.length === 3 && current.ledger.every((row) => row.agenda_id === 'agenda-interrupted-bootstrap'));
++    ok('interrupted bootstrap: reset only the unpublished legacy generation',
++      JSON.parse(readFileSync(join(legacy, 'AGENDA.json'), 'utf8')).agenda_id === looseAgenda.agenda_id
++        && !existsSync(join(legacy, 'not-chosen.json')) && !existsSync(join(legacy, 'selection-ledger.jsonl'))
++        && readFileSync(join(retained, 'keep.txt'), 'utf8') === 'untouched history');
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++}
++
+ {
+   const { root, doctrine } = newAgendaRepo('publication');
+   try {
