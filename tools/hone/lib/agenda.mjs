@@ -823,18 +823,40 @@ function realDeps() {
 
 // ---------------------------------------------------------------- the executor
 
+function replayResult(agenda) {
+  return { outcome: 'agenda', exitCode: 0, agenda, summary: `hone agenda — ${agenda.agenda_id}: already published` };
+}
+
 export async function executeAgenda(opts, deps) {
-  const { repoRoot, gitRoot, repoSha, doctrinePath, profileAgenda = null, challenge = false, dryRun = false, publicationId } = opts;
+  const { repoRoot, challenge, dryRun = false, publicationId } = opts;
   if (publicationId !== undefined && (typeof publicationId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(publicationId) || challenge)) {
     throw new Error('publication-id must be 1–80 letters, digits, underscores or hyphens, start with a letter or digit, and be used for an incumbent agenda');
   }
-  const replayResult = (agenda) => ({
-    outcome: 'agenda', exitCode: 0, agenda, summary: `hone agenda — ${agenda.agenda_id}: already published`,
-  });
-  if (publicationId && !dryRun) {
-    const receipt = findPublishedAgenda(repoRoot, `agenda-${publicationId}`);
-    if (receipt) return replayResult(receipt);
+  if (!publicationId || dryRun) return executeAgendaBody(opts, deps);
+
+  const id = `agenda-${publicationId}`;
+  const receipt = findPublishedAgenda(repoRoot, id);
+  if (receipt) return replayResult(receipt);
+  // This lock covers the paid call; the shared publication lock still protects the ledger.
+  // A crash before the durable receipt can cause a later attempt to call the provider again.
+  const admission = acquireWorkLock(repoRoot, `.agenda-admission-${publicationId}`, deps.log, { requirePackets: false });
+  if (!admission.ok) {
+    // A holder may have just published between the unlocked read and our attempt.
+    const published = findPublishedAgenda(repoRoot, id);
+    if (published) return replayResult(published);
+    throw new Error(`hone agenda — ${id} is busy: ${admission.reason}`);
   }
+  try {
+    const published = findPublishedAgenda(repoRoot, id);
+    if (published) return replayResult(published);
+    return await executeAgendaBody(opts, deps);
+  } finally {
+    admission.release();
+  }
+}
+
+async function executeAgendaBody(opts, deps) {
+  const { repoRoot, gitRoot, repoSha, doctrinePath, profileAgenda = null, challenge = false, dryRun = false, publicationId } = opts;
   loadVerifiedInventorySnapshot(repoRoot, repoSha);
   const log = deps.log;
   const provider = challenge ? 'codex' : 'claude'; // challenger uses the OTHER family (amendment 4)
