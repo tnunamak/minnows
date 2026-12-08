@@ -1,0 +1,142 @@
+diff --git a/tools/hone/lib/agenda-consume.mjs b/tools/hone/lib/agenda-consume.mjs
+index 9dd1a81..c84edf3 100644
+--- a/tools/hone/lib/agenda-consume.mjs
++++ b/tools/hone/lib/agenda-consume.mjs
+@@ -55,10 +55,17 @@ export const selectionLedgerPath = (repoRoot) => join(repoRoot, 'quality', 'sele
+ 
+ export const agendaCurrentPath = (repoRoot) => join(repoRoot, 'quality', 'agendas', 'current');
+ 
+-export function agendaGenerationPath(repoRoot) {
++export function agendaGenerationPath(repoRoot, errors) {
+   const pointer = agendaCurrentPath(repoRoot);
+   try { return resolve(dirname(pointer), readlinkSync(pointer)); }
+-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
++  catch (error) {
++    if (error.code === 'ENOENT') return null;
++    if (error.code === 'EINVAL') {
++      errors?.push('quality/agendas/current is not a symlink; the agenda publisher will move it aside and preserve it before repairing the pointer.');
++      return null;
++    }
++    throw error;
++  }
+ }
+ 
+ function readJsonSoft(path, errors, what) {
+@@ -83,7 +90,7 @@ function readJsonlSoft(path, errors, what) {
+ /** every agenda artifact in one read: { agenda, notChosen, batches, ledger, raws, errors }. */
+ export function readAgendaArtifacts(repoRoot) {
+   const errors = [];
+-  const generation = agendaGenerationPath(repoRoot);
++  const generation = agendaGenerationPath(repoRoot, errors);
+   const a = readJsonSoft(generation ? join(generation, 'AGENDA.json') : agendaJsonPath(repoRoot), errors, 'quality/AGENDA.json');
+   const nc = readJsonSoft(generation ? join(generation, 'not-chosen.json') : notChosenPath(repoRoot), errors, 'quality/agendas/not-chosen.json');
+   const b = readJsonlSoft(batchesPath(repoRoot), errors, 'quality/agendas/batches.jsonl');
+diff --git a/tools/hone/lib/agenda.mjs b/tools/hone/lib/agenda.mjs
+index b40f5d3..be13951 100644
+--- a/tools/hone/lib/agenda.mjs
++++ b/tools/hone/lib/agenda.mjs
+@@ -31,7 +31,7 @@
+ // profile carries `agenda.doctrine_path` (or pass --doctrine); the model receives its text
+ // verbatim and the report's threshold flags consume the profile's machine-readable projection
+ // (`agenda.named_targets`, `agenda.budget_bands`). The agenda call itself never edits it.
+-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
++import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { randomUUID } from 'node:crypto';
+ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+@@ -670,11 +670,24 @@ function publishAgenda(repoRoot, agenda, log) {
+     ]);
+     mkdirSync(generations, { recursive: true });
+     if (!agendaGenerationPath(repoRoot)) {
+-      // Preserve the legacy view while installing the compatibility symlinks.
++      // Existing compatibility links prove that bootstrap was published previously,
++      // even if a user has replaced or removed the pointer since then.
++      const isCompatibilityLink = (name, file) =>
++        lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
++          && resolve(dirname(file), readlinkSync(file)) === join(pointer, name);
+       const legacy = join(generations, 'legacy');
+-      mkdirSync(legacy, { recursive: true });
+-      for (const [name, file] of files) {
+-        if (existsSync(file)) copyFileSync(file, join(legacy, name));
++      if (![...files].some(([name, file]) => isCompatibilityLink(name, file))) {
++        // An interrupted bootstrap can leave files no longer present in the loose view.
++        // Remove only its unpublished directory while this publication lock is held.
++        rmSync(legacy, { recursive: true, force: true });
++        mkdirSync(legacy, { recursive: true });
++        for (const [name, file] of files) {
++          if (existsSync(file)) copyFileSync(file, join(legacy, name));
++        }
++      }
++      const displaced = lstatSync(pointer, { throwIfNoEntry: false });
++      if (displaced && !displaced.isSymbolicLink()) {
++        renameSync(pointer, join(history, `current-invalid-${randomUUID()}`));
+       }
+       replaceSymlink(pointer, legacy);
+     }
+diff --git a/tools/hone/lib/test-agenda.mjs b/tools/hone/lib/test-agenda.mjs
+index e5fe027..88cb443 100644
+--- a/tools/hone/lib/test-agenda.mjs
++++ b/tools/hone/lib/test-agenda.mjs
+@@ -24,7 +24,7 @@
+ // Exit 0 iff every check passes.
+ import { execFileSync, execSync, spawn } from 'node:child_process';
+ import { once } from 'node:events';
+-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
++import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+@@ -515,6 +515,53 @@ const MODEL_AGENDA = {
+ 
+ // ---------------------------------------------------------------- publication and digest regressions
+ 
++for (const kind of ['file', 'directory']) {
++  const { root, doctrine } = newAgendaRepo(`invalid-current-${kind}`);
++  try {
++    const history = join(root, 'quality', 'agendas');
++    const pointer = join(history, 'current');
++    mkdirSync(history, { recursive: true });
++    if (kind === 'directory') mkdirSync(pointer);
++    const payload = 'user content that must survive publication';
++    writeFileSync(kind === 'directory' ? join(pointer, 'keep.txt') : pointer, payload);
++    const before = readAgendaArtifacts(root);
++    ok(`publication: invalid current ${kind} gives a repair diagnostic`,
++      before.errors.some((error) => /quality\/agendas\/current is not a symlink/.test(error)));
++    const opts = { repoRoot: root, gitRoot: root, repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine };
++    await executeAgenda({ ...opts, publicationId: `repair-${kind}` }, mockDeps([fence(MODEL_AGENDA)]).deps);
++    const backups = readdirSync(history).filter((name) => name.startsWith('current-invalid-'));
++    const saved = backups.length === 1 ? join(history, backups[0]) : null;
++    ok(`publication: preserves invalid current ${kind} and installs a valid pointer`,
++      saved !== null && readFileSync(kind === 'directory' ? join(saved, 'keep.txt') : saved, 'utf8') === payload
++       && lstatSync(pointer).isSymbolicLink() && readAgendaArtifacts(root).agenda?.agenda_id === `agenda-repair-${kind}`);
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++}
++
++{
++  const { root, doctrine } = newAgendaRepo('interrupted-legacy-bootstrap');
++  try {
++    const generations = join(root, 'quality', 'agendas', 'generations');
++    const legacy = join(generations, 'legacy');
++    const unrelated = join(generations, 'unrelated');
++    mkdirSync(legacy, { recursive: true });
++    mkdirSync(unrelated);
++    writeFileSync(join(unrelated, 'keep.txt'), 'unrelated history');
++    writeFileSync(join(legacy, 'not-chosen.json'), JSON.stringify({ entries: { stale: { age_count: 19 } } }));
++    writeFileSync(join(legacy, 'selection-ledger.jsonl'), JSON.stringify({ agenda_id: 'stale-only' }) + '\n');
++    const opts = { repoRoot: root, gitRoot: root, repoSha: 'fixtureinventorysha0000000000000000000000', doctrinePath: doctrine };
++    await executeAgenda({ ...opts, publicationId: 'recover-bootstrap' }, mockDeps([fence(MODEL_AGENDA)]).deps);
++    const after = readAgendaArtifacts(root);
++    ok('publication: an interrupted bootstrap cannot promote stale omission or receipt files',
++      after.agenda?.agenda_id === 'agenda-recover-bootstrap' && !('stale' in after.notChosen)
++        && after.ledger.length === 3 && after.ledger.every((row) => row.agenda_id === 'agenda-recover-bootstrap')
++        && readFileSync(join(unrelated, 'keep.txt'), 'utf8') === 'unrelated history');
++  } finally {
++    rmSync(root, { recursive: true, force: true });
++  }
++}
++
+ {
+   const { root, doctrine } = newAgendaRepo('publication');
+   try {

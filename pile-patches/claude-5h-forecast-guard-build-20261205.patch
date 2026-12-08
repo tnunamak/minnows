@@ -1,0 +1,162 @@
+diff --git a/tests/test_quota_substitution.py b/tests/test_quota_substitution.py
+index 3193e78..21b7383 100644
+--- a/tests/test_quota_substitution.py
++++ b/tests/test_quota_substitution.py
+@@ -72,6 +72,50 @@ def pick(out):
+     return chosen['instance'], chosen['arm']['model']
+ 
+ 
++def set_claude_short(world, **values):
++    for instance, pct in values.items():
++        set_forecast(world, 'claude', CLAUDE[instance], '5h', pct)
++
++
++@pytest.mark.parametrize('lower_pct', [99, 100])
++def test_claude_short_ceiling_beats_weekly_preference(world, lower_pct):
++    world.set_claude(30, 'claudeAgent')
++    world.set_claude(60, 'claude-work')
++    set_claude_short(world, claudeAgent=101, **{'claude-work': lower_pct, 'claude-alt': 101})
++    out = world.route('review.audit')
++    assert pick(out)[0] == 'claude-work'
++    assert any(r['instance'] == 'claudeAgent' and r['removed_by'] == 'claude_5h_forecast_ceiling'
++               and r['detail']['projected_pct'] > 100 for r in out['routing']['trace'])
++
++
++def test_no_claude_candidate_can_bypass_short_ceiling(world):
++    set_claude_short(world, **dict.fromkeys(CLAUDE, 101))
++    out = world.route('review.audit')
++    trace = out['routing']['trace']
++    claude = [row for row in trace if row['arm']['provider'] == 'claude' and row['instance']]
++    assert claude and all(row['removed_by'] is not None for row in claude)
++    chosen = out['routing']['chosen']
++    assert chosen is None or chosen['arm']['provider'] != 'claude'
++
++
++def test_lower_short_projection_wins_with_same_candidate_and_health(world):
++    world.set_claude(30, 'claudeAgent')
++    world.set_claude(60, 'claude-work')
++    world.accounts['accounts']['claudeAgent']['substitution_rank'] = 0
++    world.accounts['accounts']['claude-work']['substitution_rank'] = 9
++    set_claude_short(world, claudeAgent=95, **{'claude-work': 80, 'claude-alt': 101})
++    assert pick(world.route('review.audit'))[0] == 'claude-work'
++
++
++def test_unknown_short_projection_is_not_a_real_zero(world):
++    set_claude_short(world, claudeAgent=1, **{'claude-work': 80, 'claude-alt': 101})
++    source = next(s for s in world.quota['providers']['claude']['sources'] if s['source']['id'] == 'default')
++    source['forecast']['windows']['5h'].update(projected_pct=0, indicator='unknown')
++    routing = world.route('review.audit')['routing']
++    rows = [r for r in routing['trace'] if r['instance'] == 'claudeAgent' and r.get('rank')]
++    assert rows and all(r['rank']['claude_5h_projected_pct'] is None for r in rows)
++
++
+ # ---- thresholds and hysteresis ----------------------------------------------------------------------------------------
+ 
+ def test_threshold_crossing_with_hysteresis(world):
+diff --git a/tools/model-policy-ops/lib/routing.py b/tools/model-policy-ops/lib/routing.py
+index 7d1cbc2..22da4b8 100644
+--- a/tools/model-policy-ops/lib/routing.py
++++ b/tools/model-policy-ops/lib/routing.py
+@@ -33,7 +33,7 @@ EFFECTS = ('avoid', 'prefer', 'authorize', 'allow-metered')
+ FINAL_REASONS = {'not_runnable': 'final_not_runnable', 'requires_not_met': 'final_requires_not_met',
+                  'billing_not_subscription': 'final_metered_without_directive', 'funding_unverified': 'final_funding_unverified',
+                  'avoid_directive': 'final_avoided',
+-                 'quota_exhausted': 'final_quota_exhausted', 'independence': 'final_independence_bypassed'}
++                 'quota_exhausted': 'final_quota_exhausted', 'claude_5h_forecast_ceiling': 'final_claude_5h_forecast_ceiling', 'independence': 'final_independence_bypassed'}
+ SUBSTITUTED = 'quota_substitution_exception'
+ 
+ 
+@@ -91,6 +91,14 @@ def quota_view(quota, quota_meta, arm, entry, pace_windows, now, bands=None, dra
+     if info['state'] != 'snapshot':
+         return view | {'pace_reason': f'quota_{info["state"]}'}
+     view['exhausted'] = any(w['state'] == 'exhausted' for w in info['windows'])
++    if arm.get('provider') == 'claude':
++        short = next((w for w in windows if w['name'] == '5h'), None)
++        pct = short.get('projected_pct') if short else None
++        reset = quota_substitution.parse_time(short.get('resets_at')) if short else None
++        if (short and short['state'] == 'reported' and reset and reset > now
++                and not short.get('projection_basis') and type(pct) in (float, int)
++                and math.isfinite(pct) and pct >= 0):
++            view['claude_5h_projected_pct'] = pct
+     by_name = {w['name']: w for w in windows}
+     configured = [name for name in pace_windows if name in by_name or name in forecast]
+     considered = list(configured)
+@@ -287,6 +295,9 @@ def assess_pair(ctx, op_id, arm, instance, requires, free_route=None):
+         hits.append(('avoid_directive', {'directives': [d['id'] for d in matched['avoid']]}))
+     if view['exhausted']:
+         hits.append(('quota_exhausted', {'windows': [w['name'] for w in view['windows'] if w['state'] == 'exhausted']}))
++    short_pct = view.get('claude_5h_projected_pct')
++    if short_pct is not None and short_pct > 100:
++        hits.append(('claude_5h_forecast_ceiling', {'window': '5h', 'projected_pct': short_pct, 'maximum_pct': 100}))
+     requested_only = False
+     if ctx['level'] and ctx['maker']:
+         ok, requested_only, why = independence_check(ctx['level'], ctx['maker'], arm, ctx['line_of'], ctx['vendor_of'])
+@@ -473,6 +484,8 @@ def route(op, params, ctx):
+                     'pace': PACE_RANK[view['pace']],
+                     'availability': AVAILABILITY_RANK[health['class']], 'candidate_order': index,
+                     'projected_pct': view['binding']['projected_pct'] if view['binding'] else None, 'instance': instance}
++            if arm['provider'] == 'claude':
++                rank['claude_5h_projected_pct'] = view.get('claude_5h_projected_pct')
+             if ctx['drain']:
+                 rank['drain'] = 0 if (view.get('drain') or {}).get('applies') else 1
+             if ctx['bands']:
+@@ -482,6 +495,7 @@ def route(op, params, ctx):
+                                 'selection_basis': selection_basis, 'requested_only_independence': found['requested_only'], 'rank': rank,
+                                 '_target': found['selection']['target'], '_authorizers': matched['authorize'], '_view': view})
+     survivors = sorted((t for t in trace if t['removed_by'] is None), key=lambda t: rank_tuple(t['rank']))
++    prioritize_claude_short_window(survivors)
+     picked, move, unavailable = substituted_row(ctx, survivors)
+     held = {instance for instance, row in (((ctx['substitution'] or {}).get('state') or {}).get('report') or {}).items()
+             if row.get('state') in quota_substitution.ACTIVE_STATES} if ctx['bands'] else set()
+@@ -509,7 +523,7 @@ def route(op, params, ctx):
+             'directives_applied': sorted(applied), 'directives_unmatched': sorted(d['id'] for d in ctx['directives'] if d['id'] not in applied),
+             'conflicts': conflicts,
+             'rank_keys': ['eligibility', 'prefer', 'price_class (normal qualified free before paid work)', *(['drain_account'] if ctx['drain'] else []),
+-                          'pace', 'availability', 'candidate_order',
++                          'pace', 'availability', 'candidate_order', 'Claude known 5h forecast within the same candidate and policy class',
+                           'headroom below band upper (most first), then earliest reset' if ctx['bands'] else 'projected_pct (load-balancing heuristic)', 'instance'],
+             'quota': views, 'trace': trace, 'chosen': chosen, 'judgment_required': judgment_needed(reasons), 'judgment_reasons': reasons}
+     if drained:
+@@ -532,6 +546,21 @@ def drain_summary(ctx, drains, chosen):
+     return {'accounts': rows, 'chosen_drained': bool(chosen and rows.get(chosen['instance'], {}).get('applies'))}
+ 
+ 
++def prioritize_claude_short_window(rows):
++    """Reorder comparable known Claude accounts, not candidates or unknown-account slots."""
++    groups = {}
++    for pos, row in enumerate(rows):
++        rank = row['rank']
++        if rank.get('claude_5h_projected_pct') is not None:
++            key = (row['candidate'], rank['eligibility'], rank['prefer'], rank['price_class'],
++                   rank.get('drain', 1), rank['availability'])
++            groups.setdefault(key, []).append(pos)
++    for slots in groups.values():
++        ordered = sorted((rows[pos] for pos in slots), key=lambda r: r['rank']['claude_5h_projected_pct'])
++        for pos, row in zip(slots, ordered):
++            rows[pos] = row
++
++
+ def substituted_row(ctx, survivors):
+     """(row to choose, move, unavailable). The best row is chosen unless it sits on a constrained account.
+ 
+@@ -547,6 +576,20 @@ def substituted_row(ctx, survivors):
+     found = quota_substitution.substitute(survivors, sub)
+     if found is None:
+         return best, None, True
++    short = found['rank'].get('claude_5h_projected_pct')
++    if short is not None:
++        # Keep the baseline substitution policy as the eligibility authority, including
++        # constraints, health and candidate order. Only replace a known short forecast.
++        peers = [row for row in survivors if row['candidate'] == found['candidate']
++                 and row['rank']['availability'] == found['rank']['availability']
++                 and row['rank'].get('claude_5h_projected_pct') is not None
++                 and row['rank']['claude_5h_projected_pct'] < short]
++        for pct in sorted({row['rank']['claude_5h_projected_pct'] for row in peers}):
++            safer = quota_substitution.substitute(
++                [row for row in peers if row['rank']['claude_5h_projected_pct'] == pct], sub)
++            if safer is not None:
++                found = safer
++                break
+     known = sub['state']['known']
+     side = lambda row: {'instance': row['instance'], 'model': row['arm']['model'], 'effort': row['arm']['effort'],
+                         'projected_pct': known.get(row['instance'])}
