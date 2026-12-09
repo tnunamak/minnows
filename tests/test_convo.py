@@ -7,7 +7,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
@@ -531,6 +533,18 @@ class PiDshHarnessTests(unittest.TestCase):
         self.assertIn("Two files", out)
         listing, _, _ = self.run_convo("list", "--harness", "dsh", "--all-projects")
         self.assertEqual(listing.count("[DS]"), 3)
+
+    def test_dsh_session_jsonl_zst_is_still_recognised_as_dsh(self):
+        if not shutil.which("zstd"):
+            self.skipTest("zstd CLI needed to make the fixture")
+        packed = self.dsh_dir / "session-00000000-0000-4000-8000-000000000004" / "session.jsonl.zst"
+        packed.parent.mkdir(parents=True)
+        packed.write_bytes(subprocess.run(["zstd", "-q", "-c"], input=self.dsh_syn.read_bytes(),
+                                          capture_output=True, check=True).stdout)
+        self.assertEqual(convo._sniff_harness(packed), "dsh")
+        out, _, code = self.run_convo("show", str(packed), "--no-color")
+        self.assertEqual(code, 0)
+        self.assertIn("Two files", out)
 
     def test_dsh_sniffed_before_pi_and_sync_search_work(self):
         self.assertEqual(convo._sniff_harness(self.dsh_syn), "dsh")
@@ -1613,6 +1627,15 @@ class CorruptJsonlToleranceTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn(self.path.stem, out)
         self.assertIn("partial session", err)
+
+    def test_show_latest_exits_cleanly_when_the_full_read_cannot_open_the_file(self):
+        # The cheap peek found the session, then the full read failed (a zstd decoder that cannot start).
+        def unreadable(path):
+            raise OSError(f"cannot start the zstd decoder for {path}")
+        with mock.patch.dict(convo.HARNESSES["claude"], {"loader": unreadable}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            convo.main(["show", "--harness", "claude", "--all-projects", "--mode", "final"])
+        self.assertIn("convo: cannot start the zstd decoder", str(raised.exception.code))
 
     def test_clean_file_reports_no_partial_diagnostic(self):
         clean_path = self.path.parent / "clean.jsonl"
