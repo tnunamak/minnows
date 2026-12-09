@@ -1628,6 +1628,15 @@ class CorruptJsonlToleranceTests(unittest.TestCase):
         self.assertIn(self.path.stem, out)
         self.assertIn("partial session", err)
 
+    def test_show_latest_exits_cleanly_when_the_full_read_cannot_open_the_file(self):
+        # The cheap peek found the session, then the full read failed (a zstd decoder that cannot start).
+        def unreadable(path):
+            raise OSError(f"cannot start the zstd decoder for {path}")
+        with mock.patch.dict(convo.HARNESSES["claude"], {"loader": unreadable}), \
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as raised:
+            convo.main(["show", "--harness", "claude", "--all-projects", "--mode", "final"])
+        self.assertIn("convo: cannot start the zstd decoder", str(raised.exception.code))
+
     def test_clean_file_reports_no_partial_diagnostic(self):
         clean_path = self.path.parent / "clean.jsonl"
         write_jsonl(clean_path, [

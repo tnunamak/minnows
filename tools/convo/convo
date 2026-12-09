@@ -2685,7 +2685,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if require:
             sys.exit("convo: no sessions found (try --all-projects or --harness all)")
         return None
-    return HARNESSES[best[1]]["loader"](best[2])
+    return _load_or_exit(best[1], best[2])
 
 
 def _user_turns(session: Session, n: Optional[int]) -> list[Turn]:
