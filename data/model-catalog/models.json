@@ -549,6 +549,14 @@
       "release_source_id": "openai-gpt-5-6-2026-07-09"
     },
     {
+      "id": "gpt-5.6-sol-2026-09",
+      "provider": "openai",
+      "family": "gpt-5.6",
+      "status": "historical",
+      "tier": "sol",
+      "aliases": []
+    },
+    {
       "id": "gpt-5.6-sol-2026-07",
       "provider": "openai",
       "family": "gpt-5.6",

@@ -156,6 +156,12 @@ class Catalog:
                         next_day = (dt.date.fromisoformat(rate["valid_until"]) + dt.timedelta(days=1)).isoformat()
                         prices[mid].append({**future, "valid_from": next_day, "_file": path.name,
                                             "_direct": direct, "_retrieved": doc.get("retrieved_at", "")})
+        # A superseded rate is kept as `<model>-YYYY-MM` (status historical); fold it under its base
+        # model so a dated lookup before the change finds it.
+        for mid in [m for m in prices if models.get(m, {}).get("status") == "historical"]:
+            base = re.sub(r"-\d{4}-\d{2}$", "", mid)
+            if base != mid and base in prices:
+                prices[base].extend(prices[mid])
         publishers = {}
         src_path = root / "SOURCES.json"
         if src_path.is_file():
