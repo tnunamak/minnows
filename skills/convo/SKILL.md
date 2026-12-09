@@ -145,6 +145,10 @@ the history, print the plain text form directly.
 
 ## Known limitations (state these if relevant)
 
+- **Compressed logs**: on Tim's machine session logs idle 60+ days are stored as `X.jsonl.zst`
+  (session-log-zstd). `convo` reads them transparently. Only a *resume* needs the plain file:
+  `claude --resume` restores it automatically through `tokensmash-launch`/`claude-resumable`;
+  if a resume still says "No conversation found", run `session-log-zstd restore <session-id>`.
 - **Compaction history**: compaction metadata can refer to earlier logical context. `convo`
   reads the physical source file and does **not** reconstruct that pre-compaction context, so
   very long histories may be partial. It does not assume compaction creates separate physical
