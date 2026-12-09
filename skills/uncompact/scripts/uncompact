@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import shlex
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -42,6 +43,40 @@ def _load_lib():
 
 
 cs = _load_lib()
+
+
+def session_id_of(path: Path) -> str:
+    """Session id of X.jsonl or X.jsonl.zst (cold sessions compressed by session-log-zstd)."""
+    if path.name.endswith(".jsonl.zst"):
+        return path.name[:-len(".jsonl.zst")]
+    return path.stem
+
+
+def find_session_file(session_id: str):
+    """(project_dir, path) for a session id.
+
+    A live X.jsonl anywhere beats an X.jsonl.zst anywhere: search every root and project for the plain
+    file first, so a stale compressed copy in an earlier directory cannot shadow it."""
+    for name in (f"{session_id}.jsonl", f"{session_id}.jsonl.zst"):
+        for root in cs.claude_project_roots():
+            for project_dir in root.iterdir():
+                if (project_dir / name).is_file():
+                    return project_dir, project_dir / name
+    return None, None
+
+
+def read_session_lines(path: Path) -> list:
+    """Lines of a session file, decompressing X.jsonl.zst with the zstd CLI."""
+    if not path.name.endswith(".jsonl.zst"):
+        return path.read_text().splitlines(keepends=True)
+    try:
+        raw = subprocess.run(["zstd", "-dc", str(path)], capture_output=True, check=True).stdout
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace").strip() or "no diagnostic"
+        sys.exit(f"uncompact: cannot decompress {path}: zstd exit {exc.returncode}: {detail}")
+    except OSError as exc:
+        sys.exit(f"uncompact: cannot decompress {path}: {exc}")
+    return raw.decode("utf-8").splitlines(keepends=True)
 
 
 def trim_trailing_noise(lines: list, cutoff: int) -> int:
@@ -66,7 +101,7 @@ def trim_trailing_noise(lines: list, cutoff: int) -> int:
 def create_recovered_session(src_path: Path, project_dir: Path, cutoff: int, lines: list) -> str:
     """Write a private truncated JSONL, rewriting only structural sessionId fields."""
     new_id = str(uuid.uuid4())
-    original_id = src_path.stem
+    original_id = session_id_of(src_path)
     dst_path = project_dir / f"{new_id}.jsonl"
     def rewrite(value):
         if isinstance(value, dict):
@@ -105,26 +140,26 @@ def main():
         if not project_dir:
             print(f"No Claude project directory found for: {args.find}", file=sys.stderr)
             sys.exit(1)
-        jsonl_files = sorted((p for p in project_dir.glob("*.jsonl")
-                              if not p.name.startswith("agent-")),
+        jsonl_files = sorted((p for p in project_dir.iterdir()
+                              if p.name.endswith((".jsonl", ".jsonl.zst"))
+                              and not p.name.startswith("agent-")),
                              key=lambda p: p.stat().st_mtime, reverse=True)
         if not jsonl_files:
             print(f"No session files found in {project_dir}", file=sys.stderr)
             sys.exit(1)
-        print(jsonl_files[0].stem)
+        print(session_id_of(jsonl_files[0]))
         return
 
     if not args.session_id:
         parser.print_help()
         sys.exit(1)
 
-    project_dir = cs.find_project_dir_for_session(args.session_id)
-    if not project_dir:
+    project_dir, src_path = find_session_file(args.session_id)
+    if not src_path:
         print(f"Session {args.session_id} not found in any project directory.", file=sys.stderr)
         sys.exit(1)
 
-    src_path = project_dir / f"{args.session_id}.jsonl"
-    lines = src_path.read_text().splitlines(keepends=True)
+    lines = read_session_lines(src_path)
     boundaries = cs.parse_boundaries(lines)
 
     if not boundaries:
