@@ -1330,6 +1330,36 @@ class CappedScanStarvationTests(unittest.TestCase):
         self.assertIn("qwen", err)
 
 
+class ShowByIdFindsOldSessionsTests(unittest.TestCase):
+    """`show <id>` must find a session however old it is. Old logs are the compressed ones, and a
+    machine with more sessions than the newest-first scan window could not open any of them by id."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        saved = {k: convo.HARNESSES["claude"][k] for k in ("root", "roots_fn")}
+        def restore():
+            convo.HARNESSES["claude"].update(saved)
+            self.directory.cleanup()
+        self.addCleanup(restore)
+        convo.HARNESSES["claude"]["root"] = self.root / "claude"
+        convo.HARNESSES["claude"]["roots_fn"] = None
+        for i in range(65):                                   # session-000 is the oldest
+            path = self.root / "claude" / "project" / f"session-{i:03d}.jsonl"
+            write_jsonl(path, [{"type": "user", "timestamp": "2026-08-01T00:00:00Z", "cwd": "/project",
+                                "isMeta": False, "message": {"content": f"question {i:03d}"}}])
+            os.utime(path, (1_700_000_000 + i, 1_700_000_000 + i))
+
+    def test_show_by_id_finds_a_session_older_than_the_scan_window(self):
+        real = convo.discover
+        def small_window(harnesses, project_filter, since_ts, limit, **kw):   # the window is 60 files at this limit
+            return real(harnesses, project_filter, since_ts, 1, **kw)
+        stdout = io.StringIO()
+        with mock.patch.object(convo, "discover", small_window), contextlib.redirect_stdout(stdout):
+            convo.main(["show", "session-000", "--harness", "claude", "--no-color", "--mode", "final"])
+        self.assertIn("question 000", stdout.getvalue())
+
+
 class ShowFromUserTests(unittest.TestCase):
     """`show --from-user` prints only the human's own messages — the ask/decision trail —
     with no agent replies, for the recurring "give me the whole story" use case.

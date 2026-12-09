@@ -2649,7 +2649,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
             sys.exit(f"convo: could not parse session file {p}" + (f" ({detail})" if detail else ""))
         # treat as session-id substring
         harnesses = resolve_harnesses(args.harness)
-        candidates = discover(harnesses, None, None, 9999)
+        candidates = discover(harnesses, None, None, 9999, force_full=frozenset(harnesses))   # an id can name the oldest session
         for h, pth in candidates:
             # dsh's file is always session.jsonl[.zstd]; its id is the parent directory name.
             if target in pth.name or (h == "dsh" and target in pth.parent.name):
