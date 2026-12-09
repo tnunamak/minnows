@@ -580,5 +580,174 @@ class CompressedLogTests(unittest.TestCase):
         self.assertEqual(json.loads(synced.stdout)["marked_missing"], 0)
 
 
+class CompressedFinalRowTests(unittest.TestCase):
+    """A compressed log is a frozen copy: its last row counts if it parses and is malformed if not.
+
+    A plain log may still be written, so there the same unterminated row stays pending.
+    """
+
+    _write_representative_sessions = ConvoCliOracleTests._write_representative_sessions
+    run_cli = ConvoCliOracleTests.run_cli
+    cli = CompressedLogTests.cli
+    compress = CompressedLogTests.compress
+    cli_without_stdlib_zstd = CompressedLogTests.cli_without_stdlib_zstd
+
+    LAST_ROW = {"type": "user", "timestamp": "2026-08-01T00:00:09Z", "isMeta": False,
+                "message": {"content": "final-row-needle prompt"}}
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        self.home = self.root / "home"
+        self.project = self.root / "workspace" / "target"
+        self.other_project = self.root / "workspace" / "other"
+        self.project.mkdir(parents=True)
+        self.other_project.mkdir(parents=True)
+        self.paths = self._write_representative_sessions()
+        self.env_data = self.root / "ledger"
+        self.addCleanup(self.tempdir.cleanup)
+
+    @staticmethod
+    def load_module(name: str):
+        loader = importlib.machinery.SourceFileLoader(name, str(TOOL))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module
+
+    def append_unterminated(self, log: Path, text: str) -> None:
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def sync_counts(self) -> dict:
+        result = self.cli("sync", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def search_hits(self, query: str) -> list:
+        return json.loads(self.cli("search", query, "--json").stdout)["results"]
+
+    def test_valid_unterminated_final_row_in_a_zst_is_indexed(self):
+        log = self.paths["claude"]
+        self.append_unterminated(log, json.dumps(self.LAST_ROW))
+        self.compress(log)
+        counts = self.sync_counts()
+        self.assertEqual((counts["partial"], counts["pending"]), (0, 0), counts)
+        self.assertTrue(self.search_hits("final-row-needle"), "the complete final row must be indexed")
+
+    def test_the_same_unterminated_row_in_a_live_plain_log_stays_pending(self):
+        self.append_unterminated(self.paths["claude"], json.dumps(self.LAST_ROW))
+        counts = self.sync_counts()
+        self.assertEqual((counts["partial"], counts["pending"]), (0, 1), counts)
+        self.assertFalse(self.search_hits("final-row-needle"), "a row the writer may still be extending is not indexed")
+
+    def test_broken_unterminated_final_row_in_a_zst_is_malformed_not_pending(self):
+        log = self.paths["claude"]
+        self.append_unterminated(log, json.dumps(self.LAST_ROW)[:-12])
+        self.compress(log)
+        counts = self.sync_counts()
+        self.assertEqual((counts["partial"], counts["pending"]), (1, 0), counts)
+        self.assertTrue(self.search_hits("needle-claude"), "the rows before the broken one stay indexed")
+
+    @staticmethod
+    def packed_copy(plain: Path, suffix: str) -> Path:
+        packed = Path(str(plain) + suffix)
+        subprocess.run(["zstd", "-q", "-o", str(packed), str(plain)], check=True)
+        return packed
+
+    def test_direct_reader_keeps_a_valid_final_row_and_reports_a_broken_one_for_zst_only(self):
+        convo = self.load_module("convo_final_row_direct")
+        for label, tail, valid in (("valid", json.dumps(self.LAST_ROW), True),
+                                   ("broken", json.dumps(self.LAST_ROW)[:-12], False)):
+            plain = self.root / f"direct-{label}.jsonl"
+            plain.write_text(json.dumps({"type": "user", "n": 1}) + "\n" + tail, encoding="utf-8")
+            for path, may_grow in ((plain, True), (self.packed_copy(plain, ".zst"), False)):
+                errors: list = []
+                rows = list(convo._read_jsonl(path, parse_errors=errors))
+                with self.subTest(label=label, path=path.name):
+                    self.assertEqual(len(rows), 2 if valid else 1)
+                    self.assertEqual(bool(errors), not valid and not may_grow, errors)
+
+    def dsh_rows_text(self) -> str:
+        rows = [
+            {"type": "session", "id": "session-00000000-0000-4000-8000-0000000000aa", "cwd": str(self.project),
+             "createdAt": 1754000000000, "time": 1754000000000},
+            {"type": "user/message", "time": 1754000001000,
+             "data": {"role": "user", "source": {"kind": "user"}, "content": [{"type": "text", "text": "dsh-needle prompt"}]}},
+        ]
+        return "".join(json.dumps(row) + "\n" for row in rows)
+
+    def test_dsh_reader_applies_the_same_final_row_rule(self):
+        convo = self.load_module("convo_final_row_dsh")
+        final = {"type": "user/message", "time": 1754000002000,
+                 "data": {"role": "user", "source": {"kind": "user"}, "content": [{"type": "text", "text": "dsh-last"}]}}
+        for label, tail, valid in (("valid", json.dumps(final), True), ("broken", json.dumps(final)[:-9], False)):
+            text = self.dsh_rows_text() + tail
+            plain = self.root / f"dsh-{label}" / "session.jsonl"
+            plain.parent.mkdir()
+            plain.write_text(text, encoding="utf-8")
+            for path, may_grow in ((plain, True), (self.packed_copy(plain, ".zstd"), False)):
+                errors: list = []
+                rows = list(convo._dsh_rows(path, errors))
+                with self.subTest(label=label, path=path.name):
+                    self.assertEqual(len(rows), 3 if valid else 2)
+                    self.assertEqual(bool(errors), not valid and not may_grow, errors)
+
+    def write_dsh_zstd(self) -> Path:
+        path = self.home / ".dsh" / "sessions" / "--proj--" / "session-00000000-0000-4000-8000-0000000000aa" / "session.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(self.dsh_rows_text(), encoding="utf-8")
+        packed = Path(str(path) + ".zstd")
+        subprocess.run(["zstd", "-q", "-o", str(packed), str(path)], check=True)
+        path.unlink()
+        return packed
+
+    def no_zstd_path(self) -> str:
+        bin_dir = self.root / "bin-without-zstd"
+        bin_dir.mkdir(exist_ok=True)
+        if not (bin_dir / "python3").exists():
+            (bin_dir / "python3").symlink_to(sys.executable)
+        return str(bin_dir)
+
+    def test_dsh_wildcard_paths_give_the_missing_decoder_message(self):
+        self.write_dsh_zstd()
+        listing = self.cli_without_stdlib_zstd("list", "--all-projects", "--harness", "dsh", path=self.no_zstd_path())
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertEqual(listing.stderr.count("install zstd"), 1, listing.stderr)
+        self.assertNotIn("corrupt/unreadable", listing.stderr)
+        grep = self.cli_without_stdlib_zstd("grep", "dsh-needle", "--all-projects", "--harness", "dsh", path=self.no_zstd_path())
+        self.assertNotIn("corrupt/unreadable", grep.stderr)
+        self.assertNotIn("Traceback", grep.stderr)
+        synced = self.cli_without_stdlib_zstd("sync", "--json", path=self.no_zstd_path())
+        self.assertEqual(synced.stderr.count("install zstd"), 1, synced.stderr)
+        self.assertNotIn("corrupt/unreadable", synced.stderr)
+        self.assertEqual(json.loads(synced.stdout)["marked_missing"], 0)
+
+    def assert_clean_failure(self, result, expected: str = "install zstd"):
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(expected, result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_show_by_known_root_path_without_a_decoder_is_a_clear_error(self):
+        zst = self.compress(self.paths["claude"])
+        result = self.cli_without_stdlib_zstd("show", str(zst), "--no-color", path=self.no_zstd_path())
+        self.assert_clean_failure(result)
+
+    def test_show_by_id_without_a_decoder_is_a_clear_error(self):
+        self.compress(self.paths["claude"])
+        result = self.cli_without_stdlib_zstd("show", "claude-target", "--no-color", path=self.no_zstd_path())
+        self.assert_clean_failure(result)
+
+    def test_show_by_id_when_the_decoder_cannot_start_is_a_clear_error(self):
+        self.compress(self.paths["claude"])
+        bin_dir = self.root / "bin-broken-zstd"
+        bin_dir.mkdir()
+        (bin_dir / "python3").symlink_to(sys.executable)
+        (bin_dir / "zstd").write_text("#!/nonexistent/interpreter\n")
+        (bin_dir / "zstd").chmod(0o755)
+        result = self.cli_without_stdlib_zstd("show", "claude-target", "--no-color", path=str(bin_dir))
+        self.assert_clean_failure(result, expected="convo:")
+
+
 if __name__ == "__main__":
     unittest.main()

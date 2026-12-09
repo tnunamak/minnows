@@ -204,6 +204,21 @@ def _is_zst_log(path: Path) -> bool:
     return str(path).endswith(".jsonl.zst")
 
 
+def _is_compressed_log(path: Path) -> bool:
+    """True for any compressed session log: `X.jsonl.zst`, or dsh's `session.jsonl.zstd` / `.zst`."""
+    return path.suffix in (".zst", ".zstd")
+
+
+def _final_row_may_still_grow(path: Path) -> bool:
+    """Whether an unterminated final row of this log can still be completed by its writer.
+
+    A plain log may be mid-write, so its unterminated final row is "pending".  A compressed log
+    is a frozen copy of a finished file and never grows, so its final row is complete if it
+    parses and malformed if it does not.  Every reader asks this one question.
+    """
+    return not _is_compressed_log(path)
+
+
 def _logical(path: Path) -> Path:
     """X.jsonl.zst -> X.jsonl; any other path is returned unchanged."""
     return Path(str(path)[:-4]) if _is_zst_log(path) else path
@@ -227,6 +242,7 @@ class _ZstdPipe(io.RawIOBase):
         import subprocess
         self._path = path
         self._finished = False
+        self._proc = None  # close() runs even when Popen fails (decoder installed but cannot start)
         self._proc = subprocess.Popen(["zstd", "-dc", "-q", "--", str(path)],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
@@ -255,8 +271,9 @@ class _ZstdPipe(io.RawIOBase):
     def close(self) -> None:
         if not self.closed:
             try:
-                self._proc.stdout.close()
-                self._finish(allow_early_close=True)
+                if self._proc is not None:
+                    self._proc.stdout.close()
+                    self._finish(allow_early_close=True)
             finally:
                 super().close()
 
@@ -281,7 +298,7 @@ def _warn_zstd_unavailable_once(message: str) -> None:
     global _zstd_warned
     if not _zstd_warned:
         _zstd_warned = True
-        print(f"convo: {message}; skipping .jsonl.zst logs", file=sys.stderr)
+        print(f"convo: {message}; skipping compressed logs", file=sys.stderr)
 
 
 def _open_binary(path: Path):
@@ -309,17 +326,19 @@ def _open_text(path: Path):
 def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[Path]:
     """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its .zst.
 
-    Without a zstd decoder, twins are skipped with a one-time warning.  The ledger sync passes
-    keep_unreadable so such sources stay "seen" (not marked missing) and are recorded as access failures."""
+    Without a zstd decoder, every compressed match (twins, and the `.zst`/`.zstd` files a wildcard
+    pattern such as dsh's `session.jsonl*` picks up) is skipped with a one-time warning.  The ledger
+    sync passes keep_unreadable so such sources stay "seen" (not marked missing) and are recorded
+    as access failures."""
     found = list(root.glob(pattern))
     if pattern.endswith(".jsonl"):
         plain = set(found)
-        twins = [z for z in root.glob(pattern + ".zst") if _logical(z) not in plain]
-        problem = _zstd_decoder_error() if twins and not keep_unreadable else None
+        found.extend(z for z in root.glob(pattern + ".zst") if _logical(z) not in plain)
+    if not keep_unreadable and any(_is_compressed_log(p) for p in found):
+        problem = _zstd_decoder_error()
         if problem:
             _warn_zstd_unavailable_once(problem)
-        else:
-            found.extend(twins)
+            found = [p for p in found if not _is_compressed_log(p)]
     return found
 
 
@@ -336,9 +355,10 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
     `parse_errors` is given, each skip is recorded there as "line N: <reason>" so the
     caller can report the loss honestly instead of hiding it.
 
-    An unterminated FINAL line (the writer is still mid-write) is treated as in-progress
-    and silently dropped, matching prior behavior — that's the "pending" case, not a
-    parse failure worth reporting.
+    An unterminated FINAL line of a plain log (the writer may still be mid-write) is treated as
+    in-progress and silently dropped, matching prior behavior — that's the "pending" case, not a
+    parse failure worth reporting.  A compressed log never grows: its final line is read like any
+    other, so a valid one is kept and a broken one is reported.
     """
     with _open_text(path) as fh:
         pending = None
@@ -363,7 +383,7 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
             try:
                 yield json.loads(line)
             except json.JSONDecodeError as exc:
-                if not terminated:
+                if not terminated and _final_row_may_still_grow(path):
                     return
                 if parse_errors is None:
                     raise ValueError(f"corrupt JSONL at {path}:{prior_no}: {exc.msg}") from exc
@@ -830,8 +850,10 @@ def load_pi(path: Path) -> Optional[Session]:
 def _read_maybe_zstd(path: Path) -> bytes:
     """Raw bytes of a dsh session file, transparently decompressing `.zstd`/`.zst`."""
     data = path.read_bytes()
-    if path.suffix not in (".zstd", ".zst"):
+    if not _is_compressed_log(path):
         return data
+    if problem := _zstd_decoder_error():
+        raise OSError(f"cannot read {path}: {problem}")
     try:
         from compression import zstd  # Python 3.14+ stdlib
         return zstd.decompress(data)
@@ -863,8 +885,8 @@ def _dsh_rows(path: Path, parse_errors: list) -> Iterable[dict]:
         try:
             row = json.loads(line)
         except json.JSONDecodeError as exc:
-            if line_no == len(lines) and not text.endswith("\n"):
-                return  # unterminated final row: writer still mid-write
+            if line_no == len(lines) and not text.endswith("\n") and _final_row_may_still_grow(path):
+                return  # unterminated final row of a plain log: writer still mid-write
             parse_errors.append(f"line {line_no}: {exc.msg}")
             continue
         if isinstance(row, dict):
@@ -1860,7 +1882,8 @@ def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
 
     A malformed newline-terminated row is a durable partial diagnostic but does not
     stop later rows.  A final unterminated row is normal for a live append-only log:
-    it is left pending until the writer completes it.  Individual JSON values still
+    it is left pending until the writer completes it.  A compressed log is cold and never
+    completes it, so there the row is indexed if it parses and a malformed diagnostic if not.  Individual JSON values still
     need a bounded buffer for stdlib ``json``; an overlarge row is skipped safely.
     """
     with _open_binary(path) as stream:
@@ -1894,11 +1917,8 @@ def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
             raw = raw.strip()
             if not raw:
                 continue
-            if not complete:
-                # A live log may still be completing this row; a compressed log is cold and never will.
-                yield None, f"unterminated final JSONL row at {path}:{line_no}", not _is_zst_log(path)
-                if _is_zst_log(path):
-                    continue
+            if not complete and _final_row_may_still_grow(path):
+                yield None, f"unterminated final JSONL row at {path}:{line_no}", True
                 return
             try:
                 row = json.loads(raw.decode("utf-8", errors="replace"))
@@ -2204,7 +2224,7 @@ def _cmd_sync_with_ledger(ledger, args):
                 print(f"convo: source preserved after access failure: {path}: {exc}", file=sys.stderr)
             report_progress(index)
             continue
-        if _is_zst_log(disk_path) and (decoder_problem := _zstd_decoder_error()):
+        if _is_compressed_log(disk_path) and (decoder_problem := _zstd_decoder_error()):
             _warn_zstd_unavailable_once(decoder_problem)
             stage(lambda harness=harness, path=path:
                   ledger.record_access_failure(harness, path, OSError(decoder_problem)))
@@ -2580,6 +2600,14 @@ def _sniff_harness(path: Path) -> Optional[str]:
     return "pi"
 
 
+def _load_or_exit(harness: str, path: Path) -> Optional[Session]:
+    """Load one session; a file that cannot be read (no zstd decoder, decoder fails to start) exits with its reason."""
+    try:
+        return HARNESSES[harness]["loader"](path)
+    except OSError as exc:
+        sys.exit(f"convo: {exc}")
+
+
 def _pick_session(args, require: bool = True) -> Optional[Session]:
     """Resolve a single session from --session id/path, or the most recent match."""
     target = args.session
@@ -2588,14 +2616,14 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if p.exists() and p.is_file():
             sniffed = _sniff_harness(p)
             if sniffed:
-                s = HARNESSES[sniffed]["loader"](p)
+                s = _load_or_exit(sniffed, p)
                 if s:
                     return s
                 sys.exit(f"convo: no readable {sniffed} messages in {p}")
             for h, cfg in HARNESSES.items():
                 # crude harness detection by location
                 if any(str(root) in str(p.resolve()) for root in _harness_roots(h, cfg)):
-                    return cfg["loader"](p)
+                    return _load_or_exit(h, p)
             # fall back: try each loader, remembering why each one declined
             failures = []
             for h, cfg in HARNESSES.items():
@@ -2614,7 +2642,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         for h, pth in candidates:
             # dsh's file is always session.jsonl[.zstd]; its id is the parent directory name.
             if target in pth.name or (h == "dsh" and target in pth.parent.name):
-                return HARNESSES[h]["loader"](pth)
+                return _load_or_exit(h, pth)
         sys.exit(f"convo: no session matching id '{target}'")
     # no explicit session → most recent matching project/harness.
     # Peek (cheap) to find the right file, then load only that one.
