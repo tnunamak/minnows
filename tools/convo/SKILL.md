@@ -153,7 +153,9 @@ the history, print the plain text form directly.
   `session-log-zstd` in dotfiles). Every command reads it exactly like the `.jsonl`; the session
   id and the ledger's source path stay the `.jsonl` name, and `show <path>` accepts either. Reading
   a compressed log costs a streaming decompress (about 1 GB/s), so it is not slower to read.
-  To resume such a session in Claude Code or Codex, restore it first: `session-log-zstd restore <session-id>`.
+  On Tim's machine logs idle 60+ days are compressed daily. Only a *resume* needs the plain file:
+  `claude --resume` restores it automatically through `tokensmash-launch`/`claude-resumable`; if a
+  resume (or a Codex resume) still says "No conversation found", run `session-log-zstd restore <session-id>`.
 - **Gemini project tag**: Gemini chat files don't store the cwd, so their project shows as a
   hash, not a path. Filter Gemini sessions by `--all-projects` + `--since` or by id.
 - **`+msg` count**: in `list`, a count like `133+msg` means the message count was capped
