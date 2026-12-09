@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -692,6 +693,55 @@ class CompressedFinalRowTests(unittest.TestCase):
                 with self.subTest(label=label, path=path.name):
                     self.assertEqual(len(rows), 3 if valid else 2)
                     self.assertEqual(bool(errors), not valid and not may_grow, errors)
+
+    def dsh_tail_log(self, tail: str) -> Path:
+        path = self.home / ".dsh" / "sessions" / "--proj--" / "session-00000000-0000-4000-8000-0000000000bb" / "session.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_text(self.dsh_rows_text() + tail, encoding="utf-8")
+        return path
+
+    def test_dsh_zst_with_a_broken_tail_is_stored_as_partial(self):
+        broken = json.dumps({"type": "user/message", "time": 1754000002000, "data": {"role": "user"}})[:-7]
+        packed = self.packed_copy(self.dsh_tail_log(broken), ".zstd")
+        packed.with_suffix("").unlink()
+        counts = self.sync_counts()
+        self.assertEqual((counts["partial"], counts["pending"]), (1, 0), counts)
+        self.assertTrue(self.search_hits("dsh-needle"), "the rows before the broken tail stay indexed")
+
+    def test_dsh_zst_with_a_complete_unterminated_tail_is_present_and_indexed(self):
+        last = {"type": "user/message", "time": 1754000002000,
+                "data": {"role": "user", "source": {"kind": "user"}, "content": [{"type": "text", "text": "dsh-last-row"}]}}
+        packed = self.packed_copy(self.dsh_tail_log(json.dumps(last)), ".zstd")
+        packed.with_suffix("").unlink()
+        counts = self.sync_counts()
+        self.assertEqual((counts["partial"], counts["pending"]), (0, 0), counts)
+        self.assertTrue(self.search_hits("dsh-last-row"))
+
+    def test_sources_cached_as_present_by_the_old_whole_document_parser_are_re_read(self):
+        broken = json.dumps({"type": "user/message", "time": 1754000002000, "data": {"role": "user"}})[:-7]
+        packed = self.packed_copy(self.dsh_tail_log(broken), ".zstd")
+        packed.with_suffix("").unlink()
+        self.assertEqual(self.sync_counts()["partial"], 1)
+        with sqlite3.connect(self.env_data / "ledger.sqlite3") as db:  # what an older convo left behind
+            db.execute("UPDATE source_files SET parser_version = 'whole-document-v1', source_status = 'present', "
+                       "parser_error = NULL WHERE harness = 'dsh'")
+        self.assertEqual(self.sync_counts()["partial"], 1)
+
+    def test_dsh_zst_with_an_unstartable_decoder_is_a_clear_error_for_show(self):
+        packed = self.packed_copy(self.dsh_tail_log(""), ".zstd")
+        packed.with_suffix("").unlink()
+        bin_dir = self.root / "bin-broken-zstd"
+        bin_dir.mkdir()
+        (bin_dir / "python3").symlink_to(sys.executable)
+        (bin_dir / "zstd").write_text("#!/nonexistent/interpreter\n")
+        (bin_dir / "zstd").chmod(0o755)
+        for target in (str(packed), "session-00000000-0000-4000-8000-0000000000bb"):
+            with self.subTest(target=target):
+                result = self.cli_without_stdlib_zstd("show", target, "--no-color", "--harness", "dsh",
+                                                      "--all-projects", path=str(bin_dir))
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertIn("install zstd", result.stderr)
 
     def write_dsh_zstd(self) -> Path:
         path = self.home / ".dsh" / "sessions" / "--proj--" / "session-00000000-0000-4000-8000-0000000000aa" / "session.jsonl"

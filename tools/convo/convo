@@ -63,7 +63,9 @@ ledger_lib = _load_lib("convo_ledger")
 # a normalizer or retention-policy change must re-evaluate old physical files.
 LEDGER_POLICY_VERSION = "normalized-user-assistant-v2"
 LEDGER_JSONL_PARSER_VERSION = "stream-jsonl-v2"
-LEDGER_GEMINI_PARSER_VERSION = "whole-document-v1"
+# v2: a whole-document source whose parser reported malformed rows is stored as partial, so
+# sources cached as "present" by v1 are re-read.
+LEDGER_GEMINI_PARSER_VERSION = "whole-document-v2"
 # Whole-document parsers (Gemini JSON; dsh may be zstd-compressed, so it cannot be byte-streamed).
 WHOLE_DOCUMENT_HARNESSES = frozenset({"gemini", "dsh"})
 MAX_JSONL_ROW_BYTES = 32 * 1024 * 1024
@@ -862,8 +864,11 @@ def _read_maybe_zstd(path: Path) -> bytes:
     import subprocess
     try:
         return subprocess.run(["zstd", "-dc"], input=data, capture_output=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
-        raise ValueError(f"cannot decompress {path} (need Python 3.14 or the zstd CLI): {exc}") from exc
+    except OSError as exc:  # the decoder could not be started
+        raise OSError(f"cannot read {path}: the zstd CLI could not be run ({exc}); "
+                      "install zstd or run convo with Python 3.14+") from exc
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"cannot decompress {path}: {exc}") from exc
 
 
 def _ms_to_iso(ms: Any) -> Optional[str]:
@@ -1809,9 +1814,15 @@ def _normalized_source(harness: str, path: Path, session: Session, stat_result) 
         for turn in session.turns
         if turn.role in ("user", "assistant") and turn.text.strip()
     )
+    status, detail = "present", None
+    if session.parse_errors:
+        status = "partial"
+        detail = (f"{len(session.parse_errors)} malformed JSONL row(s): "
+                  + "; ".join(str(error) for error in session.parse_errors[:3]))
     return ledger_lib.ParsedSource(
         harness, str(_logical(path)), stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_dev,
-        stat_result.st_ino, stat_result.st_ctime_ns, session.session_id, session.project, messages)
+        stat_result.st_ino, stat_result.st_ctime_ns, session.session_id, session.project, messages,
+        status, detail)
 
 
 def _source_identity(stat_result) -> tuple[int, int, int, int, int]:
