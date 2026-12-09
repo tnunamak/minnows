@@ -145,14 +145,17 @@ the history, print the plain text form directly.
 
 ## Known limitations (state these if relevant)
 
-- **Compressed logs**: on Tim's machine session logs idle 60+ days are stored as `X.jsonl.zst`
-  (session-log-zstd). `convo` reads them transparently. Only a *resume* needs the plain file:
-  `claude --resume` restores it automatically through `tokensmash-launch`/`claude-resumable`;
-  if a resume still says "No conversation found", run `session-log-zstd restore <session-id>`.
 - **Compaction history**: compaction metadata can refer to earlier logical context. `convo`
   reads the physical source file and does **not** reconstruct that pre-compaction context, so
   very long histories may be partial. It does not assume compaction creates separate physical
   session files. The older `claude-export` tool traces Claude-only links if full history is essential.
+- **Compressed logs**: a cold session may be stored as `<name>.jsonl.zst` (zstd, made by
+  `session-log-zstd` in dotfiles). Every command reads it exactly like the `.jsonl`; the session
+  id and the ledger's source path stay the `.jsonl` name, and `show <path>` accepts either. Reading
+  a compressed log costs a streaming decompress (about 1 GB/s), so it is not slower to read.
+  On Tim's machine logs idle 60+ days are compressed daily. Only a *resume* needs the plain file:
+  `claude --resume` restores it automatically through `tokensmash-launch`/`claude-resumable`; if a
+  resume (or a Codex resume) still says "No conversation found", run `session-log-zstd restore <session-id>`.
 - **Gemini project tag**: Gemini chat files don't store the cwd, so their project shows as a
   hash, not a path. Filter Gemini sessions by `--all-projects` + `--since` or by id.
 - **`+msg` count**: in `list`, a count like `133+msg` means the message count was capped
