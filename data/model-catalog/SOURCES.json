@@ -5478,6 +5478,16 @@
       "retrieved_at": "2026-12-09",
       "kind": "vendor_docs",
       "notes": "Direct fetch 2026-12-09. Model id gpt-5.6-sol is still served (the gpt-5.6 alias routes to it; also the replacement target on the deprecations page). Header price $5 input / $30 output. Text tokens per 1M: input $5.00, cached input $0.50, cache writes $6.25, output $30.00; cache writes cost 1.25x input for a 30-minute lifetime and 2.5x for 12 hours; prompts above 272K input tokens are 2x input and 1.5x output for the full request. The page shows no promotional price or end date. This is the list rate that earlier notes recorded as post_valid_until (5 / 0.5 / 6.25 / 30)."
+    },
+    {
+      "id": "openai-api-changelog-2026-12-09",
+      "url": "https://developers.openai.com/api/docs/changelog",
+      "title": "OpenAI API changelog (GPT-5.6 Sol price entries)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-12-09",
+      "kind": "vendor_docs",
+      "notes": "Read 2026-12-09 (the page's .md rendering). Entry 'Aug 21 - Update - Model: gpt-5.6-sol': 'GPT-5.6 Sol now costs $4 per million input tokens and $20 per million output tokens, representing 20% lower input pricing and 33% lower output pricing. GPT-5.6 Sol's promotional pricing is available at least through November 21, 2026.' No later changelog entry announces the end of the promotion, a new end date, or a return to $5 / $30, so the changelog does not confirm when the price changed back."
     }
   ]
 }
