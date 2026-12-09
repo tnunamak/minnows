@@ -7,10 +7,27 @@
 # lib/, so it runs self-contained anywhere. (See README: vendor-on-ship.)
 #
 # Run this after editing any tool, SKILL.md, or lib/. install.sh runs it for you.
+#
+#   sync.sh          rebuild skills/ in place
+#   sync.sh --check  build into a temp dir and fail (exit 1) if skills/ differs from it; changes nothing.
+#                    CI runs this through tests/test_skill_parity.py.
 set -euo pipefail
+
+mode=sync
+case "${1:-}" in
+  "") ;;
+  --check) mode=check ;;
+  *) echo "usage: sync.sh [--check]" >&2; exit 2 ;;
+esac
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO"
+
+out="skills"
+if [[ $mode == check ]]; then
+  out="$(mktemp -d)"
+  trap 'rm -rf "$out"' EXIT
+fi
 
 # Which tools ship a skill? A tool opts in by having a SKILL.md.
 shipped=()
@@ -24,7 +41,7 @@ echo "Vendoring ${#shipped[@]} skill(s): ${shipped[*]}"
 
 for name in "${shipped[@]}"; do
   src="tools/$name"
-  dst="skills/$name"
+  dst="$out/$name"
   rm -rf "$dst"
   mkdir -p "$dst/scripts/lib"
 
@@ -69,5 +86,15 @@ for name in "${shipped[@]}"; do
 
   echo "  ✓ $name -> $dst (self-contained)"
 done
+
+if [[ $mode == check ]]; then
+  # __pycache__ is interpreter-specific bytecode that is never committed or shipped.
+  if diff -r -x __pycache__ skills "$out"; then
+    echo "OK: skills/ matches what sync.sh builds."
+    exit 0
+  fi
+  echo "FAIL: skills/ differs from what sync.sh builds from tools/ (lines above). Run ./sync.sh and commit the result." >&2
+  exit 1
+fi
 
 echo "Done. skills/ now holds shippable, self-contained skill folders."
