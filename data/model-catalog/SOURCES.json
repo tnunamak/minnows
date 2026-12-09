@@ -5458,6 +5458,36 @@
       "retrieved_at": "2026-11-30",
       "kind": "third_party_eval",
       "notes": "Direct curl 2026-11-30 (HTTP 200, 154 KB). The static page carries the benchmark description and news items; the newest models named are GPT-5.4, Claude Opus 4.6, Opus 4.5 and Gemini 3.1 Pro. No GPT-6.x, GPT-6.2, Claude 5 or Gemini 4 string appears. The score table is client-rendered and was not parsed."
+    },
+    {
+      "id": "openai-api-pricing-2026-12-09",
+      "url": "https://developers.openai.com/api/docs/pricing",
+      "title": "OpenAI API pricing, Standard tab (GPT-6.2 Sol row; GPT-5.6 Sol absent)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-12-09",
+      "kind": "vendor_docs",
+      "notes": "Read 2026-12-09 by direct curl of the page. Standard short-context rows (input / output / cached input / 30m write / 12h write, USD per 1M tokens): gpt-6.2-sol 2.00 / 10.00 / 0.10 / 2.50 / 5.00 (unchanged from 2026-11-30); gpt-6.2-astra 8.00 / 40.00 / 0.40 / 10.00 / 20.00; gpt-6.1-sol 2.00 / 10.00 / 0.10 / 2.50 / 5.00. No GPT-5.6 row of any kind appears anywhere on the page any more, and the page no longer carries the 'GPT-5.6 Sol's promotional pricing is available until November 30, 2026' footnote."
+    },
+    {
+      "id": "openai-api-model-page-gpt-5-6-sol-2026-12-09",
+      "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol",
+      "title": "GPT-5.6 Sol model page (OpenAI API docs)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-12-09",
+      "kind": "vendor_docs",
+      "notes": "Direct fetch 2026-12-09. Model id gpt-5.6-sol is still served (the gpt-5.6 alias routes to it; also the replacement target on the deprecations page). Header price $5 input / $30 output. Text tokens per 1M: input $5.00, cached input $0.50, cache writes $6.25, output $30.00; cache writes cost 1.25x input for a 30-minute lifetime and 2.5x for 12 hours; prompts above 272K input tokens are 2x input and 1.5x output for the full request. The page shows no promotional price or end date. This is the list rate that earlier notes recorded as post_valid_until (5 / 0.5 / 6.25 / 30)."
+    },
+    {
+      "id": "openai-api-changelog-2026-12-09",
+      "url": "https://developers.openai.com/api/docs/changelog",
+      "title": "OpenAI API changelog (GPT-5.6 Sol price entries)",
+      "publisher": "OpenAI",
+      "published": null,
+      "retrieved_at": "2026-12-09",
+      "kind": "vendor_docs",
+      "notes": "Read 2026-12-09 (the page's .md rendering). Entry 'Aug 21 - Update - Model: gpt-5.6-sol': 'GPT-5.6 Sol now costs $4 per million input tokens and $20 per million output tokens, representing 20% lower input pricing and 33% lower output pricing. GPT-5.6 Sol's promotional pricing is available at least through November 21, 2026.' No later changelog entry announces the end of the promotion, a new end date, or a return to $5 / $30, so the changelog does not confirm when the price changed back."
     }
   ]
 }
