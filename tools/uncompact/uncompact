@@ -53,10 +53,13 @@ def session_id_of(path: Path) -> str:
 
 
 def find_session_file(session_id: str):
-    """(project_dir, path) for a session id; a plain X.jsonl wins over its X.jsonl.zst twin."""
-    for root in cs.claude_project_roots():
-        for project_dir in root.iterdir():
-            for name in (f"{session_id}.jsonl", f"{session_id}.jsonl.zst"):
+    """(project_dir, path) for a session id.
+
+    A live X.jsonl anywhere beats an X.jsonl.zst anywhere: search every root and project for the plain
+    file first, so a stale compressed copy in an earlier directory cannot shadow it."""
+    for name in (f"{session_id}.jsonl", f"{session_id}.jsonl.zst"):
+        for root in cs.claude_project_roots():
+            for project_dir in root.iterdir():
                 if (project_dir / name).is_file():
                     return project_dir, project_dir / name
     return None, None
@@ -68,7 +71,10 @@ def read_session_lines(path: Path) -> list:
         return path.read_text().splitlines(keepends=True)
     try:
         raw = subprocess.run(["zstd", "-dc", str(path)], capture_output=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError) as exc:
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", errors="replace").strip() or "no diagnostic"
+        sys.exit(f"uncompact: cannot decompress {path}: zstd exit {exc.returncode}: {detail}")
+    except OSError as exc:
         sys.exit(f"uncompact: cannot decompress {path}: {exc}")
     return raw.decode("utf-8").splitlines(keepends=True)
 

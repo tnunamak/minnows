@@ -63,3 +63,87 @@ def test_completed_recovery_publishes_rewritten_session(tmp_path):
         "sessionId": recovered_id, "type": "user", "message": {"content": "resume"},
     }
     assert list(project_dir.glob(".*.tmp")) == []
+
+
+# --- compressed (X.jsonl.zst) sessions --------------------------------------------------------
+
+SID = "c" * 36
+
+
+def compacted_lines(session_id=SID):
+    marker = load_cli(SCRIPT, "uncompact_marker").cs.COMPACTION_MARKER
+    return [
+        {"sessionId": session_id, "type": "user", "message": {"content": "before the compaction"}},
+        {"sessionId": session_id, "type": "assistant", "message": {"content": "last real reply"}},
+        {"sessionId": session_id, "type": "user", "message": {"content": f"{marker} summary"}},
+    ]
+
+
+def write_log(path, rows, compress=False):
+    import shutil
+    import subprocess
+    if not compress:
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return
+    if not shutil.which("zstd"):
+        pytest.skip("zstd CLI needed to make the fixture")
+    raw = "".join(json.dumps(r) + "\n" for r in rows).encode()
+    path.write_bytes(subprocess.run(["zstd", "-q", "-c"], input=raw, capture_output=True, check=True).stdout)
+
+
+def run_main(uncompact, monkeypatch, roots, *argv):
+    monkeypatch.setattr(uncompact.cs, "claude_project_roots", lambda: roots)
+    monkeypatch.setattr("sys.argv", ["uncompact", *argv])
+    uncompact.main()
+
+
+@pytest.mark.parametrize("script", [SCRIPT, VENDORED_SCRIPT], ids=["tool", "vendored-skill"])
+def test_zst_session_round_trips_into_a_plain_recovered_session(tmp_path, monkeypatch, capsys, script):
+    uncompact = load_cli(script, f"uncompact_zst_{script.parent.name}")
+    root = tmp_path / "projects"
+    project_dir = root / "-work-proj"
+    project_dir.mkdir(parents=True)
+    write_log(project_dir / f"{SID}.jsonl.zst", compacted_lines(), compress=True)
+
+    run_main(uncompact, monkeypatch, [root], SID)
+
+    out = capsys.readouterr().out
+    new_id = out.split("Recovered session created: ")[1].split()[0]
+    recovered = [json.loads(line) for line in (project_dir / f"{new_id}.jsonl").read_text().splitlines()]
+    assert [r["message"]["content"] for r in recovered] == ["before the compaction", "last real reply"]
+    assert {r["sessionId"] for r in recovered} == {new_id}
+
+
+def test_truncated_zst_exits_and_writes_no_output_file(tmp_path, monkeypatch, capsys):
+    uncompact = load_cli(SCRIPT, "uncompact_zst_trunc")
+    root = tmp_path / "projects"
+    project_dir = root / "-work-proj"
+    project_dir.mkdir(parents=True)
+    zst = project_dir / f"{SID}.jsonl.zst"
+    write_log(zst, compacted_lines() * 200, compress=True)
+    zst.write_bytes(zst.read_bytes()[:-12])
+
+    with pytest.raises(SystemExit) as exited:
+        run_main(uncompact, monkeypatch, [root], SID)
+
+    assert "cannot decompress" in str(exited.value) and "zstd exit" in str(exited.value)
+    assert [p.name for p in project_dir.iterdir()] == [zst.name]
+
+
+def test_live_jsonl_beats_a_compressed_copy_in_an_earlier_directory(tmp_path, monkeypatch, capsys):
+    uncompact = load_cli(SCRIPT, "uncompact_shadow")
+    root = tmp_path / "projects"
+    stale_dir, live_dir = root / "-a-stale", root / "-b-live"
+    stale_dir.mkdir(parents=True)
+    live_dir.mkdir(parents=True)
+    write_log(stale_dir / f"{SID}.jsonl.zst", compacted_lines()[:2], compress=True)  # no boundary
+    write_log(live_dir / f"{SID}.jsonl", compacted_lines())
+    monkeypatch.setattr(uncompact.cs, "claude_project_roots", lambda: [root])
+    # iterdir order is arbitrary; force the stale directory to be visited first.
+    real_iterdir = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir",
+                        lambda self: iter(sorted(real_iterdir(self))) if self == root else real_iterdir(self))
+
+    project_dir, path = uncompact.find_session_file(SID)
+
+    assert (project_dir, path) == (live_dir, live_dir / f"{SID}.jsonl")
