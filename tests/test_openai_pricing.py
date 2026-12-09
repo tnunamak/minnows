@@ -45,13 +45,13 @@ class GPT56SolPricingTest(unittest.TestCase):
                 errors.append(f"{model}: own evidence is {as_of or 'missing'} (need {recheck_by} or later)")
         self.assertFalse(errors, "OpenAI pricing needs a per-row re-read: " + "; ".join(errors))
 
-    def test_gpt_56_sol_keeps_only_the_rate_openai_still_lists(self):
+    def test_gpt_56_sol_uses_the_list_rate_openai_publishes(self):
         doc = json.loads((ROOT / "data/model-catalog/pricing/openai-api-2026-07.json").read_text())
         row = doc["models"]["gpt-5.6-sol"]
 
         self.assertEqual(
             (row["fresh_input_per_m"], row["cache_read_per_m"], row["cache_write_per_m"], row["output_per_m"]),
-            (4.0, 0.4, 5.0, 20.0),
+            (5.0, 0.5, 6.25, 30.0),
         )
         self.assertNotIn("valid_until", row)
         self.assertNotIn("post_valid_until", row)
