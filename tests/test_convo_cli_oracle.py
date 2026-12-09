@@ -5,9 +5,13 @@ The subprocess boundary is intentional.  ``convo`` resolves its discovery roots 
 ``HOME`` and ``cwd`` gives these tests isolated roots without adding a production seam.
 """
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -340,6 +344,134 @@ class ConvoCliOracleTests(unittest.TestCase):
         self.assertNotRegex(result.stdout, r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
         self.assertIn("terminal [31muser[0m", result.stdout)
         self.assertIn("terminal [32massistant[0m", result.stdout)
+
+
+@unittest.skipUnless(shutil.which("zstd"), "zstd CLI needed to make fixtures")
+class CompressedLogTests(unittest.TestCase):
+    """X.jsonl.zst (session-log-zstd) must read exactly like X.jsonl in every command, with no ledger duplicates."""
+
+    _write_representative_sessions = ConvoCliOracleTests._write_representative_sessions
+    run_cli = ConvoCliOracleTests.run_cli
+
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tempdir.name)
+        self.home = self.root / "home"
+        self.project = self.root / "workspace" / "target"
+        self.other_project = self.root / "workspace" / "other"
+        self.project.mkdir(parents=True)
+        self.other_project.mkdir(parents=True)
+        self.paths = self._write_representative_sessions()
+        self.logs = [p for p in self.paths.values() if p.suffix == ".jsonl"]
+        self.env_data = self.root / "ledger"
+
+    def tearDown(self):
+        self.tempdir.cleanup()
+
+    def cli(self, *args):
+        env_before = os.environ.get("CONVO_DATA_DIR")
+        os.environ["CONVO_DATA_DIR"] = str(self.env_data)
+        try:
+            result = self.run_cli(*args)
+        finally:
+            if env_before is None:
+                os.environ.pop("CONVO_DATA_DIR", None)
+            else:
+                os.environ["CONVO_DATA_DIR"] = env_before
+        return result
+
+    def compress(self, path: Path) -> Path:
+        stat = path.stat()
+        zst = Path(str(path) + ".zst")
+        subprocess.run(["zstd", "-q", "-o", str(zst), str(path)], check=True)
+        os.utime(zst, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        path.unlink()
+        return zst
+
+    def search_without_row_ids(self, query: str) -> list:
+        """Search hits minus the ledger's internal row ids, which a re-read legitimately renumbers."""
+        hits = json.loads(self.cli("search", query, "--json").stdout)["results"]
+        strip = lambda item: {k: v for k, v in item.items() if k not in ("id", "message_id")}
+        return [{**strip(h), "context": [strip(c) for c in h["context"]]} for h in hits]
+
+    @staticmethod
+    def normalized(text: str) -> str:
+        return text.replace(".jsonl.zst", ".jsonl")
+
+    def snapshot(self) -> dict:
+        out = {}
+        out["list"] = self.cli("list", "--all-projects", "--harness", "all", "--limit", "20", "--json")
+        out["grep"] = self.cli("grep", "needle", "--all-projects", "--harness", "all", "--json")
+        out["grep-human"] = self.cli("grep", "claude", "--all-projects")
+        for name in ("claude-target", "rollout-codex-target", "qwen-target", "claude-remote"):
+            out["show " + name] = self.cli("show", name, "--json")
+            out["show-full " + name] = self.cli("show", name, "--mode", "full", "--no-color")
+        out["show default"] = self.cli("show", "--no-color")
+        return {k: (v.returncode, self.normalized(v.stdout)) for k, v in out.items()}
+
+    def test_every_reader_gives_the_same_output_for_compressed_logs(self):
+        before = self.snapshot()
+        self.assertTrue(all(code == 0 for code, _ in before.values()), before)
+        for log in self.logs:
+            self.compress(log)
+        after = self.snapshot()
+        self.assertEqual(after, before)
+
+    def test_show_accepts_the_zst_path_directly(self):
+        zst = self.compress(self.paths["claude"])
+        result = self.cli("show", str(zst), "--no-color")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("needle-claude user", result.stdout)
+        self.assertIn("second claude reply", result.stdout)
+
+    def test_sync_recognizes_a_compressed_source_instead_of_duplicating_it(self):
+        self.assertEqual(self.cli("sync").returncode, 0)
+        before = self.search_without_row_ids("needle-claude")
+        status = json.loads(self.cli("status", "--json").stdout)
+        for log in self.logs:
+            self.compress(log)
+        stale = self.cli("status", "--json")
+        self.assertFalse(json.loads(stale.stdout)["stale"], stale.stdout)  # same logical path: not "unindexed"
+        synced = self.cli("sync")
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.assertEqual(self.search_without_row_ids("needle-claude"), before)
+        after = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual(after["messages"], status["messages"])
+        self.assertEqual(after["sources"], status["sources"])  # nothing "missing", nothing new
+        again = self.cli("sync", "--json")
+        self.assertEqual(json.loads(again.stdout)["imported"], 0)  # a compressed source is cached like any other
+
+    def test_a_plain_log_wins_over_a_stale_zst_twin(self):
+        log = self.paths["claude"]
+        subprocess.run(["zstd", "-q", "-o", str(log) + ".zst", str(log)], check=True)
+        with log.open("a") as handle:
+            handle.write(json.dumps({"type": "user", "timestamp": "2026-08-01T00:00:09Z", "cwd": str(self.project),
+                                     "isMeta": False, "message": {"content": "resumed after restore"}}) + "\n")
+        listing = json.loads(self.cli("list", "--all-projects", "--harness", "claude", "--json").stdout)
+        mine = [e for e in listing if e["session_id"] == "claude-target"]
+        self.assertEqual(len(mine), 1)
+        self.assertTrue(mine[0]["path"].endswith("claude-target.jsonl"))
+        self.assertIn("resumed after restore", self.cli("show", "claude-target", "--no-color").stdout)
+
+    def test_zstd_cli_fallback_reads_the_same_bytes_as_the_stdlib_decoder(self):
+        loader = importlib.machinery.SourceFileLoader("convo_zst_fallback", str(TOOL))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        zst = self.compress(self.paths["codex"])
+        with module._open_text(zst) as handle:
+            expected = handle.read()
+        with mock.patch.dict(sys.modules, {"compression": None}):  # `from compression import zstd` -> ImportError
+            with module._open_text(zst) as handle:
+                self.assertEqual(handle.read(), expected)
+        self.assertIn("needle-codex user", expected)
+
+    def test_a_corrupt_zst_is_reported_not_skipped_silently(self):
+        zst = self.compress(self.paths["claude"])
+        data = zst.read_bytes()
+        zst.write_bytes(data[:len(data) // 2])
+        result = self.cli("show", str(zst), "--no-color")
+        self.assertNotEqual(result.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -192,6 +192,76 @@ def _looks_like_meta_user(text: str) -> bool:
 
 
 # --------------------------------------------------------------------------------------
+# Compressed logs: X.jsonl.zst stands in for X.jsonl
+# --------------------------------------------------------------------------------------
+# session-log-zstd (dotfiles) compresses cold session logs in place. A session keeps its identity: the
+# logical path is the .zst path without the suffix, the session id comes from the logical name, and every
+# reader goes through _open_text/_open_binary, so nothing downstream needs to know a file is compressed.
+
+def _is_zst_log(path: Path) -> bool:
+    return str(path).endswith(".jsonl.zst")
+
+
+def _logical(path: Path) -> Path:
+    """X.jsonl.zst -> X.jsonl; any other path is returned unchanged."""
+    return Path(str(path)[:-4]) if _is_zst_log(path) else path
+
+
+def _stem(path: Path) -> str:
+    return _logical(path).stem
+
+
+class _ZstdPipe(io.RawIOBase):
+    """Fallback reader (Python < 3.14): the zstd CLI's stdout as a binary stream."""
+
+    def __init__(self, path: Path):
+        import subprocess
+        self._proc = subprocess.Popen(["zstd", "-dc", "-q", "--", str(path)], stdout=subprocess.PIPE)
+
+    def readable(self) -> bool:
+        return True
+
+    def readinto(self, buffer) -> int:
+        chunk = self._proc.stdout.read(len(buffer))
+        buffer[:len(chunk)] = chunk
+        return len(chunk)
+
+    def close(self) -> None:
+        if not self.closed:
+            self._proc.stdout.close()
+            self._proc.wait()
+        super().close()
+
+
+def _open_binary(path: Path):
+    """Binary stream of the log's bytes, decompressing `.jsonl.zst` transparently."""
+    if not _is_zst_log(path):
+        return open(path, "rb")
+    try:
+        from compression import zstd  # Python 3.14+ stdlib
+    except ImportError:
+        return io.BufferedReader(_ZstdPipe(path), buffer_size=1024 * 1024)
+    return zstd.open(path, "rb")
+
+
+def _open_text(path: Path):
+    """Text stream of the log (utf-8, undecodable bytes replaced), decompressing `.jsonl.zst` transparently."""
+    if not _is_zst_log(path):
+        return open(path, "r", encoding="utf-8", errors="replace")
+    return io.TextIOWrapper(io.BufferedReader(_open_binary(path), buffer_size=1024 * 1024),
+                            encoding="utf-8", errors="replace")
+
+
+def _glob_logs(root: Path, pattern: str) -> list[Path]:
+    """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its .zst."""
+    found = list(root.glob(pattern))
+    if pattern.endswith(".jsonl"):
+        plain = set(found)
+        found.extend(z for z in root.glob(pattern + ".zst") if _logical(z) not in plain)
+    return found
+
+
+# --------------------------------------------------------------------------------------
 # Loaders — one per harness, each returns a Session (or None)
 # --------------------------------------------------------------------------------------
 
@@ -208,7 +278,7 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
     and silently dropped, matching prior behavior — that's the "pending" case, not a
     parse failure worth reporting.
     """
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    with _open_text(path) as fh:
         pending = None
         for line_no, line in enumerate(fh, 1):
             if pending is not None:
@@ -349,7 +419,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
 
 def load_claude(path: Path) -> Optional[Session]:
     """Claude Code: ~/.claude/projects/<slug>/<sessionId>.jsonl"""
-    session_id = path.stem
+    session_id = _stem(path)
     parse_errors: list = []
     cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=False, parse_errors=parse_errors)
     if not turns:
@@ -364,7 +434,7 @@ def _claude_agent_meta(path: Path) -> dict:
     Missing/corrupt sidecar degrades to an empty dict — the transcript is still readable,
     just without the agentType/description label. Never fatal.
     """
-    meta_path = path.with_suffix("").with_suffix(".meta.json")
+    meta_path = _logical(path).with_suffix("").with_suffix(".meta.json")
     try:
         return json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -378,7 +448,7 @@ def load_claude_agent(path: Path) -> Optional[Session]:
     `session_id` is tagged `<parent-session-id>/agent-<agentId>` so it can never be
     confused with (or silently collapsed into) the parent in `list`/`show`/`grep` output.
     """
-    agent_id = path.stem.removeprefix("agent-")
+    agent_id = _stem(path).removeprefix("agent-")
     parent_session_id = path.parent.parent.name  # <session-id>/subagents/agent-*.jsonl
     parse_errors: list = []
     cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=True, parse_errors=parse_errors)
@@ -398,7 +468,7 @@ def load_claude_agent(path: Path) -> Optional[Session]:
 
 def load_codex(path: Path) -> Optional[Session]:
     """Codex CLI: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl"""
-    session_id = path.stem.replace("rollout-", "")
+    session_id = _stem(path).replace("rollout-", "")
     cwd = None
     turns: list[Turn] = []
     seen_first_user = False
@@ -472,7 +542,7 @@ def load_gemini(path: Path) -> Optional[Session]:
     if not isinstance(msgs, list):
         raise ValueError(f"unsupported Gemini session schema in {path}: messages must be an array")
 
-    session_id = obj.get("sessionId") or path.stem
+    session_id = obj.get("sessionId") or _stem(path)
     turns: list[Turn] = []
     for m in msgs:
         if not isinstance(m, dict):
@@ -503,7 +573,7 @@ def load_gemini(path: Path) -> Optional[Session]:
 
 def load_qwen(path: Path) -> Optional[Session]:
     """Qwen Code: ~/.qwen/projects/<slug>/chats/<sessionId>.jsonl."""
-    session_id = path.stem
+    session_id = _stem(path)
     cwd = None
     turns: list[Turn] = []
     parse_errors: list = []
@@ -632,7 +702,7 @@ def load_pi(path: Path) -> Optional[Session]:
     file order; abandoned branches (rare) are not separated. Telegram-originated user
     messages ("[telegram] ...") are ordinary user turns.
     """
-    session_id = path.stem.split("_", 1)[-1]
+    session_id = _stem(path).split("_", 1)[-1]
     cwd = None
     turns: list[Turn] = []
     parse_errors: list = []
@@ -951,7 +1021,7 @@ def peek_claude(path: Path) -> Optional[Peek]:
                     first_user = clean_text("\n\n".join(real))
     if user_msgs == 0 and not first_user:
         return None
-    return Peek("claude", path.stem, str(path), cwd, path.stat().st_mtime,
+    return Peek("claude", _stem(path), str(path), cwd, path.stat().st_mtime,
                 first_user, user_msgs, truncated, parse_error_count=len(parse_errors))
 
 
@@ -990,7 +1060,7 @@ def peek_codex(path: Path) -> Optional[Peek]:
                     first_user = clean_text(txt)
     if user_msgs == 0 and not first_user:
         return None
-    return Peek("codex", path.stem.replace("rollout-", ""), str(path), cwd,
+    return Peek("codex", _stem(path).replace("rollout-", ""), str(path), cwd,
                 path.stat().st_mtime, first_user, user_msgs, truncated,
                 parse_error_count=len(parse_errors))
 
@@ -1029,7 +1099,7 @@ def peek_qwen(path: Path) -> Optional[Peek]:
                 first_user = text
     if user_msgs == 0 and not first_user:
         return None
-    return Peek("qwen", path.stem, str(path), cwd, path.stat().st_mtime,
+    return Peek("qwen", _stem(path), str(path), cwd, path.stat().st_mtime,
                 first_user, user_msgs, truncated, parse_error_count=len(parse_errors))
 
 
@@ -1041,7 +1111,7 @@ def peek_pi(path: Path) -> Optional[Peek]:
     user_msgs = 0
     truncated = False
     parse_errors = 0
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+    with _open_text(path) as fh:
         for i, line in enumerate(fh):
             if i >= _PEEK_MAX_LINES:
                 truncated = True
@@ -1067,7 +1137,7 @@ def peek_pi(path: Path) -> Optional[Peek]:
                     first_user = first_user or text
     if user_msgs == 0:
         return None
-    return Peek("pi", path.stem.split("_", 1)[-1], str(path), cwd, path.stat().st_mtime,
+    return Peek("pi", _stem(path).split("_", 1)[-1], str(path), cwd, path.stat().st_mtime,
                 first_user, user_msgs, truncated, parse_error_count=parse_errors)
 
 
@@ -1273,7 +1343,7 @@ def _candidate_may_match_project(harness: str, path: Path, flt: Optional[str]) -
         # The header row (first line) carries the authoritative cwd; reading just that
         # keeps a project-scoped command from decoding every huge unrelated session.
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            with _open_text(path) as fh:
                 header = json.loads(fh.readline())
             cwd = header.get("cwd") if isinstance(header, dict) else None
         except (OSError, json.JSONDecodeError):
@@ -1285,7 +1355,7 @@ def _candidate_may_match_project(harness: str, path: Path, flt: Optional[str]) -
         return flt.lower() in cwd.lower() or flt.lower() in path.parent.name.lower()
     if harness == "codex":
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            with _open_text(path) as fh:
                 for i, line in enumerate(fh):
                     if i >= 200:
                         break
@@ -1334,12 +1404,12 @@ def discover(harnesses: list[str], project_filter: Optional[str],
         cfg = HARNESSES[h]
         if h == "claude" and project_filter and "/" in project_filter and cs:
             exact_dirs = cs.cwd_to_project_dirs(project_filter)
-            paths = [p for d in exact_dirs for p in d.glob("*.jsonl")]
+            paths = [p for d in exact_dirs for p in _glob_logs(d, "*.jsonl")]
         else:
             paths = []
             for root in _harness_roots(h, cfg):
                 if root.exists():
-                    paths.extend(root.glob(cfg["glob"]))
+                    paths.extend(_glob_logs(root, cfg["glob"]))
         for p in paths:
             if cfg["skip"](p):
                 continue
@@ -1613,7 +1683,7 @@ def _ledger_sources() -> list[tuple[str, Path]]:
         for root in _harness_roots(harness, cfg):
             if not root.exists():
                 continue
-            for path in root.glob(cfg["glob"]):
+            for path in _glob_logs(root, cfg["glob"]):
                 if not cfg["skip"](path):
                     sources.append((harness, path))
     return sorted(sources, key=lambda item: (item[0], str(item[1])))
@@ -1642,7 +1712,7 @@ def _ledger_staleness(ledger) -> dict:
     rather than skipping it, since a skipped check reintroduces the exact silent
     false-negative this exists to prevent.
     """
-    on_disk = {str(path) for _harness, path in _ledger_sources()}
+    on_disk = {str(_logical(path)) for _harness, path in _ledger_sources()}
     known = ledger.known_source_paths()
     unknown = len(on_disk - known)
     return {"stale": unknown > 0, "unindexed_sources": unknown, "sources_on_disk": len(on_disk)}
@@ -1656,7 +1726,7 @@ def _normalized_source(harness: str, path: Path, session: Session, stat_result) 
         if turn.role in ("user", "assistant") and turn.text.strip()
     )
     return ledger_lib.ParsedSource(
-        harness, str(path), stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_dev,
+        harness, str(_logical(path)), stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_dev,
         stat_result.st_ino, stat_result.st_ctime_ns, session.session_id, session.project, messages)
 
 
@@ -1689,7 +1759,7 @@ def _hash_file_prefix(path: Path, length: int) -> tuple[str, int]:
     """
     digest = hashlib.sha256()
     remaining = length
-    with path.open("rb") as stream:
+    with _open_binary(path) as stream:
         while remaining:
             block = stream.read(min(1024 * 1024, remaining))
             if not block:
@@ -1731,7 +1801,7 @@ def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
     it is left pending until the writer completes it.  Individual JSON values still
     need a bounded buffer for stdlib ``json``; an overlarge row is skipped safely.
     """
-    with path.open("rb") as stream:
+    with _open_binary(path) as stream:
         line_no = 0
         remaining = byte_limit
         while True:
@@ -1878,7 +1948,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[
 
 def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) -> _StreamParse:
     """Normalize a Claude/Codex/Qwen/Pi source through a disk spool, not a Session list."""
-    session_id = path.stem.replace("rollout-", "") if harness == "codex" else path.stem
+    session_id = _stem(path).replace("rollout-", "") if harness == "codex" else _stem(path)
     cwd: Optional[str] = None
     malformed_error_count = 0
     other_partial_count = 0
@@ -1953,7 +2023,9 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
     try:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=temp_dir, prefix="sync-", suffix=".jsonl", delete=False) as spool:
             spool_path = Path(spool.name)
-            for row, diagnostic, pending in _sync_jsonl_rows(path, stat_result.st_size, read_metrics):
+            # A compressed log is read to its end: stat_result.st_size is the compressed size.
+            byte_limit = None if _is_zst_log(path) else stat_result.st_size
+            for row, diagnostic, pending in _sync_jsonl_rows(path, byte_limit, read_metrics):
                 if diagnostic:
                     if pending:
                         pending_error = diagnostic
@@ -1990,7 +2062,7 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
         status = "skipped"
         error = "source contains no normalized user or assistant messages"
     source = ledger_lib.ParsedSource(
-        harness, str(path), stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_dev,
+        harness, str(_logical(path)), stat_result.st_size, stat_result.st_mtime_ns, stat_result.st_dev,
         stat_result.st_ino, stat_result.st_ctime_ns, session_id, cwd,
         _spooled_messages(spool_path), status, error,
     )
@@ -2050,12 +2122,15 @@ def _cmd_sync_with_ledger(ledger, args):
                 or pending_message_bytes >= ledger_lib.SYNC_BATCH_MESSAGE_BYTES):
             flush()
 
-    for index, (harness, path) in enumerate(total_sources, 1):
+    for index, (harness, disk_path) in enumerate(total_sources, 1):
+        # The ledger knows a compressed log by its logical .jsonl path, so compressing a source
+        # re-reads it once (new identity) instead of duplicating its messages under a new path.
+        path = _logical(disk_path)
         # A globbed path is evidence of presence for this run even if a concurrent
         # permission/race error keeps us from reading it now.
         seen.append(str(path))
         try:
-            stat_result = path.stat()
+            stat_result = disk_path.stat()
         except OSError as exc:
             stage(lambda harness=harness, path=path, exc=exc:
                   ledger.record_access_failure(harness, path, exc))
@@ -2102,7 +2177,7 @@ def _cmd_sync_with_ledger(ledger, args):
         spool_staged = False
         try:
             if harness in ("claude", "codex", "qwen", "pi"):
-                parsed = _stream_jsonl_source(harness, path, stat_result, ledger.data_dir / "spool")
+                parsed = _stream_jsonl_source(harness, disk_path, stat_result, ledger.data_dir / "spool")
                 source = parsed.source
                 spool_path = parsed.spool_path
                 retained_bytes = parsed.message_bytes
@@ -2111,10 +2186,10 @@ def _cmd_sync_with_ledger(ledger, args):
                 # Do not take a second full-file pass: an append-only transcript
                 # would otherwise race this sync almost every time.
                 content_hash = parsed.content_hash
-                final_stat = path.stat()
+                final_stat = disk_path.stat()
                 if _source_identity(final_stat) != _source_identity(stat_result):
                     if _source_appended_after_snapshot(stat_result, final_stat, parsed.bytes_read):
-                        proof_hash, proof_bytes = _hash_file_prefix(path, parsed.bytes_read)
+                        proof_hash, proof_bytes = _hash_file_prefix(disk_path, parsed.bytes_read)
                         verified_bytes += proof_bytes
                         if proof_bytes != parsed.bytes_read or proof_hash != content_hash:
                             raise ValueError("source changed while verifying streamed prefix; retry sync")
@@ -2153,12 +2228,12 @@ def _cmd_sync_with_ledger(ledger, args):
                         continue
                     raise ValueError("source changed while streaming; retry sync")
             else:
-                session = HARNESSES[harness]["loader"](path)
+                session = HARNESSES[harness]["loader"](disk_path)
                 if session is None:
                     source = ledger_lib.ParsedSource(
                         harness, str(path), stat_result.st_size, stat_result.st_mtime_ns,
                         stat_result.st_dev, stat_result.st_ino, stat_result.st_ctime_ns,
-                        path.stem, None, (), "skipped",
+                        _stem(path), None, (), "skipped",
                         "source contains no normalized user or assistant messages",
                     )
                 else:
@@ -2172,8 +2247,8 @@ def _cmd_sync_with_ledger(ledger, args):
                 retained_bytes = sum(len(message.text.encode("utf-8")) for message in source.messages)
                 # Gemini is a whole-document format and retains its conservative
                 # hash-then-stat validation path.
-                content_hash = ledger.hash_file(path)
-                final_stat = path.stat()
+                content_hash = ledger.hash_file(disk_path)
+                final_stat = disk_path.stat()
                 processed_bytes += stat_result.st_size
                 if _source_identity(final_stat) != _source_identity(stat_result):
                     raise ValueError("source changed while parsing or hashing; retry sync")
@@ -2416,9 +2491,9 @@ def _sniff_harness(path: Path) -> Optional[str]:
     matches. Returns None when the format is not one of these (caller falls back).
     """
     try:
-        if path.suffix in (".zstd", ".zst"):
+        if path.suffix in (".zstd", ".zst") and not _is_zst_log(path):
             return "dsh"
-        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        with _open_text(path) as fh:
             first = fh.readline()
         row = json.loads(first)
     except (OSError, json.JSONDecodeError):
