@@ -473,6 +473,112 @@ class CompressedLogTests(unittest.TestCase):
         result = self.cli("show", str(zst), "--no-color")
         self.assertNotEqual(result.returncode, 0)
 
+    # --- the Python < 3.14 path: `zstd -dc` behind a pipe -------------------------------------------
+
+    def cli_without_stdlib_zstd(self, *args, path: Optional[str] = None):
+        """Run the CLI as Python < 3.14 would: `from compression import zstd` fails, so the zstd CLI decodes."""
+        shadow = self.root / "shadow"
+        (shadow / "compression").mkdir(parents=True, exist_ok=True)
+        (shadow / "compression" / "__init__.py").write_text("raise ImportError('no stdlib zstd (test shadow)')\n")
+        saved = {k: os.environ.get(k) for k in ("PYTHONPATH", "PATH", "CONVO_DATA_DIR")}
+        os.environ["PYTHONPATH"] = str(shadow)
+        os.environ["CONVO_DATA_DIR"] = str(self.env_data)
+        if path is not None:
+            os.environ["PATH"] = path
+        try:
+            return self.run_cli(*args)
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def write_multiframe_zst(self, name: str, frames: int = 4, rows_per_frame: int = 250) -> tuple[Path, list[int]]:
+        """A claude log of several zstd frames (each a few hundred KB decoded); returns (path, frame end offsets)."""
+        rows = []
+        for i in range(frames * rows_per_frame):
+            kind = "user" if i % 2 == 0 else "assistant"
+            text = f"multiblock-{i:05d} " + ("lorem ipsum dolor sit amet " * 8)
+            message = {"content": text} if kind == "user" else {"content": [{"type": "text", "text": text}]}
+            rows.append({"type": kind, "timestamp": f"2026-08-02T00:{i // 60 % 60:02d}:{i % 60:02d}Z",
+                         "cwd": str(self.project), "isMeta": False, "message": message})
+        directory = self.home / ".claude" / "projects" / claude_slug(self.project)
+        out = directory / f"{name}.jsonl.zst"
+        blob, ends = b"", []
+        for f in range(frames):
+            chunk = "".join(json.dumps(r) + "\n" for r in rows[f * rows_per_frame:(f + 1) * rows_per_frame]).encode()
+            proc = subprocess.run(["zstd", "-q", "-c"], input=chunk, capture_output=True, check=True)
+            blob += proc.stdout
+            ends.append(len(blob))
+        out.write_bytes(blob)
+        return out, ends
+
+    def test_truncated_multiblock_zst_never_replaces_the_indexed_session(self):
+        zst, ends = self.write_multiframe_zst("multiblock")
+        first = self.cli_without_stdlib_zstd("sync", "--json")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before = json.loads(self.cli("status", "--json").stdout)
+        self.assertGreaterEqual(before["messages"], 1000)
+        data = zst.read_bytes()
+        zst.write_bytes(data[:ends[-1] - 25])  # the last frame is cut off; frames 1-3 still decode cleanly
+        second = self.cli_without_stdlib_zstd("sync", "--json")
+        self.assertEqual(second.returncode, 2, second.stderr)  # sync reports unreadable sources loudly
+        result = json.loads(second.stdout)
+        self.assertEqual((result["failed"], result["imported"]), (1, 0), second.stdout)
+        after = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual(after["messages"], before["messages"])  # old code: shortened to the first three frames
+        hits = json.loads(self.cli("search", "multiblock-00999", "--json").stdout)["results"]
+        self.assertTrue(hits, "the message from the lost frame must still be indexed")
+
+    def test_cli_fallback_raises_when_zstd_fails_after_the_good_blocks(self):
+        zst, ends = self.write_multiframe_zst("multiblock-read")
+        zst.write_bytes(zst.read_bytes()[:ends[-1] - 25])
+        loader = importlib.machinery.SourceFileLoader("convo_zst_trunc", str(TOOL))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        with mock.patch.dict(sys.modules, {"compression": None}):
+            with self.assertRaises(OSError) as caught:
+                with module._open_text(zst) as handle:
+                    handle.read()
+        self.assertIn("zstd could not decompress", str(caught.exception))
+
+    def test_stopping_a_read_early_is_not_a_zstd_failure(self):
+        zst, _ = self.write_multiframe_zst("multiblock-early")
+        loader = importlib.machinery.SourceFileLoader("convo_zst_early", str(TOOL))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        with mock.patch.dict(sys.modules, {"compression": None}):
+            with module._open_text(zst) as handle:
+                self.assertIn("multiblock-00000", handle.readline())  # closing now SIGPIPEs zstd; no error
+
+    def test_unterminated_final_row_in_a_zst_is_partial_not_pending(self):
+        log = self.paths["claude"]
+        with log.open("a") as handle:
+            handle.write('{"type": "user", "message": {"content": "cut off mid-wri')
+        self.compress(log)
+        result = self.cli("sync", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        counts = json.loads(result.stdout)
+        self.assertEqual((counts["partial"], counts["pending"]), (1, 0), result.stdout)
+
+    def test_missing_zstd_is_one_clear_message_not_a_corrupt_session_error(self):
+        self.compress(self.paths["claude"])
+        bin_dir = self.root / "bin-without-zstd"
+        bin_dir.mkdir()
+        (bin_dir / "python3").symlink_to(sys.executable)
+        listing = self.cli_without_stdlib_zstd("list", "--all-projects", "--harness", "claude", path=str(bin_dir))
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertEqual(listing.stderr.count("install zstd"), 1, listing.stderr)
+        self.assertNotIn("corrupt/unreadable", listing.stderr)
+        synced = self.cli_without_stdlib_zstd("sync", "--json", path=str(bin_dir))
+        self.assertEqual(synced.returncode, 2, synced.stderr)  # unreadable source: loud, but with a clear reason
+        self.assertEqual(synced.stderr.count("install zstd"), 1, synced.stderr)
+        self.assertNotIn("corrupt/unreadable", synced.stderr)
+        self.assertEqual(json.loads(synced.stdout)["marked_missing"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

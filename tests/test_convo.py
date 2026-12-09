@@ -7,7 +7,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 import unittest
@@ -531,6 +533,18 @@ class PiDshHarnessTests(unittest.TestCase):
         self.assertIn("Two files", out)
         listing, _, _ = self.run_convo("list", "--harness", "dsh", "--all-projects")
         self.assertEqual(listing.count("[DS]"), 3)
+
+    def test_dsh_session_jsonl_zst_is_still_recognised_as_dsh(self):
+        if not shutil.which("zstd"):
+            self.skipTest("zstd CLI needed to make the fixture")
+        packed = self.dsh_dir / "session-00000000-0000-4000-8000-000000000004" / "session.jsonl.zst"
+        packed.parent.mkdir(parents=True)
+        packed.write_bytes(subprocess.run(["zstd", "-q", "-c"], input=self.dsh_syn.read_bytes(),
+                                          capture_output=True, check=True).stdout)
+        self.assertEqual(convo._sniff_harness(packed), "dsh")
+        out, _, code = self.run_convo("show", str(packed), "--no-color")
+        self.assertEqual(code, 0)
+        self.assertIn("Two files", out)
 
     def test_dsh_sniffed_before_pi_and_sync_search_work(self):
         self.assertEqual(convo._sniff_harness(self.dsh_syn), "dsh")

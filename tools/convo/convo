@@ -28,6 +28,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import signal
 import sys
 import tempfile
 from dataclasses import dataclass, field, asdict, replace
@@ -212,25 +214,74 @@ def _stem(path: Path) -> str:
 
 
 class _ZstdPipe(io.RawIOBase):
-    """Fallback reader (Python < 3.14): the zstd CLI's stdout as a binary stream."""
+    """Fallback reader (Python < 3.14): the zstd CLI's stdout as a binary stream.
+
+    Reaching EOF only means the pipe closed, not that the archive was whole: a truncated or corrupt
+    multi-block file makes zstd exit non-zero after the good blocks.  So EOF waits for the child and
+    raises OSError carrying zstd's stderr, instead of reporting a clean (shortened) log.
+    """
+
+    _SIGPIPE_EXITS = (0, -signal.SIGPIPE, 128 + signal.SIGPIPE)
 
     def __init__(self, path: Path):
         import subprocess
-        self._proc = subprocess.Popen(["zstd", "-dc", "-q", "--", str(path)], stdout=subprocess.PIPE)
+        self._path = path
+        self._finished = False
+        self._proc = subprocess.Popen(["zstd", "-dc", "-q", "--", str(path)],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def readable(self) -> bool:
         return True
 
+    def _finish(self, allow_early_close: bool) -> None:
+        """Reap zstd and raise if it failed.  An early close of our own end (SIGPIPE) is not a failure."""
+        if self._finished:
+            return
+        self._finished = True
+        returncode = self._proc.wait()
+        stderr = self._proc.stderr.read().decode("utf-8", errors="replace").strip()
+        self._proc.stderr.close()
+        if returncode == 0 or (allow_early_close and returncode in self._SIGPIPE_EXITS):
+            return
+        raise OSError(f"zstd could not decompress {self._path} (exit {returncode}): {stderr or 'no diagnostic'}")
+
     def readinto(self, buffer) -> int:
         chunk = self._proc.stdout.read(len(buffer))
+        if not chunk:
+            self._finish(allow_early_close=False)  # EOF: the archive must have decoded to its end
         buffer[:len(chunk)] = chunk
         return len(chunk)
 
     def close(self) -> None:
         if not self.closed:
-            self._proc.stdout.close()
-            self._proc.wait()
-        super().close()
+            try:
+                self._proc.stdout.close()
+                self._finish(allow_early_close=True)
+            finally:
+                super().close()
+
+
+def _zstd_decoder_error() -> Optional[str]:
+    """Why .jsonl.zst logs cannot be read here, or None when a decoder exists."""
+    try:
+        from compression import zstd  # noqa: F401  (Python 3.14+ stdlib)
+        return None
+    except ImportError:
+        pass
+    if shutil.which("zstd"):
+        return None
+    return ("compressed session logs (.jsonl.zst) need the zstd CLI or Python 3.14+: "
+            "install zstd or run convo with Python 3.14+")
+
+
+_zstd_warned = False
+
+
+def _warn_zstd_unavailable_once(message: str) -> None:
+    global _zstd_warned
+    if not _zstd_warned:
+        _zstd_warned = True
+        print(f"convo: {message}; skipping .jsonl.zst logs", file=sys.stderr)
 
 
 def _open_binary(path: Path):
@@ -240,6 +291,9 @@ def _open_binary(path: Path):
     try:
         from compression import zstd  # Python 3.14+ stdlib
     except ImportError:
+        problem = _zstd_decoder_error()
+        if problem:
+            raise OSError(f"cannot read {path}: {problem}")
         return io.BufferedReader(_ZstdPipe(path), buffer_size=1024 * 1024)
     return zstd.open(path, "rb")
 
@@ -252,12 +306,20 @@ def _open_text(path: Path):
                             encoding="utf-8", errors="replace")
 
 
-def _glob_logs(root: Path, pattern: str) -> list[Path]:
-    """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its .zst."""
+def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[Path]:
+    """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its .zst.
+
+    Without a zstd decoder, twins are skipped with a one-time warning.  The ledger sync passes
+    keep_unreadable so such sources stay "seen" (not marked missing) and are recorded as access failures."""
     found = list(root.glob(pattern))
     if pattern.endswith(".jsonl"):
         plain = set(found)
-        found.extend(z for z in root.glob(pattern + ".zst") if _logical(z) not in plain)
+        twins = [z for z in root.glob(pattern + ".zst") if _logical(z) not in plain]
+        problem = _zstd_decoder_error() if twins and not keep_unreadable else None
+        if problem:
+            _warn_zstd_unavailable_once(problem)
+        else:
+            found.extend(twins)
     return found
 
 
@@ -1683,7 +1745,7 @@ def _ledger_sources() -> list[tuple[str, Path]]:
         for root in _harness_roots(harness, cfg):
             if not root.exists():
                 continue
-            for path in _glob_logs(root, cfg["glob"]):
+            for path in _glob_logs(root, cfg["glob"], keep_unreadable=True):
                 if not cfg["skip"](path):
                     sources.append((harness, path))
     return sorted(sources, key=lambda item: (item[0], str(item[1])))
@@ -1833,7 +1895,10 @@ def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
             if not raw:
                 continue
             if not complete:
-                yield None, f"unterminated final JSONL row at {path}:{line_no}", True
+                # A live log may still be completing this row; a compressed log is cold and never will.
+                yield None, f"unterminated final JSONL row at {path}:{line_no}", not _is_zst_log(path)
+                if _is_zst_log(path):
+                    continue
                 return
             try:
                 row = json.loads(raw.decode("utf-8", errors="replace"))
@@ -2139,6 +2204,13 @@ def _cmd_sync_with_ledger(ledger, args):
                 print(f"convo: source preserved after access failure: {path}: {exc}", file=sys.stderr)
             report_progress(index)
             continue
+        if _is_zst_log(disk_path) and (decoder_problem := _zstd_decoder_error()):
+            _warn_zstd_unavailable_once(decoder_problem)
+            stage(lambda harness=harness, path=path:
+                  ledger.record_access_failure(harness, path, OSError(decoder_problem)))
+            failed += 1
+            report_progress(index)
+            continue
         observed_bytes += stat_result.st_size
         parser_version = LEDGER_GEMINI_PARSER_VERSION if harness in WHOLE_DOCUMENT_HARNESSES else LEDGER_JSONL_PARSER_VERSION
         source_cap = max_source_bytes if harness in WHOLE_DOCUMENT_HARNESSES else None
@@ -2188,7 +2260,10 @@ def _cmd_sync_with_ledger(ledger, args):
                 content_hash = parsed.content_hash
                 final_stat = disk_path.stat()
                 if _source_identity(final_stat) != _source_identity(stat_result):
-                    if _source_appended_after_snapshot(stat_result, final_stat, parsed.bytes_read):
+                    # bytes_read counts decompressed bytes but st_size is the compressed size, so the
+                    # "appended after snapshot" proof does not apply to .zst; a changed .zst is a retry.
+                    if not _is_zst_log(disk_path) and _source_appended_after_snapshot(
+                            stat_result, final_stat, parsed.bytes_read):
                         proof_hash, proof_bytes = _hash_file_prefix(disk_path, parsed.bytes_read)
                         verified_bytes += proof_bytes
                         if proof_bytes != parsed.bytes_read or proof_hash != content_hash:
