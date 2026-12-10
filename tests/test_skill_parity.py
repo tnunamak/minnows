@@ -79,7 +79,7 @@ class Fixture(unittest.TestCase):
     def test_a_skill_dir_no_tool_generates_is_reported_with_the_git_rm_fix(self):
         (self.repo / "skills/old").mkdir()
         (self.repo / "skills/old/SKILL.md").write_text("# retired\n")
-        self.assertFails("git rm -r skills/old")
+        self.assertFails("git --literal-pathspecs rm -r -- skills/old")
         sync(self.repo)  # plain sync leaves it alone
         self.assertTrue((self.repo / "skills/old/SKILL.md").exists())
 
@@ -113,7 +113,22 @@ class Fixture(unittest.TestCase):
         (self.repo / "skills/old skill").mkdir()
         (self.repo / "skills/old skill/SKILL.md").write_text("# retired\n")
         r = self.assertFails()
-        self.assertIn("git rm -r skills/old\\ skill", r.stdout + r.stderr)
+        self.assertIn("git --literal-pathspecs rm -r -- skills/old\\ skill", r.stdout + r.stderr)
+
+    def test_a_retired_skill_hint_removes_only_that_folder(self):
+        # Git reads a path argument as a pattern: `git rm -r skills/old*` would also remove skills/older.
+        for name in ("old*", "older"):
+            (self.repo / "skills" / name).mkdir()
+            (self.repo / "skills" / name / "SKILL.md").write_text("# retired\n")
+        git = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], capture_output=True, text=True, check=True)
+        git("init", "-q")
+        git("add", "-A")
+        git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        r = self.assertFails()
+        hint = next(line.split("Remove it: ", 1)[1] for line in (r.stdout + r.stderr).splitlines() if "skills/old*" in line)
+        subprocess.run(["bash", "-c", hint], cwd=self.repo, capture_output=True, text=True, check=True)
+        self.assertFalse((self.repo / "skills/old*").exists())
+        self.assertTrue((self.repo / "skills/older/SKILL.md").exists())
 
     def test_an_empty_skills_dir_does_not_report_a_literal_glob(self):
         shutil.rmtree(self.repo / "skills")
