@@ -83,6 +83,45 @@ class Fixture(unittest.TestCase):
         sync(self.repo)  # plain sync leaves it alone
         self.assertTrue((self.repo / "skills/old/SKILL.md").exists())
 
+    def test_a_vendored_file_replaced_by_a_link_to_identical_data_fails(self):
+        skill_md = self.repo / "skills/foo/SKILL.md"
+        skill_md.unlink()
+        skill_md.symlink_to(self.repo / "tools/foo/SKILL.md")  # same bytes, but not the file sync builds
+        self.assertFails("SKILL.md")
+
+    def test_a_link_in_place_of_a_directory_or_a_retargeted_link_fails(self):
+        (self.repo / "tools/foo/references").mkdir()
+        (self.repo / "tools/foo/references/a.md").write_text("a\n")
+        sync(self.repo)
+        shutil.rmtree(self.repo / "skills/foo/references")
+        (self.repo / "skills/foo/references").symlink_to(self.repo / "tools/foo/references")
+        self.assertFails("references")
+
+    def test_filenames_with_newlines_are_compared_whole(self):
+        # an executable reference file whose name has a newline: lost mode must be named, a clean copy must pass
+        weird = "we\nird"
+        (self.repo / "tools/foo/references").mkdir()
+        (self.repo / "tools/foo/references" / weird).write_text("x\n")
+        (self.repo / "tools/foo/references" / weird).chmod(0o755)
+        sync(self.repo)
+        r = self.check()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (self.repo / "skills/foo/references" / weird).chmod(0o644)
+        self.assertFails("Executable bit differs")
+
+    def test_a_retired_skill_hint_quotes_the_path(self):
+        (self.repo / "skills/old skill").mkdir()
+        (self.repo / "skills/old skill/SKILL.md").write_text("# retired\n")
+        r = self.assertFails()
+        self.assertIn("git rm -r skills/old\\ skill", r.stdout + r.stderr)
+
+    def test_an_empty_skills_dir_does_not_report_a_literal_glob(self):
+        shutil.rmtree(self.repo / "skills")
+        (self.repo / "skills").mkdir()
+        r = self.check()
+        self.assertNotIn("skills/*", r.stdout + r.stderr)
+        self.assertNotEqual(r.returncode, 0)  # foo is missing, but nothing "retired"
+
     def test_check_leaves_the_skill_folders_as_they_were(self):
         self.script.write_text("drifted\n")
         self.check()
