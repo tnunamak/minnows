@@ -55,10 +55,18 @@ export const selectionLedgerPath = (repoRoot) => join(repoRoot, 'quality', 'sele
 
 export const agendaCurrentPath = (repoRoot) => join(repoRoot, 'quality', 'agendas', 'current');
 
-export function agendaGenerationPath(repoRoot) {
+export function agendaGenerationPath(repoRoot, errors = []) {
   const pointer = agendaCurrentPath(repoRoot);
   try { return resolve(dirname(pointer), readlinkSync(pointer)); }
-  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  catch (error) {
+    if (error.code === 'ENOENT') return null;
+    if (error.code === 'EINVAL') {
+      const note = `${pointer}: expected a symlink; reading legacy agenda files instead`;
+      if (!errors.includes(note)) errors.push(note);
+      return null;
+    }
+    throw error;
+  }
 }
 
 function readJsonSoft(path, errors, what) {
@@ -83,14 +91,14 @@ function readJsonlSoft(path, errors, what) {
 /** every agenda artifact in one read: { agenda, notChosen, batches, ledger, raws, errors }. */
 export function readAgendaArtifacts(repoRoot) {
   const errors = [];
-  const generation = agendaGenerationPath(repoRoot);
+  const generation = agendaGenerationPath(repoRoot, errors);
   const a = readJsonSoft(generation ? join(generation, 'AGENDA.json') : agendaJsonPath(repoRoot), errors, 'quality/AGENDA.json');
   const nc = readJsonSoft(generation ? join(generation, 'not-chosen.json') : notChosenPath(repoRoot), errors, 'quality/agendas/not-chosen.json');
   const b = readJsonlSoft(batchesPath(repoRoot), errors, 'quality/agendas/batches.jsonl');
   const l = readJsonlSoft(generation ? join(generation, 'selection-ledger.jsonl') : selectionLedgerPath(repoRoot), errors, 'quality/selection-ledger.jsonl');
   // If the first publication bootstrapped a pointer during this legacy read,
   // discard the loose-file view and resolve all three files from one generation.
-  if (!generation && agendaGenerationPath(repoRoot)) return readAgendaArtifacts(repoRoot);
+  if (!generation && agendaGenerationPath(repoRoot, errors)) return readAgendaArtifacts(repoRoot);
   const agenda = a.doc && Array.isArray(a.doc.items) ? a.doc : null;
   if (a.doc && !agenda) errors.push('quality/AGENDA.json — parses but has no items[] array; ignored (fallback ordering)');
   return {
