@@ -2,6 +2,8 @@
 import hashlib
 import json
 import math
+import os
+import shutil
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,6 +11,14 @@ from pathlib import Path
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def t3_models_command():
+    """The command that prints T3's live provider catalog: `t3-threads models` (the old `t3code --json models list` is gone).
+    $T3_THREADS overrides the binary; else the one on PATH; else the dotfiles checkout copy."""
+    binary = (os.environ.get('T3_THREADS') or shutil.which('t3-threads')
+              or str(Path.home() / 'code/dotfiles/bin/.local/bin/t3-threads'))
+    return [binary, 'models']
 
 
 def read_source(spec, command, *, retry_timeout=False):
@@ -78,7 +88,10 @@ def provider_instance(provider):
 
 
 def runnable(row):
-    """A live-catalog provider or model row that can run a child task now."""
+    """A live-catalog provider or model row that can run a child task now.
+
+    `t3-threads models` has no canRunChildTask/runnable field: a provider is available when it is enabled and its
+    status is "ready" (model rows carry neither field, so they pass). The two legacy fields still count if present."""
     return not (row.get('enabled') is False or row.get('canRunChildTask') is False or row.get('runnable') is False
                 or row.get('status', 'ready') not in ('ready', 'available'))
 

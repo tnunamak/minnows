@@ -291,7 +291,7 @@ or prior assessment, not a success probability or a claim of optimality.
 
 ## Runtime inputs and explicit exceptions
 
-`--available FILE|auto` accepts the `t3code --json models list` envelope
+`--available FILE|auto` accepts the `t3-threads models` output (`providers[]` with `instanceId`, `driver`, `enabled`, `status`, `models[].slug`; a provider counts as available when enabled and `status` is `ready`) or the older `t3code --json models list` envelope
 (`ok`, `data.providers`, `instanceId`, `driver`, `models[].slug`,
 `options[].values`) or an `orchestrator_capabilities` object/`structuredContent`
 (`providers`, `providerInstanceId`, `driverKind`, `models[].id`,

@@ -46,7 +46,7 @@ DEFAULTS = {
     "open_section_files": [],  # [{"path", "project"}]: bullets under "## Open"
     "repo_roots": ["~/code"],  # git checkouts scanned for unpushed work and PR repo names
     "github": True,            # open PRs and review requests via `gh search prs`
-    "t3": True,                # T3 Code threads via `t3code`
+    "t3": True,                # T3 Code threads via `t3-threads` and `t3-api`
 }
 
 

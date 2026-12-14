@@ -55,7 +55,7 @@ def test_missing_quota_reports_source_failure_before_missing_provider(state):
 
 
 def test_catalog_timeout_has_bounded_retry():
-    command = ['t3code', '--json', 'models', 'list']
+    command = ['t3-threads', 'models']
     answer = subprocess.CompletedProcess(command, 0, '{"providers": []}', '')
     with patch('runtime_sources.subprocess.run', side_effect=[subprocess.TimeoutExpired(command, 30), answer]) as run:
         value, metadata = read_source('auto', command, retry_timeout=True)
@@ -64,7 +64,7 @@ def test_catalog_timeout_has_bounded_retry():
 
 
 def test_persistent_catalog_timeout_stays_unknown():
-    command = ['t3code', '--json', 'models', 'list']
+    command = ['t3-threads', 'models']
     with patch('runtime_sources.subprocess.run', side_effect=subprocess.TimeoutExpired(command, 30)) as run:
         value, metadata = read_source('auto', command, retry_timeout=True)
     assert value == {} and metadata['issue'] == 'timeout'

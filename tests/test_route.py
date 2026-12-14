@@ -2050,11 +2050,12 @@ def test_proof_guard_raw_cli_has_no_writes_or_external_probes(proof_world, monke
     marker = world.tmp / 'probe-ran'
     bin_dir = world.tmp / 'stubbin'
     bin_dir.mkdir()
-    for name in ('t3code', 'clawmeter'):
+    for name in ('t3-threads', 'clawmeter'):
         script = bin_dir / name
         script.write_text('#!/bin/sh\nprintf ran >> ' + str(marker) + '\nprintf "{}\\n"\n')
         script.chmod(0o755)
     monkeypatch.setenv('PATH', str(bin_dir) + os.pathsep + os.environ['PATH'])
+    monkeypatch.setenv('T3_THREADS', str(bin_dir / 't3-threads'))
     destinations_file = world.tmp / 'proof-destinations.json'
     destinations_file.write_text(json.dumps({'schema_version': 1, 'destinations': [{
         'name': 'fixture', 'purposes': ['execution'], 'vendor': 'codex', 'timeout_seconds': 5,

@@ -18,7 +18,7 @@ It is built for people who run many agents at once. Its sources:
 4. **Extract.** A small Claude model turns each candidate into a typed item: action, kind, owner, object, repo, quote, why, weight. The code then drops any item whose quote does not appear in the source.
 5. **Gather evidence.** Code checks later turns of the same session, the state of every PR the item names (repo-qualified), and later messages that mention the item's identifiers.
 6. **Adjudicate.** A stronger model writes the verdict, next action, priority and effort. Text alone can make an item "likely done", never "done".
-7. **Check.** For the top items, a headless Claude with read-only tools (`gh` reads, `git log`, `convo`, `t3code` reads) checks the current state and rewrites the items that are still open. In a hand-checked sample, about 70% of items that looked open had already been finished elsewhere. This step is what makes the top of the ledger trustworthy.
+7. **Check.** For the top items, a headless Claude with read-only tools (`gh` reads, `git log`, `convo`, `t3-threads show/inspect` reads) checks the current state and rewrites the items that are still open. In a hand-checked sample, about 70% of items that looked open had already been finished elsewhere. This step is what makes the top of the ledger trustworthy.
 8. **Render.** The ledger has these sections:
    - "Start here"
    - "Top 25", which holds checked items only

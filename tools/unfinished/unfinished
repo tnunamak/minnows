@@ -25,7 +25,7 @@ Usage:
     unfinished self-test                               offline checks (no network, no data folder)
 
 Needs: python3 (stdlib only), `convo`, and for some steps `claude`, `gh`,
-`t3code`, and a TypeSafe API key (Jev) via $TYPESAFE_API_KEY or config.
+`t3-threads` and `t3-api`, and a TypeSafe API key (Jev) via $TYPESAFE_API_KEY or config.
 """
 import datetime as dt
 import fcntl

@@ -3,7 +3,7 @@
 A hand-checked sample showed that text evidence cannot tell open from done: about 70%
 of items that looked open had been finished, replaced, or answered in another
 session. So the highest-ranked unchecked items go to a headless Claude (Sonnet)
-with READ-ONLY tools (gh read commands, git log/show/branch, convo, t3code read,
+with READ-ONLY tools (gh read commands, git log/show/branch, convo, t3-threads show/inspect,
 file reads). It writes status_now + evidence and rewrites open items.
 
   resolve_agentic.py [N]     check the top N unchecked open items (default 24)
@@ -38,10 +38,10 @@ BATCH = 6
 ALLOWED = ["Read", "Grep", "Glob",
            "Bash(gh pr view:*)", "Bash(gh pr list:*)", "Bash(gh issue view:*)", "Bash(cd:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git branch -a:*)", "Bash(git branch --list:*)",
            "Bash(convo search:*)", "Bash(convo grep:*)", "Bash(convo show:*)", "Bash(convo list:*)",
-           "Bash(t3code threads read:*)", "Bash(t3code --json threads read:*)", "Bash(head:*)"]
+           "Bash(t3-threads show:*)", "Bash(t3-threads inspect:*)", "Bash(head:*)"]
 DENIED = ["Edit", "Write", "NotebookEdit", "Bash(git push:*)", "Bash(git checkout:*)", "Bash(git commit:*)",
           "Bash(git reset:*)", "Bash(git fetch:*)", "Bash(gh pr merge:*)", "Bash(gh pr comment:*)", "Bash(gh pr close:*)",
-          "Bash(gh api -X:*)", "Bash(gh api --method:*)", "Bash(t3code threads send:*)", "Bash(rm:*)"]
+          "Bash(gh api -X:*)", "Bash(gh api --method:*)", "Bash(t3-threads send:*)", "Bash(t3-threads steer:*)", "Bash(t3 thread send:*)", "Bash(rm:*)"]
 SCHEMA = {"type": "object", "properties": {"results": {"type": "array", "items": {"type": "object", "properties": {
     "id": {"type": "string"}, "status_now": {"type": "string", "enum": ["open", "done", "superseded", "stale", "unclear"]},
     "evidence": {"type": "string"}, "next_action": {"type": "string"}, "why": {"type": "string"},
