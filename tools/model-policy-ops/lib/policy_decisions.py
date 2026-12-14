@@ -274,7 +274,7 @@ def stale_replay(args, policy, old, at):
     stored = find_receipt(args.receipts, row_id) if args.record else None
     if stored:
         return stored | {'replayed': True}
-    row = {k: v for k, v in old.items() if k not in ('replayed', 'choice', 'task_link')}
+    row = {k: v for k, v in old.items() if k not in ('replayed', 'choice', 'task_link', 'escalation', 'relaunch')}
     row = refused(row | {'decision_id': row_id, 'recorded_at': datetime.now(timezone.utc).isoformat(),
                          'stale_of': old['decision_id']}, 'decision_stale', excluded, target.get('providerInstanceId'))
     if args.record:

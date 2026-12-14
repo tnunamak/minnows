@@ -120,3 +120,34 @@ def test_audit_joins_a_refused_decision_to_the_launch_that_happened(world):
     assert [r['decision_id'] for r in refusals] == ['denied']
     assert refusals[0]['code'] == 'account_excluded' and refusals[0]['replaced_by'] == ['instead']
     assert 'denied' not in report['unmatched_receipts']
+
+
+def test_a_refused_escalation_does_not_use_up_the_escalation_slot(world):
+    recorded(world, 'resolve', 'implement.standard', 'one')
+    avoid(world, 'no-odl', 'account=claude-odl')
+    up = ('--escalate-from', 'one', '--why', 'oracle_failed', '--reason', 'oracle failed', '--handoff-boundary', 'fresh child')
+    assert recorded(world, 'resolve', 'implement.accuracy-first', 'up1', *up, '--account-hint', 'claude-odl')['refusal']['code'] == 'account_excluded'
+    ok = recorded(world, 'resolve', 'implement.accuracy-first', 'up2', *up, '--account-hint', 'claude-alt')
+    assert 'refusal' not in ok and ok['launch_ready'] is True and ok['escalation']['from'] == 'one'
+
+
+def test_a_stale_row_carries_no_escalation_or_relaunch_link(world):
+    recorded(world, 'resolve', 'implement.standard', 'one')
+    up = recorded(world, 'resolve', 'implement.accuracy-first', 'up', '--escalate-from', 'one', '--why', 'oracle_failed',
+                  '--reason', 'oracle failed', '--handoff-boundary', 'fresh child', '--account-hint', 'claude-alt')
+    recorded(world, 'resolve', 'implement.standard', 'src')
+    recorded(world, 'resolve', 'implement.standard', 'rl', '--account-hint', 'claude-alt', '--relaunch-of', 'src', '--why', 'config', '--reason', 'moved')
+    avoid(world, 'no-alt', 'account=claude-alt')
+    result, stale = world.cli('resolve', 'implement.accuracy-first', *world.args(), '--decision-id', 'up', '--record', *LAUNCH,
+                              '--escalate-from', 'one', '--why', 'oracle_failed', '--reason', 'oracle failed',
+                              '--handoff-boundary', 'fresh child', '--account-hint', 'claude-alt')
+    assert result.returncode == 0, result.stderr
+    assert stale['decision_id'] == 'up.stale' and stale['refusal']['code'] == 'decision_stale' and up['escalation']
+    assert 'escalation' not in stale and 'relaunch' not in stale
+    result, stale = world.cli('resolve', 'implement.standard', *world.args(), '--decision-id', 'rl', '--record', *LAUNCH,
+                              '--account-hint', 'claude-alt', '--relaunch-of', 'src', '--why', 'config', '--reason', 'moved')
+    assert stale['decision_id'] == 'rl.stale' and 'relaunch' not in stale
+    sys.path.insert(0, str(REPO / 'tools/model-policy-ops/lib'))
+    import delegation_audit
+    report = delegation_audit.audit([], rows(world))
+    assert all('.stale' not in d for r in report.get('refusals', []) for d in r['replaced_by'])
