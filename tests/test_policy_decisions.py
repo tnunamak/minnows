@@ -272,14 +272,15 @@ def test_auto_wire_commands(setup, tmp_path):
     _, available, quota, receipts = setup
     bins = tmp_path / 'bin'
     bins.mkdir()
-    for name, content, expected in [('t3code', available.read_text(), '--json models list'), ('clawmeter', quota.read_text(), '--json')]:
+    for name, content, expected in [('t3-threads', available.read_text(), 'models'), ('clawmeter', quota.read_text(), '--json')]:
         script = bins / name
         script.write_text('#!/usr/bin/env python3\nimport sys\nassert " ".join(sys.argv[1:]) == ' + repr(expected) + '\nprint(' + repr(content) + ')\n')
         script.chmod(0o700)
-    result, d = run('resolve', 'implement.standard', '--available', 'auto', '--quota', 'auto', '--receipts', receipts, env=os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH']})
+    env = os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH'], 'T3_THREADS': str(bins / 't3-threads')}
+    result, d = run('resolve', 'implement.standard', '--available', 'auto', '--quota', 'auto', '--receipts', receipts, env=env)
     assert result.returncode == 0 and d['target']['options'] == {'effort': 'medium'}
-    (bins / 't3code').write_text('#!/usr/bin/env python3\nraise SystemExit(2)\n')
-    _, d = run('resolve', 'implement.standard', '--available', 'auto', '--receipts', receipts, env=os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH']})
+    (bins / 't3-threads').write_text('#!/usr/bin/env python3\nraise SystemExit(2)\n')
+    _, d = run('resolve', 'implement.standard', '--available', 'auto', '--receipts', receipts, env=env)
     assert d['availability']['state'] == 'error' and d['target'] is None
 
 
@@ -515,12 +516,12 @@ def test_auto_replay_uses_original_sources_and_legacy_receipt(setup, tmp_path):
     before = setup[3].read_bytes()
     bins = tmp_path / 'bin'
     bins.mkdir()
-    for name in ('t3code', 'clawmeter'):
+    for name in ('t3-threads', 'clawmeter'):
         script = bins / name
         script.write_text('#!/bin/sh\nexit 99\n')
         script.chmod(0o700)
     flags = ['resolve', 'implement.standard', '--record', '--decision-id', 'one', '--parent-model', 'parent-model', '--parent-provider-instance', 'parent-account', '--parent-thread', 'parent-thread', '--receipts', setup[3], '--available', 'auto', '--quota', 'auto']
-    result, replay = run(*flags, env=os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH']})
+    result, replay = run(*flags, env=os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH'], 'T3_THREADS': str(bins / 't3-threads')})
     assert result.returncode == 0, result.stderr
     assert replay == first | {'replayed': True}
     assert setup[3].read_bytes() == before
@@ -607,12 +608,12 @@ def test_escalation_budget_locked_across_relaunch_branch(setup):
 def test_auto_record_replay_after_source_refresh(setup, tmp_path):
     bins = tmp_path / 'bin'
     bins.mkdir()
-    for name, source in [('t3code', setup[1]), ('clawmeter', setup[2])]:
+    for name, source in [('t3-threads', setup[1]), ('clawmeter', setup[2])]:
         script = bins / name
         script.write_text('#!/usr/bin/env python3\nfrom pathlib import Path\nprint(Path(' + repr(str(source)) + ').read_text())\n')
         script.chmod(0o700)
     flags = ['resolve', 'implement.standard', '--record', '--decision-id', 'auto-one', '--parent-model', 'parent-model', '--parent-provider-instance', 'parent-account', '--parent-thread', 'parent-thread', '--receipts', setup[3], '--available', 'auto', '--quota', 'auto']
-    env = os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH']}
+    env = os.environ | {'PATH': str(bins) + os.pathsep + os.environ['PATH'], 'T3_THREADS': str(bins / 't3-threads')}
     result, first = run(*flags, env=env)
     assert result.returncode == 0, result.stderr
     before = setup[3].read_bytes()

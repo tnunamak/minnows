@@ -11,7 +11,7 @@ from pathlib import Path
 
 import allowance
 import normal_free_routes
-from runtime_sources import digest, read_source, providers, provider_instance, driver_family, resolve_arm, quota_context
+from runtime_sources import digest, read_source, t3_models_command, providers, provider_instance, driver_family, resolve_arm, quota_context
 from decision_receipts import read_receipts, find_receipt, append_receipt, validate_id, replay_receipt, validate_escalation_source
 from decision_receipts import receipt_extensions, capture_choice
 import outcomes
@@ -239,7 +239,7 @@ def route_choice(args, policy, op, available, available_meta, quota, quota_meta,
 
 def directive_known(args, policy):
     """What a directive may name: the pack, the live catalog and the model catalog (providers, models, ops), and accounts."""
-    available, _ = read_source(args.available, ['t3code', '--json', 'models', 'list'], retry_timeout=True)
+    available, _ = read_source(args.available, t3_models_command(), retry_timeout=True)
     model_catalog = route_inputs.read_model_catalog(args.model_catalog or route_inputs.default_model_catalog_path())
     live_models = set().union(*route_inputs.catalog_models(providers(available)).values()) if providers(available) else set()
     try:
@@ -256,7 +256,7 @@ def run_calibrate(args, policy, at):
     outcomes.refuse_shared_ledger(args.receipts, args.outcomes)
     since = directive_store.parse_time(args.since, '--since') if args.since else None
     receipts = [r for r in read_receipts(args.receipts) if not since or datetime.fromisoformat(r['recorded_at']) >= since]
-    available, available_meta = read_source(args.available, ['t3code', '--json', 'models', 'list'], retry_timeout=True)
+    available, available_meta = read_source(args.available, t3_models_command(), retry_timeout=True)
     model_catalog = route_inputs.read_model_catalog(args.model_catalog or route_inputs.default_model_catalog_path())
     return calibrate.report(receipts=receipts, outcome_rows=outcomes.read_outcomes(args.outcomes), policy=policy,
                             observations=observation_store.read_observations(args.observations),
@@ -604,7 +604,7 @@ def execute_locked(args, policy, stack):
     if route and args.inputs is None and not args.relaunch_of:
         eligible = any(destinations.eligibility(e, args.purpose, args.op) is None for e in dest_entries)
         facts = snapshot_inputs.resolve(args, decision_id, facts, dest_entries, eligible)
-    available, available_meta = read_source(args.available, ['t3code', '--json', 'models', 'list'], retry_timeout=True)
+    available, available_meta = read_source(args.available, t3_models_command(), retry_timeout=True)
     quota_arg = 'auto' if route and policy.get('routing', {}).get('quota_bands') and args.quota is None else args.quota
     quota, quota_meta = read_source(quota_arg, ['clawmeter', '--json'])
     if available_meta['state'] == 'snapshot' and not providers(available):
