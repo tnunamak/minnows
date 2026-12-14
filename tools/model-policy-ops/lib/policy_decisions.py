@@ -237,6 +237,51 @@ def route_choice(args, policy, op, available, available_meta, quota, quota_meta,
     return block, accounts, ctx
 
 
+EXCLUDED_FIX = 'end or narrow the directive first: `model-policy-ops directive end <id> --reason ...`'
+EXCLUDED_BASIS = 'the target account is excluded by an active avoid directive; end or narrow the directive, or pick another account'
+
+
+def account_exclusions(directives, op_id, arm, account):
+    """Active avoid directives that exclude this account. A directive that matches only provider and/or model
+    (or op) is a preference: an override or a resolve may pass it, with judgment."""
+    if not account or not arm:
+        return []
+    facts = {'provider': arm.get('provider'), 'model': arm.get('model'), 'account': account, 'op': op_id}
+    return [d for d in routing.matching(directives, 'avoid', **facts) if 'account' in d['match']]
+
+
+def refused(value, code, excluded, account):
+    """The receipt with every target cleared and a typed `refusal`. The evidence stays, so audit can join it to the launch that happened."""
+    ids = [d['id'] for d in excluded]
+    fix = EXCLUDED_FIX.replace('<id>', ids[0])
+    value = clear_targets(value, refuse_submission=True, basis=EXCLUDED_BASIS)
+    return value | {'launch_ready': False, 'launch_readiness_basis': EXCLUDED_BASIS,
+                    'refusal': {'code': code, 'account': account, 'directive_ids': ids, 'fix': fix}}
+
+
+def stale_replay(args, policy, old, at):
+    """A stored decision whose account is now excluded: a refusal row, else None. A target that is still eligible replays unchanged."""
+    target = old.get('target')
+    arm = (old.get('selection') or {}).get('arm')
+    if not target or not arm or old.get('destination_offer') or old.get('refusal'):
+        return None
+    records = directive_store.read_directives(args.directives)
+    active = directive_store.active(records, at, policy.get('routing', {}).get('directive_max_days'))
+    excluded = account_exclusions(active, (old.get('request') or {}).get('op'), arm, target.get('providerInstanceId'))
+    if not excluded:
+        return None
+    row_id = f"{old['decision_id']}.stale"
+    stored = find_receipt(args.receipts, row_id) if args.record else None
+    if stored:
+        return stored | {'replayed': True}
+    row = {k: v for k, v in old.items() if k not in ('replayed', 'choice', 'task_link')}
+    row = refused(row | {'decision_id': row_id, 'recorded_at': datetime.now(timezone.utc).isoformat(),
+                         'stale_of': old['decision_id']}, 'decision_stale', excluded, target.get('providerInstanceId'))
+    if args.record:
+        return append_receipt(args.receipts, row, {})
+    return row
+
+
 def directive_known(args, policy):
     """What a directive may name: the pack, the live catalog and the model catalog (providers, models, ops), and accounts."""
     available, _ = read_source(args.available, t3_models_command(), retry_timeout=True)
@@ -588,6 +633,9 @@ def execute_locked(args, policy, stack):
             # Keep exact legacy replay without emitting that key on fresh resolves.
             replay_request = request | {'skip_destination': []}
         replayed = replay_receipt(old, replay_request, facts, extensions)
+        stale = stale_replay(args, policy, replayed, at)
+        if stale:
+            return stale
         proposed = next((entry.get('target') for entry in dest_entries if entry['name'] == replayed.get('destination')), None)
         apply_experimental_route_policy(replayed, policy, datetime.now(timezone.utc), replay=True, destination_target=proposed)
         return destinations.historical_handoff(replayed)
@@ -827,6 +875,13 @@ def execute_locked(args, policy, stack):
         if unclassified:
             return_value = withhold_unclassified(return_value, unclassified['instance'])
     apply_experimental_route_policy(return_value, policy, at, available=available, destination_target=proposed_destination)
+    if 'destination_offer' not in return_value:
+        account = (return_value.get('target') or {}).get('providerInstanceId') or overrides.get('account') or args.account_hint
+        active = ctx['directives'] if route else directive_store.active(
+            directive_store.read_directives(args.directives), at, policy.get('routing', {}).get('directive_max_days'))
+        excluded = account_exclusions(active, args.op, arm, account)
+        if excluded:
+            return_value = refused(return_value, 'account_excluded', excluded, account)
 
     if simulation:
         simulated = return_value['target']

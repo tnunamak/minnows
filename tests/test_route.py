@@ -1403,11 +1403,15 @@ def test_f4_override_to_a_metered_account_records_billing_and_raises_judgment(wo
     assert out['routing']['final']['filters_bypassed'] == [] and 'final_metered_without_directive' not in codes(out)
 
 
-def test_f4_override_to_an_avoided_or_exhausted_account_raises_judgment(world):
+def test_f4_override_to_an_avoided_account_is_refused(world):
     world.add_directive('no-work', 'avoid', 'account=claude-work')
     out = world.route('implement.quota-tight', '--override', 'account=claude-work', '--reason', 'owner')
-    assert out['target']['providerInstanceId'] == 'claude-work' and 'final_avoided' in codes(out)
+    assert out['target'] is None and out['launch_ready'] is False
+    assert out['refusal']['code'] == 'account_excluded' and out['refusal']['directive_ids'] == ['no-work']
     assert [b['filter'] for b in out['routing']['final']['filters_bypassed']] == ['avoid_directive']
+
+
+def test_f4_override_to_an_exhausted_account_raises_judgment(world):
     out = world.route('implement.quota-tight', '--override', 'account=claude-alt', '--reason', 'owner')
     assert 'final_quota_exhausted' in codes(out) and out['routing']['final']['filters_bypassed'][0]['filter'] == 'quota_exhausted'
 
