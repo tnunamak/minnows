@@ -340,6 +340,8 @@ def brief_decision(result: dict, receipts: Path, *, recorded: bool) -> dict:
         brief["waiting"] = {"state": "selected_waiting", "assertion": "caller_claim", "warning": waiting}
     elif "waiting" in result:
         brief["waiting"] = result["waiting"]
+    if "refusal" in result:
+        brief["refusal"] = result["refusal"]
     if "data_policy" in result:
         brief["data_policy"] = result["data_policy"]
     if routing.get("pacing"):
@@ -411,6 +413,8 @@ def line_decision(result: dict, receipts: Path, *, recorded: bool) -> dict:
     """The default route/resolve output: one small line with what a caller needs to dispatch. Full record: --json."""
     brief = brief_decision(result, receipts, recorded=recorded)
     line = {key: brief[key] for key in ("decision_id", "target", "destination", "launch_ready", "dispatch", "judgment_required", "replayed")}
+    if "refusal" in result:
+        line["refusal"] = result["refusal"]
     line["judgment"] = [f"{r.get('applies_to', '?')}:{r.get('code')}" for r in brief.get("judgment_reasons") or []]
     line["reason"] = line_reason(result)
     line["receipt"] = brief["receipt"].get("path") if brief["receipt"]["stored"] else brief["receipt"].get("reason")

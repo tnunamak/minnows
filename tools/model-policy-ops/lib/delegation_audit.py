@@ -691,7 +691,7 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
     route_coverage = {'route': sources.count('route'), 'resolve': sources.count('resolve'), 'no_receipt': sources.count('no_receipt'),
                       'denominator': total, 'rate': sources.count('route') / total if total else None,
                       'meaning': 'app-owned delegate calls by the origin of their receipt; a call with no receipt did not use route or resolve'}
-    return {'schema_version': 1, 'outcomes': summary, 'scope': {'since': since, 'thread': thread, 'time_anchor': time_anchor,
+    report = {'schema_version': 1, 'outcomes': summary, 'scope': {'since': since, 'thread': thread, 'time_anchor': time_anchor,
                 'delegation_kind': 'T3 app-owned delegate_task', 'receipt_time_anchor': 'receipt.recorded_at'},
             'coverage': rate(sum(r['matched_receipt'] for r in reports)) | {'metric': 'app_owned_receipt_coverage'},
             'effort_explicitness': rate(sum(r['effort_explicit'] for r in reports)),
@@ -713,7 +713,7 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
                 'top_level_threads': {'count': None, 'state': 'unknown_not_observed'}},
             'unmatched_delegations': [r['call_id'] for r in reports if not r['matched_receipt']],
             'unmatched_receipts': [r['decision_id'] for r in scoped_receipts
-                                   if r['decision_id'] not in matched_ids and destination_chosen(r) == 'model'],
+                                   if r['decision_id'] not in matched_ids and destination_chosen(r) == 'model' and not r.get('refusal')],
             'destination_routes': destination_routes, 'spend_first': spend_first, 'spend_first_daily': spend_first_daily(scoped_receipts),
             'observations': observation_store.section(observations[1], observations[2], observations[0], scoped_receipts, outcome_rows),
             'delegations': reports, 'limits': ['Coverage measures app-owned receipt coverage, not universal delegation compliance',
@@ -721,3 +721,9 @@ def audit(rows, receipts, since=None, thread=None, time_anchor='export.timestamp
                 'Absent projection tables and export out-of-scope counts are unknown; not zero',
                 'Failed calls stay in denominator; completed is lifecycle, not success',
                 'Native observed model/effort pending independent prefix inspection; no alias inference']}
+    refusals = [{'decision_id': r['decision_id'], 'code': r['refusal']['code'], 'directive_ids': r['refusal']['directive_ids'],
+                 'replaced_by': [n['decision_id'] for n in scoped_receipts if (n.get('relaunch') or {}).get('from') == r['decision_id']]}
+                for r in scoped_receipts if r.get('refusal')]
+    if refusals:
+        report['refusals'] = refusals   # only when a launch was refused, so an audit without refusals keeps its shape
+    return report

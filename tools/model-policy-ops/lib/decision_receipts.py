@@ -268,7 +268,7 @@ def validate_escalation_source(rows, source_id):
 
     source = relaunch_root(source_id)
     if source.get('escalation') or any(
-        r.get('escalation') and relaunch_root(r['escalation']['from'])['decision_id'] == source['decision_id']
+        r.get('escalation') and not r.get('refusal') and relaunch_root(r['escalation']['from'])['decision_id'] == source['decision_id']
         for r in rows
     ):
         raise ValueError('one linked escalation allowed across relaunch lineage; parent judgment requires a new explicit override')
