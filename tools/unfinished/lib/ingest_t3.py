@@ -35,7 +35,7 @@ def t3_out(*cmd, timeout):
 
 def read(tid):
     try:
-        r = subprocess.run([T3_THREADS, "show", tid, "--messages", "4", "--json"],
+        r = subprocess.run([T3_THREADS, "show", tid, "--messages", "16", "--json"],
                            capture_output=True, text=True, timeout=120, check=True)
         data = json.loads(r.stdout)
         return tid, {**data["thread"], "messages": data["messages"]}
@@ -54,7 +54,8 @@ def main():
     lst = {"threads": (shell.get("threads") or []) + (shell.get("archivedThreads") or []), "projects": shell["projects"]}
     if not lst["threads"]:
         raise SystemExit("ingest_t3: T3 returned no threads")
-    env_id = json.loads(t3_out(T3_THREADS, "inspect", lst["threads"][0]["id"], timeout=120))["runtime"]["environmentId"]
+    live = next((t for t in lst["threads"] if not t.get("deletedAt") and not t.get("archivedAt")), lst["threads"][0])
+    env_id = json.loads(t3_out(T3_THREADS, "inspect", live["id"], timeout=120))["runtime"]["environmentId"]
     projects = {p["id"]: p for p in lst["projects"]}
     db = sqlite3.connect(str(WORK_DB), timeout=600)
     db.execute("""create table if not exists t3threads (thread_id text primary key, title text, status text,
@@ -98,6 +99,7 @@ def main():
             finals = [m for m in msgs if m.get("role") == "assistant" and m.get("text")]
             users = [m for m in msgs if m.get("role") == "user" and m.get("text")]
             if not finals:
+                print(f"T3 read for {tid}: no assistant text in its last {len(msgs)} messages; keeping its stored tail", file=sys.stderr)
                 continue
             f = finals[-1]
             key = idx.get(norm(f["text"]))
