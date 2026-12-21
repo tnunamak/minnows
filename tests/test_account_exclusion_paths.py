@@ -88,8 +88,8 @@ def test_override_into_an_excluded_account_is_refused_but_an_exhausted_one_is_ju
 
 
 def test_a_model_only_avoid_is_a_preference_an_override_may_pass(world):
-    avoid(world, 'not-opus', 'model=claude-opus-5-5')
-    out = world.route('implement.quota-tight', '--override', 'provider=claude', '--override', 'model=claude-opus-5-5',
+    avoid(world, 'not-opus', 'model=claude-opus-5-6')
+    out = world.route('implement.quota-tight', '--override', 'provider=claude', '--override', 'model=claude-opus-5-6',
                       '--override', 'effort=high', '--override', 'account=claudeAgent', '--reason', 'owner')
     assert 'refusal' not in out and out['target']['providerInstanceId'] == 'claudeAgent'
     assert 'final_avoided' in codes(out) and out['routing']['judgment_required'] is True

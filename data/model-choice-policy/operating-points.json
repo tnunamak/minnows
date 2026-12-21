@@ -1,9 +1,9 @@
 {
   "id": "model-choice-policy",
   "schema_version": 1,
-  "policy_version": "0.2.15",
-  "generated_at": "2026-12-04",
-  "catalog_ref": "data-model-catalog-v0.5.20",
+  "policy_version": "0.2.16",
+  "generated_at": "2026-12-21",
+  "catalog_ref": "data-model-catalog-v0.5.21",
   "doctrine": [
     "Task-shaped operating points, not cheap/default/max ladders",
     "Enumerate and explain; no silent auto-routing",
@@ -115,7 +115,7 @@
       ],
       "known_gaps": [
         "Re-checked 2026-10-07 against same-snapshot AA rows (grade B): GPT-6.1 Sol medium scores 62.6% on AutomationBench at $0.196 per task, against Opus 5.5 medium 61.2% at $0.638 and Sonnet 5.5 medium 54.9% at $0.262. Opus leads on GDPval-AA (1586 vs 1433) at about three times the cost.",
-        "No bounded code-navigation benchmark exists; AA's agentic evals are the closest proxy. Fall back to Opus 5.5 medium by explicit flags if scouts return wrong locations.",
+        "No bounded code-navigation benchmark exists; AA's agentic evals are the closest proxy. Fall back to Opus 5.6 medium by explicit flags if scouts return wrong locations.",
         "Moved claude-opus-5-5/medium -> codex/gpt-6.1-sol/medium on 2026-09-30 (v0.1.16).",
         "Moved codex/gpt-6.1-sol/medium -> codex/gpt-6.2-sol/medium on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
       ],
@@ -123,15 +123,14 @@
       "candidates": [
         {
           "provider": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium",
           "basis": "unvalidated",
           "evidence_refs": [
-            "catalog://performance/anthropic-opus5-5-digitized-2026-09",
-            "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29"
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
           ],
           "known_gaps": [
-            "Mixed boards: AutomationBench 61.2 vs 62.6, GDPval-AA higher"
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement."
           ]
         },
         {
@@ -294,7 +293,7 @@
       "constraint_family": "balanced",
       "expands_to": {
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "medium",
         "mode": "standard"
       },
@@ -304,16 +303,11 @@
         "expected_strength": "default_coding_agent_work",
         "evidence_confidence": "medium",
         "frontier_status": "likely_efficient",
-        "basis": "expert_prior_plus_harness_smoke"
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
-        "catalog://performance/artificial-analysis-full-roster-2026-09-22",
-        "catalog://performance/terminal-bench-4-vals-opus-5-5-2026-09",
-        "catalog://performance/vals-ai-full-roster-2026-09-22",
-        "catalog://performance/anthropic-opus5-5-digitized-2026-09",
-        "catalog://pricing/anthropic-api-2026-07",
-        "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
-        "catalog://performance/vals-ai-terminal-bench-4-2026-10-06"
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
+        "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
         "Normal implementation with tests or review path",
@@ -332,9 +326,8 @@
         "recover.report"
       ],
       "known_gaps": [
-        "Re-checked 2026-10-07: Opus 5.5 leads GPT-6.1 Sol on the independent coding boards: Vals Terminal-Bench 4.0 65.2% vs 55.1%, AA Terminal-Bench 4.0 at medium 52.5% vs 48.0%, AA SciCode at medium 59.3% vs 53.2%. Sonnet 5.5 medium (AA Terminal-Bench 4.0 29.8%) and Haiku 5.5 medium (15.2%) do not clear the bar. Moving this op to Codex would also break review.audit's different-vendor rule.",
-        "Independent boards mostly test at max effort; the medium-effort choice rests on Anthropic's own effort curves (grade C), where Opus 5.5 medium beats GPT-6 Astra medium on Terminal-Bench 4.0 (57.6% at $2.94 vs 53.9% at $6.15).",
-        "Derived with scripts/recommend_ops.py against op-requirements.json (DRAFT); rerun on each catalog release."
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement.",
+        "Keep implementation separate from the audit route for independent review."
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -350,7 +343,7 @@
             "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker: Vals TB4 55.1 vs 65.2",
+            "Weaker: Vals TB4 55.1 vs 65.2 (GPT-6.1 Sol against Opus 5.5)",
             "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
@@ -514,7 +507,7 @@
       "constraint_family": "accuracy-first",
       "expands_to": {
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high",
         "mode": "standard"
       },
@@ -523,16 +516,12 @@
         "quota_basis": "high",
         "expected_strength": "high_ceiling_coding",
         "evidence_confidence": "medium",
-        "frontier_status": "likely_efficient_when_failure_is_expensive"
+        "frontier_status": "likely_efficient",
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
-        "catalog://performance/anthropic-opus5-5-digitized-2026-09",
-        "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
-        "catalog://performance/terminal-bench-4-vals-opus-5-5-2026-09",
-        "catalog://performance/anthropic-opus-5-5-system-card-2026-09",
-        "catalog://pricing/anthropic-api-2026-07",
-        "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
-        "catalog://performance/vals-ai-terminal-bench-4-2026-10-06"
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
+        "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
         "Hard implementation where rework is costly",
@@ -549,10 +538,8 @@
         "implement.standard"
       ],
       "known_gaps": [
-        "Re-checked 2026-10-07: at high effort Opus 5.5 still leads the AA Intelligence Index (53.6, against GPT-6 Astra 50.9 and GPT-6.1 Sol 50.2), and it leads Vals Terminal-Bench 4.0 (65.2%).",
-        "Vendor harnesses not cross-vendor comparable; independent support is vals.ai Terminal-Bench 4.0 (grade C: Opus 5.5 61.6% vs GPT-6 Astra 57.1%) and AA Intelligence Index v4.3.2 (grade B: 57.6 vs 52.7 at max)",
-        "Moves load from the Codex pool to the Claude pool; check clawmeter headroom before bulk use",
-        "Effort 'high' chosen from vendor curves: Terminal-Bench 4.0 high 64.2% at $3.88/task vs xhigh 66.4% at $7.35/task"
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
+        "Moves load from the Codex pool to the Claude pool; check clawmeter headroom before bulk use"
       ],
       "override_policy": "explicit_flags_win",
       "candidates": [
@@ -568,7 +555,7 @@
             "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker on the aggregate index (50.2 vs 53.6)",
+            "Weaker on the aggregate index: 50.2 vs 53.6 (GPT-6.1 Sol against Opus 5.5)",
             "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
@@ -629,7 +616,7 @@
       ],
       "known_gaps": [
         "Re-checked 2026-10-07: at high effort, the op's setting, GPT-6.1 Sol ties GPT-6 Astra on the independent boards that report high: AA Intelligence Index 50.2 vs 50.9 ($0.32 vs $1.73 per task) and ARC-AGI-2 91.7% vs 92.1% ($0.135 vs $0.668 per task). At max, Astra leads by 1 to 4 points on AA's per-eval rows and the Vals Index (63.1% vs 61.2%), and the two tie on tbench.ai Terminal-Bench 4.0 (58.2%). Vals Terminal-Bench 4.0, which does not state effort, has Astra at 59.6% and GPT-6.1 Sol at 55.1%. Under the pack's cost model ($100 per missed defect, no detection), the 0.4-point ARC-AGI-2 gap at high is worth $0.40 per task, which is less than Astra's $0.53 extra cost per task. GPT-6.1 Sol high is therefore the strongest evidenced different-vendor arm for its cost. Astra stays available by explicit flag.",
-        "Different vendor from the Claude makers (implement.standard, implement.accuracy-first). Opus 5.5 scores higher on coding boards but would check its own vendor's work.",
+        "Different vendor from the Claude makers (implement.standard, implement.accuracy-first). Opus 5.6 scores higher on coding boards but would check its own vendor's work.",
         "No independent benchmark measures audit recall; a seeded-defect local eval would decide between the tied models.",
         "GPT-6 Luna is not a candidate: it scores 13.6% to 16.4% on independent Terminal-Bench 4.0 runs.",
         "Moved codex/gpt-6.1-sol/high -> codex/gpt-6.2-sol/high on 2026-11-30 (v0.2.13) under the tier rule (newest GA Sol); same API price and Codex credit rate. The evidence above is for GPT-6.1 Sol. Same-snapshot boards read 2026-11-30: ARC-AGI-2 GPT-6.2 Sol is lower than GPT-6.1 Sol at every effort (medium 82.9% vs 86.7%, high 85.8% vs 91.7%, max 85.8% vs 94.2%, at about equal cost per task); ARC-AGI-3 is higher (high 31.1% vs 26.7%); official Terminal-Bench 4.1 at max, the only effort listed, is a tie (61.5% \u00b1 2.8 at $349 vs 60.9% \u00b1 3.0 at $634 for the full run). No Artificial Analysis or Vals reading was stored. See arcprize-leaderboard-2026-11-30 and tbench-ai-official-2026-11-30. The board flags the GPT-6.2 Sol medium and max ARC rows as partial coverage (scores may be understated). Terminal-Bench is version 4.1 on the board now; do not compare it with the 4.0 readings above."
@@ -638,16 +625,15 @@
       "candidates": [
         {
           "provider": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "high",
           "basis": "unvalidated",
           "evidence_refs": [
-            "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
-            "catalog://performance/arcprize-leaderboard-2026-10-07"
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
           ],
           "known_gaps": [
-            "Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2)",
-            "No audit-quality board"
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
+            "No audit-quality measurement for this candidate."
           ]
         },
         {
@@ -680,7 +666,7 @@
       "constraint_family": "accuracy-first",
       "expands_to": {
         "provider": "claude",
-        "model": "claude-opus-5-5",
+        "model": "claude-opus-5-6",
         "effort": "high",
         "mode": "standard"
       },
@@ -689,16 +675,12 @@
         "quota_basis": "medium_high",
         "expected_strength": "long_horizon_design_and_synthesis",
         "evidence_confidence": "medium",
-        "frontier_status": "likely_efficient"
+        "frontier_status": "likely_efficient",
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
-        "catalog://performance/anthropic-opus5-5-digitized-2026-09",
-        "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
-        "catalog://performance/terminal-bench-4-vals-opus-5-5-2026-09",
-        "catalog://performance/anthropic-opus-5-5-system-card-2026-09",
-        "catalog://pricing/anthropic-api-2026-07",
-        "catalog://performance/artificial-analysis-claude-haiku-5-5-2026-10-07",
-        "catalog://performance/arcprize-leaderboard-2026-10-07"
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
+        "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
         "Design / architecture advice",
@@ -714,8 +696,7 @@
         "docs.lookup"
       ],
       "known_gaps": [
-        "Re-checked 2026-10-07: at high effort Opus 5.5 leads the AA Intelligence Index (53.6, against 50.9 for GPT-6 Astra and 50.2 for GPT-6.1 Sol) and ARC-AGI-2 (93.3%, against 92.1% and 91.7%).",
-        "No benchmark measures design/synthesis advice directly; choice rests on Opus 5.5 dominating Sonnet 5, Opus 5 and Fable 5.1 on AA Intelligence Index v4.3.2 (grade B) and agentic-coding curves (vendor, grade C)",
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
         "Claude-family advisor reviewing Claude-family implementers is not a cross-model check; escalate to review.audit for independence"
       ],
       "override_policy": "explicit_flags_win",
@@ -732,7 +713,7 @@
             "catalog://performance/tbench-ai-official-2026-11-30"
           ],
           "known_gaps": [
-            "Weaker on the aggregate index (50.2 vs 53.6)",
+            "Weaker on the aggregate index: 50.2 vs 53.6 (GPT-6.1 Sol against Opus 5.5)",
             "Moved from gpt-6.1-sol on 2026-11-30 (v0.2.13). The readings cited are for GPT-6.1 Sol; GPT-6.2 Sol is lower on ARC-AGI-2 at the same effort and tied on Terminal-Bench 4.1 at max (2026-11-30)."
           ]
         },
@@ -802,15 +783,14 @@
       "candidates": [
         {
           "provider": "claude",
-          "model": "claude-opus-5-5",
+          "model": "claude-opus-5-6",
           "effort": "medium",
           "basis": "unvalidated",
           "evidence_refs": [
-            "catalog://performance/openai-gpt-6-1-sol-launch-2026-09",
-            "catalog://performance/anthropic-opus5-5-digitized-2026-09"
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
           ],
           "known_gaps": [
-            "Mixed and borderline: AutomationBench 61.2 vs 62.6"
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement."
           ]
         },
         {

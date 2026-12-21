@@ -10,14 +10,14 @@ contaminate pricing or benchmark evidence.
 
 | | |
 |---|---|
-| **This version** | [data-model-choice-policy-v0.2.15](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.15) — unreleased; published by CI after merge to main |
+| **This version** | [data-model-choice-policy-v0.2.16](https://github.com/tnunamak/minnows/releases/tag/data-model-choice-policy-v0.2.16) — unreleased; published by CI after merge to main |
 | **Latest** | [releases](https://github.com/tnunamak/minnows/releases?q=data-model-choice-policy&expanded=true) |
 | **Facts catalog** | [model-catalog](../model-catalog/) — pin is `catalog_ref` in the policy file |
 
 ```bash
 ./scripts/fetch-data-pack.sh model-choice-policy
 # or
-TAG=data-model-choice-policy-v0.2.15
+TAG=data-model-choice-policy-v0.2.16
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
@@ -139,17 +139,24 @@ not silently route by model name.
 | `fanout.explore` | codex / gpt-6.2-sol / medium |
 | `fanout.dollar-tight` | codex / gpt-6-luna / medium |
 | `docs.lookup` | claude / haiku-5-5 / medium |
-| `implement.standard` | claude / opus-5-5 / medium |
+| `implement.standard` | claude / opus-5-6 / medium |
 | `implement.quota-tight` | claude / sonnet-5-5 / medium |
 | `implement.oracle-bounded` | codex / gpt-6-luna / high |
-| `implement.accuracy-first` | claude / opus-5-5 / high |
+| `implement.accuracy-first` | claude / opus-5-6 / high |
 | `review.audit` | codex / gpt-6.2-sol / high |
 | `review.rule-check` | validated typed destination when configured; fallback claude / haiku-5-5 / medium |
-| `advisor.deep` | claude / opus-5-5 / high |
+| `advisor.deep` | claude / opus-5-6 / high |
 | `ui.computer-use` | codex / gpt-6.2-sol / medium |
 | `grok.explore-only` | grok / grok-4.7 / medium |
 
 ## Changelog
+
+### v0.2.16 — 2026-12-21
+
+- Move `implement.standard` (medium), `implement.accuracy-first` (high) and `advisor.deep` (high) from claude/opus-5-5 to **claude/opus-5-6**, and swap the Opus 5.5 candidate arms in `fanout.explore`, `review.audit` and `ui.computer-use` for Opus 5.6. Efforts are unchanged. This applies the owner's tier rule (`ai/AGENTS.md` rule 1): the newest GA model in the Opus tier.
+- The API price is the same as Opus 5.5. Same-day Artificial Analysis readings (Intelligence Index v5.1) put Opus 5.6 ahead at both efforts used here: medium 58.9 vs 44.7, high 61.2 vs 47.6. That is one board on release day, with no local task measurement. The older Opus 5.5 readings were removed from these ops instead of carried over.
+- Opus 5.5 is not retired and stays selectable by explicit flag.
+- Catalog pin: **v0.5.21**, which adds Opus 5.6.
 
 ### v0.2.15 — 2026-12-04
 

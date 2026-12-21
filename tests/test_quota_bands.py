@@ -240,7 +240,7 @@ def test_avoid_directive_still_wins_over_headroom(world):
 
 def test_independence_still_wins_over_headroom(world):
     world.set_claude(50, 'claude-alt')
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6')
     assert pick(out)[0] == 'codex', 'vendor independence removes every Claude pair'
     assert 'quota_substitution_unavailable' in codes(out)
 
@@ -492,7 +492,7 @@ def test_choice_does_not_bypass_avoid_or_independence(world):
     world.add_directive('avoid-claude-choice', 'avoid', 'provider=claude', until='2026-10-12T00:00:00Z')
     out = route(world, *receipt_flags())
     assert out['target'] is None and out['routing']['chosen'] is None
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5', *receipt_flags())
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6', *receipt_flags())
     assert out['target'] is None
 
 

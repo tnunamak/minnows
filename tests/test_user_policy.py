@@ -71,7 +71,7 @@ def test_the_default_path_is_read_when_no_flag_is_given(world):
 def test_an_overlay_enables_substitution_and_records_provenance(world):
     path = write(world, OVERLAY)
     out = world.route('review.audit', '--user-policy', path)
-    assert pick(out) == ('claudeAgent', 'claude-opus-5-5') and block(out)['substituted'] is True
+    assert pick(out) == ('claudeAgent', 'claude-opus-5-6') and block(out)['substituted'] is True
     assert block(out)['thresholds'] == THRESHOLDS and block(out)['authorized_by'] == f'user policy overlay {path}'
     assert out['routing']['user_policy'] == {'path': str(path), 'resolved_path': str(path), 'keys': ['quota_substitution'],
                                              'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}

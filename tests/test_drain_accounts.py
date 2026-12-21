@@ -135,7 +135,7 @@ def test_an_avoid_directive_still_removes_the_drained_account(world):
 
 def test_independence_still_removes_the_drained_account(world):
     drained(world, {'claude-alt': ENTRY})
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6')
     assert pick(out)[0] == 'codex', 'vendor independence removes every Claude pair'
 
 

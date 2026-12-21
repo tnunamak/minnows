@@ -21,10 +21,10 @@ FIX = REPO / 'tests/fixtures/route-live-20261011'
 NOW = '2026-10-11T00:25:00Z'
 THRESHOLDS = {'activate_projected_pct': 97, 'release_projected_pct': 85}
 TOOL = REPO / 'tools/model-policy-ops/model-policy-ops'
-AFFECTED = [('review.audit', 'claude-opus-5-5', 'high', ()),
-            ('fanout.explore', 'claude-opus-5-5', 'medium', ()),
+AFFECTED = [('review.audit', 'claude-opus-5-6', 'high', ()),
+            ('fanout.explore', 'claude-opus-5-6', 'medium', ()),
             ('implement.oracle-bounded', 'claude-sonnet-5-5', 'medium', ('--proof-class', 'oracle')),
-            ('ui.computer-use', 'claude-opus-5-5', 'medium', ())]
+            ('ui.computer-use', 'claude-opus-5-6', 'medium', ())]
 CLAUDE = {'claudeAgent': 'default', 'claude-work': 'work', 'claude-alt': 'alt'}
 
 
@@ -101,7 +101,7 @@ def test_each_account_has_its_own_state(world):
     out = world.route('review.audit')
     assert active(out) == {'claude-alt': 'activated', 'codex': 'activated'}
     assert set(world.stored()) == {'claude-alt', 'codex'}
-    assert pick(out) == ('claudeAgent', 'claude-opus-5-5')
+    assert pick(out) == ('claudeAgent', 'claude-opus-5-6')
 
 
 # ---- state file ------------------------------------------------------------------------------------------------------
@@ -288,7 +288,7 @@ def test_unavailable_when_every_claude_account_is_constrained_too(world):
 def test_one_unconstrained_claude_account_is_enough(world):
     world.set_claude(98, 'claudeAgent', 'claude-alt')
     out = world.route('review.audit')
-    assert pick(out) == ('claude-work', 'claude-opus-5-5') and block(out)['to']['projected_pct'] == 87.01
+    assert pick(out) == ('claude-work', 'claude-opus-5-6') and block(out)['to']['projected_pct'] == 87.01
 
 
 def test_candidate_order_comes_before_account_preference(world):
@@ -296,7 +296,7 @@ def test_candidate_order_comes_before_account_preference(world):
     world.accounts['accounts']['claude-work']['substitution_rank'] = 0
     world.accounts['accounts']['claudeAgent']['substitution_rank'] = 5
     out = world.route('review.audit')
-    assert pick(out) == ('claude-work', 'claude-opus-5-5')
+    assert pick(out) == ('claude-work', 'claude-opus-5-6')
 
 
 # ---- account preference and the hard filters ---------------------------------------------------------------------------
@@ -305,19 +305,19 @@ def test_substitution_rank_orders_accounts_lower_first(world):
     ranks = {'claudeAgent': 2, 'claude-alt': 1, 'claude-work': 0}
     for instance, rank in ranks.items():
         world.accounts['accounts'][instance]['substitution_rank'] = rank
-    assert pick(world.route('review.audit')) == ('claude-work', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-work', 'claude-opus-5-6')
     world.accounts['accounts']['claude-work']['substitution_rank'] = 9
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6')
 
 
 def test_without_a_rank_the_lowest_projection_wins_then_the_instance_id(world):
     for entry in world.accounts['accounts'].values():
         entry.pop('substitution_rank', None)
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6')
     world.set_claude(50)
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5'), 'equal projections: instance ID'
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6'), 'equal projections: instance ID'
     world.accounts['accounts']['claude-work']['substitution_rank'] = 0
-    assert pick(world.route('review.audit')) == ('claude-work', 'claude-opus-5-5'), 'a ranked account comes before an unranked one'
+    assert pick(world.route('review.audit')) == ('claude-work', 'claude-opus-5-6'), 'a ranked account comes before an unranked one'
 
 
 def test_bad_substitution_rank_fails_closed(world):
@@ -328,7 +328,7 @@ def test_bad_substitution_rank_fails_closed(world):
 
 def test_billing_filter_still_applies(world):
     world.accounts['accounts']['claudeAgent']['billing'] = 'metered'
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6')
     for instance in CLAUDE:
         world.accounts['accounts'][instance]['billing'] = 'metered'
     out = world.route('review.audit')
@@ -337,7 +337,7 @@ def test_billing_filter_still_applies(world):
 
 def test_avoid_directive_still_applies(world):
     world.add_directive('no-rank-zero', 'avoid', 'account=claudeAgent', until='2026-10-12T00:00:00Z', recorded_at='2026-10-11T00:00:00+00:00')
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6')
     world.add_directive('no-claude', 'avoid', 'provider=claude', until='2026-10-12T00:00:00Z', recorded_at='2026-10-11T00:00:00+00:00')
     out = world.route('review.audit')
     assert pick(out)[0] == 'codex' and 'quota_substitution_unavailable' in codes(out)
@@ -346,19 +346,19 @@ def test_avoid_directive_still_applies(world):
 def test_exhausted_account_is_not_a_target(world):
     source = next(s for s in world.quota['providers']['claude']['sources'] if s['source']['id'] == 'default')
     next(w for w in source['usage']['windows'] if w['name'] == '7d All')['utilization'] = 100
-    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-5')
+    assert pick(world.route('review.audit')) == ('claude-alt', 'claude-opus-5-6')
 
 
 def test_independence_still_applies(world):
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6')
     assert pick(out)[0] == 'codex', 'vendor independence removes every Claude pair, so there is no substitute'
     assert 'quota_substitution_unavailable' in codes(out)
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5', '--independence', 'model')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6', '--independence', 'model')
     assert pick(out) == ('claudeAgent', 'claude-sonnet-5-5'), 'model independence removes opus only'
     assert out['routing']['chosen']['selection_basis'] == 'quota_substitution_exception'
     assert 'independence_requested_only' in codes(out) and 'quota_substitution_unavailable' not in codes(out)
     out = world.route('review.audit', '--maker-model', 'claude:claude-sonnet-5-5', '--independence', 'family')
-    assert pick(out) == ('claudeAgent', 'claude-opus-5-5'), 'family independence removes the maker\'s line (sonnet) and keeps opus'
+    assert pick(out) == ('claudeAgent', 'claude-opus-5-6'), 'family independence removes the maker\'s line (sonnet) and keeps opus'
     assert out['routing']['chosen']['selection_basis'] == 'quota_substitution_exception'
 
 
@@ -370,7 +370,7 @@ def test_unknown_account_is_not_a_target_even_when_it_would_rank_first(world):
     source = next(s for s in world.quota['providers']['claude']['sources'] if s['source']['id'] == 'alt')
     next(w for w in source['usage']['windows'] if w['name'] == '7d All')['resets_at'] = '2026-10-10T00:00:00Z'
     out = world.route('review.audit')
-    assert pick(out) == ('claudeAgent', 'claude-opus-5-5'), 'claude-alt is the lowest projection but its window expired'
+    assert pick(out) == ('claudeAgent', 'claude-opus-5-6'), 'claude-alt is the lowest projection but its window expired'
     assert 'claude-alt' in block(out)['unknown_accounts'] and 'claude-alt' not in block(out)['active_accounts']
 
 

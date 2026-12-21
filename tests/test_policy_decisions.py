@@ -244,7 +244,7 @@ def test_sql_readonly_actual_child_run_not_first_run(setup, tmp_path):
     prefix = 'orchestration_v2_projection_'
     db.execute(f'create table {prefix}runs (run_id text,provider_instance_id text,status text,payload_json text,requested_at text)')
     db.execute(f'create table {prefix}turn_items (turn_item_id text,thread_id text,run_id text,updated_at text,status text,type text,payload_json text)')
-    for run_id, provider, model in [('parent', 'parent-account', 'parent-model'), ('first', 'wrong', 'wrong'), ('actual', 'claude-one', 'claude-opus-5-5')]:
+    for run_id, provider, model in [('parent', 'parent-account', 'parent-model'), ('first', 'wrong', 'wrong'), ('actual', 'claude-one', 'claude-opus-5-6')]:
         db.execute(f'insert into {prefix}runs values (?,?,?,?,?)', (run_id, provider, 'completed', json.dumps({'modelSelection': {'model': model, 'options': {'effort': 'medium'}}}), '2026-10-08T00:00:00Z'))
     payload = {'startedAt': '2026-10-08T00:00:00Z', 'toolName': 'mcp__t3_code__delegate_task', 'input': {'clientRequestId': 'one', 'target': receipt['target'], 'task': 'SECRET PROMPT'}, 'output': {'structuredContent': {'childRunId': 'actual'}}}
     db.execute(f'insert into {prefix}turn_items values (?,?,?,?,?,?,?)', ('call', 'parent-thread', 'parent', '2026-10-08T00:00:00Z', 'completed', 'dynamic_tool', json.dumps(payload)))
@@ -383,7 +383,7 @@ def test_audit_provider_option_array(setup, tmp_path):
     _, receipt = record(setup)
     target = receipt['target'] | {'options': [{'id': 'effort', 'value': 'medium'}]}
     export = tmp_path / 'array.json'
-    export.write_text(json.dumps({'schema_version': 1, 'delegations': [{'call_id': 'array', 'thread_id': 'parent-thread', 'timestamp': '2026-10-08T00:00:00Z', 'input': {'clientRequestId': 'one', 'target': target}, 'output': {'childRunId': 'actual'}, 'child_provider': 'claude-one', 'child_requested_model': 'claude-opus-5-5', 'child_requested_options': {'effort': 'medium'}}]}))
+    export.write_text(json.dumps({'schema_version': 1, 'delegations': [{'call_id': 'array', 'thread_id': 'parent-thread', 'timestamp': '2026-10-08T00:00:00Z', 'input': {'clientRequestId': 'one', 'target': target}, 'output': {'childRunId': 'actual'}, 'child_provider': 'claude-one', 'child_requested_model': 'claude-opus-5-6', 'child_requested_options': {'effort': 'medium'}}]}))
     result, d = run('audit', '--export', export, '--receipts', setup[3])
     assert result.returncode == 0
     assert d['effort_explicitness']['count'] == 1
