@@ -2,6 +2,12 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.21 — 2026-12-21
+
+- Added Claude Opus 5.6 (`claude-opus-5-6`, tier `opus`, status `ga`, released 2026-12-21). API price is $4 input, $0.20 cache read, $5 cache write (5 minutes) and $20 output per M tokens, identical to Opus 5.5. Default effort is medium; adaptive thinking is always on.
+- No benchmark rows yet. Anthropic's launch claims are quoted in the source note only; third-party boards still need a read.
+- Claude Opus 5.5 stays `ga` as the previous generation.
+
 ## v0.5.20 — 2026-12-01
 
 - Gemini 4 Argon keeps its $2 / $0.10 / $10 introductory rate through 2026-11-30, then uses Google's published $4 / $0.20 / $20 standard rate from 2026-12-01. The resolver is checked on both dates.

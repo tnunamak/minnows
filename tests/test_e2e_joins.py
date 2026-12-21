@@ -119,7 +119,7 @@ def test_destination_route_submission_observation_and_audit_join(setup, world, t
 def test_mismatched_delegate_target_does_not_hide_observed_child_config(setup, world, tmp_path):
     world.route('implement.quota-tight', record='one')
     receipt = json.loads(world.receipts.read_text().splitlines()[0])
-    changed_model = 'gpt-6.1-sol' if receipt['target']['model'] != 'gpt-6.1-sol' else 'claude-opus-5-5'
+    changed_model = 'gpt-6.1-sol' if receipt['target']['model'] != 'gpt-6.1-sol' else 'claude-opus-5-6'
     changed_target = dict(receipt['target'], model=changed_model)
     export = write_export(tmp_path, receipt, target=changed_target)
     db = child_db(tmp_path, receipt, target=changed_target)

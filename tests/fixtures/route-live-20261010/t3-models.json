@@ -264,6 +264,53 @@
         ]
        }
       ],
+      "slug": "claude-opus-5-6"
+     },
+     {
+      "options": [
+       {
+        "id": "effort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": false,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": true,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultracode",
+          "isDefault": false,
+          "label": "Ultracode"
+         },
+         {
+          "id": "ultrathink",
+          "isDefault": false,
+          "label": "Ultrathink"
+         }
+        ]
+       }
+      ],
       "slug": "claude-opus-5-5"
      },
      {
@@ -447,6 +494,53 @@
     "enabled": true,
     "instanceId": "claude-api",
     "models": [
+     {
+      "options": [
+       {
+        "id": "effort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": false,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": true,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultracode",
+          "isDefault": false,
+          "label": "Ultracode"
+         },
+         {
+          "id": "ultrathink",
+          "isDefault": false,
+          "label": "Ultrathink"
+         }
+        ]
+       }
+      ],
+      "slug": "claude-opus-5-6"
+     },
      {
       "options": [
        {
@@ -720,6 +814,53 @@
         ]
        }
       ],
+      "slug": "claude-opus-5-6"
+     },
+     {
+      "options": [
+       {
+        "id": "effort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": false,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": true,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultracode",
+          "isDefault": false,
+          "label": "Ultracode"
+         },
+         {
+          "id": "ultrathink",
+          "isDefault": false,
+          "label": "Ultrathink"
+         }
+        ]
+       }
+      ],
       "slug": "claude-opus-5-5"
      },
      {
@@ -948,6 +1089,53 @@
         ]
        }
       ],
+      "slug": "claude-opus-5-6"
+     },
+     {
+      "options": [
+       {
+        "id": "effort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": false,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": true,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultracode",
+          "isDefault": false,
+          "label": "Ultracode"
+         },
+         {
+          "id": "ultrathink",
+          "isDefault": false,
+          "label": "Ultrathink"
+         }
+        ]
+       }
+      ],
       "slug": "claude-opus-5-5"
      },
      {
@@ -1131,6 +1319,53 @@
     "enabled": true,
     "instanceId": "claude-work",
     "models": [
+     {
+      "options": [
+       {
+        "id": "effort",
+        "label": "Reasoning",
+        "type": "select",
+        "values": [
+         {
+          "id": "low",
+          "isDefault": false,
+          "label": "Low"
+         },
+         {
+          "id": "medium",
+          "isDefault": true,
+          "label": "Medium"
+         },
+         {
+          "id": "high",
+          "isDefault": false,
+          "label": "High"
+         },
+         {
+          "id": "xhigh",
+          "isDefault": false,
+          "label": "Extra High"
+         },
+         {
+          "id": "max",
+          "isDefault": false,
+          "label": "Max"
+         },
+         {
+          "id": "ultracode",
+          "isDefault": false,
+          "label": "Ultracode"
+         },
+         {
+          "id": "ultrathink",
+          "isDefault": false,
+          "label": "Ultrathink"
+         }
+        ]
+       }
+      ],
+      "slug": "claude-opus-5-6"
+     },
      {
       "options": [
        {

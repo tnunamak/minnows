@@ -57,7 +57,7 @@ no preferences. The **policy** is the pack data. Each op has an optional
 `candidates` list. Every candidate is an exact arm with eligibility data:
 
 ```json
-{"provider": "claude", "model": "claude-opus-5-5", "effort": "high",
+{"provider": "claude", "model": "claude-opus-5-6", "effort": "high",
  "basis": "primary | task_benchmark_prior | unvalidated",
  "evidence_refs": ["catalog://..."], "prior": {"board": "AA Terminal-Bench 4.0", "board_cited_for_op": true, "effort_matched": true,
            "harness_matched": false, "note": "48.0 vs 29.8 at medium (pack gap text, 2026-10-07)"},
@@ -516,15 +516,15 @@ has a harness match.
 |---|---|---|---|
 | implement.quota-tight (claude-sonnet-5-5 medium) | gpt-6.2-sol medium | unvalidated | Was `task_benchmark_prior` on GPT-6.1 Sol's AA TB4 reading at medium (48.0 vs 29.8); the prior does not transfer to GPT-6.2 Sol, which has no stored Artificial Analysis Terminal-Bench row |
 | fanout.dollar-tight (gpt-6-luna medium) | claude-sonnet-5-5 medium | task_benchmark_prior | AutomationBench at medium, 54.9 vs 40.5. This board is cited for fanout ops |
-| review.audit (gpt-6.2-sol high) | claude-opus-5-5 high | unvalidated | Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2). No audit-quality board |
+| review.audit (gpt-6.2-sol high) | claude-opus-5-6 high | unvalidated | No independent Opus 5.6 board read yet. No audit-quality board |
 | | claude-sonnet-5-5 high | unvalidated | No comparable evidence |
-| implement.standard (claude-opus-5-5 medium) | gpt-6.2-sol medium | unvalidated | Weaker (GPT-6.1 Sol reading): Vals TB4 55.1 vs 65.2 |
+| implement.standard (claude-opus-5-6 medium) | gpt-6.2-sol medium | unvalidated | Weaker (GPT-6.1 Sol against Opus 5.5): Vals TB4 55.1 vs 65.2 |
 | implement.oracle-bounded (gpt-6-luna high) | claude-sonnet-5-5 medium | unvalidated | No board at matched efforts. Requires `proof_class: oracle` |
-| fanout.explore (gpt-6.2-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed boards: AutomationBench 61.2 vs 62.6, GDPval-AA higher |
+| fanout.explore (gpt-6.2-sol medium) | claude-opus-5-6 medium | unvalidated | No independent Opus 5.6 board read yet |
 | | claude-sonnet-5-5 medium | unvalidated | Weaker: AutomationBench 54.9 vs 62.6 |
 | recover.report, docs.lookup (claude-haiku-5-5 medium) | claude-sonnet-5-5 medium | unvalidated | TB4 does not measure docs or recovery work (task transfer) |
-| advisor.deep, implement.accuracy-first (claude-opus-5-5 high) | gpt-6.2-sol high | unvalidated | Weaker on the aggregate index (GPT-6.1 Sol reading: 50.2 vs 53.6) |
-| ui.computer-use (gpt-6.2-sol medium) | claude-opus-5-5 medium | unvalidated | Mixed and borderline: AutomationBench 61.2 vs 62.6 |
+| advisor.deep, implement.accuracy-first (claude-opus-5-6 high) | gpt-6.2-sol high | unvalidated | Weaker on the aggregate index (GPT-6.1 Sol against Opus 5.5: 50.2 vs 53.6) |
+| ui.computer-use (gpt-6.2-sol medium) | claude-opus-5-6 medium | unvalidated | No independent Opus 5.6 board read yet |
 
 The `task_benchmark_prior` substitute (fanout.dollar-tight) costs more than its primary. It
 protects quality, not quota.

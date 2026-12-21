@@ -547,6 +547,25 @@
     },
     {
       "provider": "anthropic",
+      "model": "claude-opus-5-6",
+      "surface": "other",
+      "valid_efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "unsupported_behavior": "hard_fail",
+      "modes": [
+        {
+          "mode_id": "standard"
+        }
+      ],
+      "notes": "Default effort is medium and adaptive thinking is always on (Anthropic models overview, read 2026-12-21, source anthropic-models-overview-2026-12-21). The five effort levels are the ones the T3 model catalog offers for this model; that surface does not offer fast mode."
+    },
+    {
+      "provider": "anthropic",
       "model": "claude-sonnet-4-6",
       "surface": "api",
       "valid_efforts": [

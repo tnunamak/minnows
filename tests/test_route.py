@@ -661,17 +661,17 @@ def test_directive_prefer_is_a_rank_key_after_eligibility_and_never_defeats_a_fi
     assert entry(out, 'claude-alt', 0)['removed_by'] == 'quota_exhausted' and chosen(out)['instance'] == 'claude-work'
     world.add_directive('metered', 'prefer', 'account=claude-api')
     assert entry(world.route('implement.quota-tight'), 'claude-api', 0)['removed_by'] == 'billing_not_subscription'
-    world.add_directive('opus', 'prefer', 'model=claude-opus-5-5', 'op=review.audit')
+    world.add_directive('opus', 'prefer', 'model=claude-opus-5-6', 'op=review.audit')
     out = world.route('review.audit', '--maker-model', 'claude:claude-haiku-5-5', '--independence', 'model')
     assert chosen(out)['arm']['model'] == 'gpt-6.2-sol', 'prefer cannot lift an unvalidated candidate above an eligible primary'
 
 
 def test_directive_authorize_keeps_basis_unvalidated_and_labels_the_exception(world):
-    world.add_directive('auth', 'authorize', 'op=review.audit', 'model=claude-opus-5-5', source='owner')
+    world.add_directive('auth', 'authorize', 'op=review.audit', 'model=claude-opus-5-6', source='owner')
     world.add_directive('avoid-sol', 'avoid', 'model=gpt-6.2-sol')
     out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol')
     pick = chosen(out)
-    assert pick['arm']['model'] == 'claude-opus-5-5' and pick['basis'] == 'unvalidated'
+    assert pick['arm']['model'] == 'claude-opus-5-6' and pick['basis'] == 'unvalidated'
     assert pick['selection_basis'] == 'authorized_exception' and pick['evidence'] == 'unvalidated'
     assert pick['authorized_by'] == [{'id': 'auth', 'source': 'owner', 'until': '2026-10-11T00:00:00+00:00'}]
     assert 'unvalidated_candidate' not in codes(out)
@@ -774,7 +774,7 @@ def test_judgment_pace_not_on_track(world):
 
 def test_judgment_unvalidated_candidate_and_primary_without_judgment(world):
     out = world.route('implement.standard')
-    assert codes(out) == [] and chosen(out)['arm']['model'] == 'claude-opus-5-5'
+    assert codes(out) == [] and chosen(out)['arm']['model'] == 'claude-opus-5-6'
     world.add_directive('no-claude', 'avoid', 'provider=claude')
     out = world.route('implement.standard')
     assert chosen(out)['arm']['model'] == 'gpt-6.2-sol' and 'unvalidated_candidate' in codes(out)
@@ -841,7 +841,7 @@ def test_candidate_missing_from_catalog_falls_back_with_judgment_only_when_unval
         if provider['driver'] == 'codex':
             provider['models'] = [m for m in provider['models'] if m['slug'] != 'gpt-6.2-sol']
     out = world.route('review.audit')
-    assert chosen(out)['arm']['model'] == 'claude-opus-5-5' and 'unvalidated_candidate' in codes(out)
+    assert chosen(out)['arm']['model'] == 'claude-opus-5-6' and 'unvalidated_candidate' in codes(out)
     assert entry(out, 'codex', 0)['detail'] == {'state': 'unavailable_model'}
     for provider in world.catalog['data']['providers']:
         if provider['driver'] == 'codex':
@@ -866,7 +866,7 @@ def test_provenance_t3_run_config_when_the_child_run_matches_the_receipt_target(
     item, run = maker_item('maker1', out['target'], 'claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'})
     world.db_extra = {'items': [item], 'runs': [run]}
     assert world.route('review.audit', '--maker', 'maker1')['routing']['independence']['maker']['provenance'] == 't3_run_config'
-    item, run = maker_item('maker1', out['target'], 'claudeAgent', 'claude-opus-5-5', {'effort': 'medium'})
+    item, run = maker_item('maker1', out['target'], 'claudeAgent', 'claude-opus-5-6', {'effort': 'medium'})
     world.db_extra = {'items': [item], 'runs': [run]}
     maker = world.route('review.audit', '--maker', 'maker1')['routing']['independence']['maker']
     assert maker['provenance'] == 'unknown' and maker['issue'] == 'child_run_differs_from_receipt'
@@ -893,24 +893,24 @@ def test_independence_vendor_level_removes_the_makers_vendor(world):
 
 
 def test_independence_model_level_is_requested_only_within_one_vendor(world):
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5', '--independence', 'model')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6', '--independence', 'model')
     assert survivors(out, 'claude') == {'claude-sonnet-5-5'} and survivors(out, 'codex') == {'gpt-6.2-sol'}
     assert {t['detail']['why'] for t in out['routing']['trace'] if t['removed_by'] == 'independence'} == {'same_model'}
     assert chosen(out)['arm']['provider'] == 'codex', 'the eligible primary outranks the unvalidated Sonnet'
     assert 'independence_requested_only' not in codes(out)
     world.add_directive('no-codex', 'avoid', 'provider=codex')
-    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-5', '--independence', 'model')
+    out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5-6', '--independence', 'model')
     assert chosen(out)['arm']['model'] == 'claude-sonnet-5-5' and 'independence_requested_only' in codes(out)
 
 
 def test_independence_family_level_uses_the_model_catalog_family(world):
     out = world.route('review.audit', '--maker-model', 'claude:claude-haiku-5-5', '--independence', 'family')
     kept = [t for t in out['routing']['trace'] if t['removed_by'] is None and t['arm']['provider'] == 'claude']
-    assert {t['arm']['model'] for t in kept} == {'claude-opus-5-5', 'claude-sonnet-5-5'}
+    assert {t['arm']['model'] for t in kept} == {'claude-opus-5-6', 'claude-sonnet-5-5'}
     assert all(t['requested_only_independence'] for t in kept)
     out = world.route('review.audit', '--maker-model', 'claude:claude-opus-5', '--independence', 'family')
     same = {t['arm']['model'] for t in out['routing']['trace'] if t['removed_by'] == 'independence'}
-    assert same == {'claude-opus-5-5'}
+    assert same == {'claude-opus-5-6'}
 
 
 def test_independence_default_comes_from_the_pack_for_review_only(world):
@@ -1487,13 +1487,13 @@ def test_f6_directives_file_that_others_can_write_is_refused_everywhere(world):
 
 def test_f7_candidates_are_alternates_and_expands_to_is_always_the_primary(world):
     index = next(i for i, o in enumerate(world.policy['operating_points']) if o['id'] == 'implement.quota-tight')
-    world.policy['operating_points'][index]['expands_to']['model'] = 'claude-opus-5-5'
+    world.policy['operating_points'][index]['expands_to']['model'] = 'claude-opus-5-6'
     assert check(world, lambda p: None).returncode == 0, 'editing expands_to alone keeps the pack valid'
     out = world.route('implement.quota-tight')
     primary = [t for t in out['routing']['trace'] if t['candidate'] == 0]
-    assert {t['arm']['model'] for t in primary} == {'claude-opus-5-5'} and {t['basis'] for t in primary} == {'primary'}
+    assert {t['arm']['model'] for t in primary} == {'claude-opus-5-6'} and {t['basis'] for t in primary} == {'primary'}
     result, resolved = world.cli('resolve', 'implement.quota-tight', *world.args(), '--decision-id', 'legacy')
-    assert result.returncode == 0 and resolved['selection']['arm']['model'] == 'claude-opus-5-5'
+    assert result.returncode == 0 and resolved['selection']['arm']['model'] == 'claude-opus-5-6'
     result = check(world, lambda p: p['operating_points'][index]['candidates'].append({'provider': 'claude', 'model': 'm', 'effort': 'low', 'basis': 'primary'}))
     assert result.returncode == 1 and 'task_benchmark_prior or unvalidated' in result.stderr
 
@@ -1548,7 +1548,7 @@ def test_ac7_1_one_codex_forecast_changes_from_on_track_to_at_risk(world):
     assert dollar['routing']['judgment_required'] is False and codes(dollar) == []
     assert chosen(review)['arm']['model'] == 'gpt-6.2-sol' and chosen(review)['pace'] == 'at_risk'
     assert 'pace_not_on_track' in codes(review) and review['routing']['judgment_required'] is True
-    opus = [t for t in review['routing']['trace'] if t['arm']['model'] == 'claude-opus-5-5' and t['removed_by'] is None]
+    opus = [t for t in review['routing']['trace'] if t['arm']['model'] == 'claude-opus-5-6' and t['removed_by'] is None]
     assert opus and {t['basis'] for t in opus} == {'unvalidated'} and all(t['rank']['eligibility'] == 1 for t in opus)
 
 
@@ -1695,10 +1695,10 @@ def test_r1_two_child_runs_that_agree_keep_run_config_and_report_effort_apart(wo
 
 
 def test_r1_two_child_runs_on_one_vendor_filter_family_and_model_against_each(world):
-    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('claudeAgent', 'claude-opus-5-5', {'effort': 'medium'}))
+    two_runs(world, ('claudeAgent', 'claude-sonnet-5-5', {'effort': 'medium'}), ('claudeAgent', 'claude-opus-5-6', {'effort': 'medium'}))
     out = world.route('review.audit', '--maker', 'mk', '--independence', 'model')
     claude_models = {t['arm']['model'] for t in out['routing']['trace'] if t['arm']['provider'] == 'claude' and t['removed_by'] == 'independence'}
-    assert {'claude-sonnet-5-5', 'claude-opus-5-5'} <= claude_models
+    assert {'claude-sonnet-5-5', 'claude-opus-5-6'} <= claude_models
 
 
 def test_r1_two_child_runs_always_raise_the_maker_unknown_reason_when_a_target_survives(world):
@@ -1721,7 +1721,7 @@ def test_r3_an_override_to_a_pair_that_cannot_run_has_no_target_and_needs_judgme
 
 
 def test_r3_a_provider_switch_with_no_account_has_no_target_and_needs_judgment(world):
-    out = world.route('review.audit', '--override', 'provider=claude', '--override', 'model=claude-opus-5-5', '--reason', 'x')
+    out = world.route('review.audit', '--override', 'provider=claude', '--override', 'model=claude-opus-5-6', '--reason', 'x')
     assert out['target'] is None and 'final_target_null' in codes(out) and out['routing']['judgment_required'] is True
 
 
@@ -1745,7 +1745,7 @@ def test_r4_judgment_follows_the_final_pair_and_the_routed_reasons_stay_visible(
 
 
 def test_r4_an_override_to_an_unvalidated_arm_raises_the_final_unvalidated_reason(world):
-    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--override', 'model=claude-opus-5-5', '--override', 'provider=claude',
+    out = world.route('review.audit', '--maker-model', 'codex:gpt-6.2-sol', '--override', 'model=claude-opus-5-6', '--override', 'provider=claude',
                       '--override', 'account=claude-work', '--reason', 'x')
     assert 'final' in tagged(out, 'unvalidated_candidate') and out['routing']['judgment_required'] is True
 

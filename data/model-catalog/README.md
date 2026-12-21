@@ -135,69 +135,65 @@ Public benchmarks measure other people's tasks, so use them to narrow the choice
 | Task | Model | low | medium | high | xhigh | max |
 |---|---|---|---|---|---|---|
 | Coding | Claude Haiku 5.5 | ● | ◐ low (4 of 5) | ◐ Claude Sonnet 5.5 medium (2 of 6) | ◐ Claude Sonnet 5.5 medium (2 of 6) | ◐ Claude Sonnet 5.5 high (2 of 6) |
-| Coding | Claude Sonnet 5.5 | ◐ Claude Haiku 5.5 xhigh (4 of 6) | ◐ Claude Haiku 5.5 xhigh (4 of 6) | ◐ medium (2 of 11) | ◐ Claude Opus 5.5 high (3 of 5) | ◐ Claude Opus 5.5 max (4 of 14) |
-| Coding | Claude Opus 5.5 | ◐ Claude Sonnet 5.5 xhigh (2 of 7) | ◐ low (2 of 10) | ◐ medium (3 of 9) | ◐ high (6 of 8) | ◐ xhigh (6 of 8) |
-| Coding | Claude Fable 5.1 | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 high (6 of 6) |
+| Coding | Claude Sonnet 5.5 | ◐ Claude Haiku 5.5 xhigh (4 of 6) | ◐ Claude Haiku 5.5 xhigh (4 of 6) | ◐ medium (2 of 11) | ◐ Claude Haiku 5.5 max (2 of 6) | ◐ xhigh (2 of 11) |
+| Coding | Claude Opus 5.6 | · | · | · | · | · |
+| Coding | Claude Fable 5.1 | ✕ Claude Sonnet 5.5 xhigh (2 of 2) | ✕ Claude Sonnet 5.5 high (2 of 2) | ✕ Claude Sonnet 5.5 xhigh (2 of 2) | ◐ high (6 of 8) | ◐ Claude Sonnet 5.5 max (7 of 9) |
 | Knowledge work | Claude Haiku 5.5 | ● | ● | ● | ● | ● |
 | Knowledge work | Claude Sonnet 5.5 | ✕ Claude Haiku 5.5 medium (1 of 1) | ✕ Claude Haiku 5.5 high (1 of 1) | ● | ● | ● |
-| Knowledge work | Claude Opus 5.5 | ● | ● | ● | ● | ● |
-| Knowledge work | Claude Fable 5.1 | ✕ Claude Opus 5.5 medium (1 of 1) | ✕ Claude Opus 5.5 medium (1 of 1) | ✕ Claude Opus 5.5 high (1 of 1) | ✕ Claude Opus 5.5 xhigh (1 of 1) | ✕ Claude Opus 5.5 xhigh (1 of 1) |
+| Knowledge work | Claude Opus 5.6 | · | · | · | · | · |
+| Knowledge work | Claude Fable 5.1 | ○ | ○ | ○ | ○ | ← xhigh (1 of 1) |
 | Agent workflows | Claude Haiku 5.5 | ● | ● | ◐ medium (2 of 9) | ◐ high (4 of 9) | ◐ xhigh (4 of 9) |
 | Agent workflows | Claude Sonnet 5.5 | ◐ Claude Haiku 5.5 xhigh (7 of 9) | ◐ Claude Haiku 5.5 xhigh (7 of 9) | ◐ Claude Haiku 5.5 max (3 of 9) | ◐ high (2 of 9) | ◐ xhigh (3 of 9) |
-| Agent workflows | Claude Opus 5.5 | ◐ Claude Sonnet 5.5 xhigh (4 of 8) | ◐ Claude Sonnet 5.5 high (6 of 8) | ◐ medium (1 of 6) | ◐ high (3 of 6) | ◐ Claude Sonnet 5.5 max (10 of 18) |
-| Agent workflows | Claude Fable 5.1 | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 medium (5 of 5) | ✕ Claude Opus 5.5 high (5 of 5) | ✕ Claude Opus 5.5 xhigh (5 of 5) | ✕ Claude Opus 5.5 xhigh (5 of 5) |
+| Agent workflows | Claude Opus 5.6 | · | · | · | · | · |
+| Agent workflows | Claude Fable 5.1 | ✕ Claude Sonnet 5.5 high (4 of 4) | ✕ Claude Sonnet 5.5 high (4 of 4) | ✕ Claude Sonnet 5.5 xhigh (4 of 4) | ✕ Claude Sonnet 5.5 xhigh (4 of 4) | ◐ Claude Sonnet 5.5 max (8 of 13) |
 
 ✕ *model effort (n of n)*: that cheaper setting scores as well on every benchmark they share. ← *effort*: the same, for a lower effort of this model. ◐ *(k of n)*: cheaper and as good on k of the n benchmarks they share. ○: not yet compared with other models.
 
 | Task | Benchmark | Source | Grade | Models compared |
 |---|---|---|---|---|
 | Coding | CursorBench 3.2.0 | [`performance/anthropic-fable-mythos-5-1-2026-09.json`](performance/anthropic-fable-mythos-5-1-2026-09.json) · vendor table | C | Claude Fable 5.1 |
-| Coding | CursorBench 4.0 | [`performance/anthropic-opus-5-5-system-card-2026-09.json`](performance/anthropic-opus-5-5-system-card-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
-| Coding | CursorBench 4.0 | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | CursorBench 4.0 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
-| Coding | FrontierCode v1.1 (Main) | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | FrontierCode v1.1 (Main) | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
+| Coding | CursorBench 4.0 | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Sonnet 5.5 |
+| Coding | CursorBench 4.0 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1 |
+| Coding | FrontierCode v1.1 (Main) | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Sonnet 5.5 |
+| Coding | FrontierCode v1.1 (Main) | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1 |
 | Coding | FrontierCode v1.1 (Main) | [`performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json`](performance/openai-gpt-6-sol-luna-launch-curves-2026-09.json) · vendor table | C | Claude Fable 5.1 |
-| Coding | SciCode | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | SciCode | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
+| Coding | SciCode | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | SciCode | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
 | Coding | Terminal-Bench 4.0 | [`performance/anthropic-fable-mythos-5-1-2026-09.json`](performance/anthropic-fable-mythos-5-1-2026-09.json) · vendor table | C | Claude Fable 5.1 |
 | Coding | Terminal-Bench 4.0 | [`performance/anthropic-haiku5-5-digitized-2026-10.json`](performance/anthropic-haiku5-5-digitized-2026-10.json) · vendor table | C | Claude Haiku 5.5, Claude Sonnet 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/terminal-bench-4-vals-opus-5-5-2026-09.json`](performance/terminal-bench-4-vals-opus-5-5-2026-09.json) · other | C | Claude Fable 5.1, Claude Opus 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/third-party-board-roster-refresh-2026-10-07.json`](performance/third-party-board-roster-refresh-2026-10-07.json) · third party board | B | Claude Fable 5.1, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Terminal-Bench 4.0 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Code Migration (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | IOI (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | ProgramBench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | SWE-bench Multimodal (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Coding | Vibe Code Bench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
+| Coding | Terminal-Bench 4.0 | [`performance/anthropic-sonnet5-5-digitized-2026-09.json`](performance/anthropic-sonnet5-5-digitized-2026-09.json) · vendor table | C | Claude Sonnet 5.5 |
+| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | Terminal-Bench 4.0 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | Terminal-Bench 4.0 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1 |
+| Coding | Terminal-Bench 4.0 | [`performance/third-party-board-roster-refresh-2026-10-07.json`](performance/third-party-board-roster-refresh-2026-10-07.json) · third party board | B | Claude Fable 5.1, Claude Sonnet 5.5 |
+| Coding | Terminal-Bench 4.0 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | Code Migration (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | IOI (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | ProgramBench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | SWE-bench Multimodal (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Coding | Vibe Code Bench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
 | Knowledge work | GDPval-AA v2.1 | [`performance/anthropic-haiku5-5-digitized-2026-10.json`](performance/anthropic-haiku5-5-digitized-2026-10.json) · vendor table | C | Claude Haiku 5.5, Claude Sonnet 5.5 |
-| Knowledge work | GDPval-AA v2.1 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
-| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | AutomationBench | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | AutomationBench | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | AutomationBench | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Opus 5.5 |
-| Agent workflows | BioMysteryBench | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | gdp.pdf | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | gdp.pdf | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Harvey Legal Agent Benchmark | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
+| Knowledge work | GDPval-AA v2.1 | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1 |
+| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | AA-Briefcase v1.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | AutomationBench | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | AutomationBench | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | BioMysteryBench | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | gdp.pdf | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | gdp.pdf | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json`](performance/artificial-analysis-claude-haiku-5-5-2026-10-07.json) · third party board | B | Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | GDPval-AA v2.1 | [`performance/artificial-analysis-gemini-4-argon-2026-10-13.json`](performance/artificial-analysis-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | Harvey Legal Agent Benchmark | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
 | Agent workflows | OSWorld 2.1 (partial score) | [`performance/anthropic-haiku5-5-digitized-2026-10.json`](performance/anthropic-haiku5-5-digitized-2026-10.json) · vendor table | C | Claude Haiku 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Terminal-Bench Science 0.1 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | CyberBench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | EMB (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Vals Finance Agent v2 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Legal Research Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Public Benefits Bench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | SRE Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Tax Agent Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Opus 5.5, Claude Sonnet 5.5 |
-| Agent workflows | Time Horizon Index: KSP (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Opus 5.5 |
-| Agent workflows | WANDR | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1, Claude Opus 5.5 |
+| Agent workflows | Terminal-Bench Science 0.1 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | CyberBench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | EMB (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | Vals Finance Agent v2 | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | Legal Research Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | Public Benefits Bench v1.1 (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | SRE Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | Tax Agent Bench (Vals AI) | [`performance/vals-ai-gemini-4-argon-2026-10-13.json`](performance/vals-ai-gemini-4-argon-2026-10-13.json) · third party board | B | Claude Fable 5.1, Claude Haiku 5.5, Claude Sonnet 5.5 |
+| Agent workflows | WANDR | [`performance/anthropic-opus5-5-digitized-2026-09.json`](performance/anthropic-opus5-5-digitized-2026-09.json) · vendor table | C | Claude Fable 5.1 |
 
 </details>
 
@@ -272,7 +268,7 @@ For independently run comparisons across many more models, including speed and l
 | | |
 |---|---|
 | **Latest release** | [data-model-catalog releases](https://github.com/tnunamak/minnows/releases?q=data-model-catalog&expanded=true) — open the newest, hit **Assets → Download** |
-| **This version** | [data-model-catalog-v0.5.20](https://github.com/tnunamak/minnows/releases/tag/data-model-catalog-v0.5.20) — published by CI on push to main |
+| **This version** | [data-model-catalog-v0.5.21](https://github.com/tnunamak/minnows/releases/tag/data-model-catalog-v0.5.21) — published by CI on push to main |
 | **All data packs** | [data/README.md](../README.md) |
 | **Machine index** | [data/index.json](../index.json) on `main` |
 | **Schemas** | [SCHEMA.md](SCHEMA.md) · [schemas/](schemas/) |
@@ -281,14 +277,14 @@ For independently run comparisons across many more models, including speed and l
 ### Full pack
 
 ```bash
-TAG=data-model-catalog-v0.5.20
+TAG=data-model-catalog-v0.5.21
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
 
 # or
 ./scripts/fetch-data-pack.sh model-catalog
-./scripts/fetch-data-pack.sh model-catalog v0.5.20
+./scripts/fetch-data-pack.sh model-catalog v0.5.21
 ```
 
 ### Local

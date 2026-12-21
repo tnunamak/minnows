@@ -2,7 +2,7 @@
   "$schema": "schemas/sources-v1.schema.json",
   "schema_version": 1,
   "id": "model-catalog-sources",
-  "retrieved_at": "2026-09-29",
+  "retrieved_at": "2026-12-21",
   "description": "Canonical provenance registry. Every pricing/performance/capabilities payload should reference these ids via source_ids[].",
   "sources": [
     {
@@ -5488,6 +5488,36 @@
       "retrieved_at": "2026-12-09",
       "kind": "vendor_docs",
       "notes": "Read 2026-12-09 (the page's .md rendering). Entry 'Aug 21 - Update - Model: gpt-5.6-sol': 'GPT-5.6 Sol now costs $4 per million input tokens and $20 per million output tokens, representing 20% lower input pricing and 33% lower output pricing. GPT-5.6 Sol's promotional pricing is available at least through November 21, 2026.' No later changelog entry announces the end of the promotion, a new end date, or a return to $5 / $30, so the changelog does not confirm when the price changed back."
+    },
+    {
+      "id": "anthropic-opus-5-6-2026-12-21",
+      "url": "https://www.anthropic.com/news/claude-opus-5-6",
+      "title": "Introducing Claude Opus 5.6",
+      "publisher": "Anthropic",
+      "published": "2026-12-21",
+      "retrieved_at": "2026-12-21",
+      "kind": "vendor_blog",
+      "notes": "Vendor claims, not independently measured and not stored as catalog scores. Opus 5.6 vs Opus 5.5: FrontierCode 2.0 57.6 vs 47.3 (medium effort 56 vs 31), Terminal-Bench 4.1 73.0 vs 69.2, Artificial Analysis Intelligence Index v5.1 65 vs 55 (medium 59 vs 45), AutomationBench 1.5 63.0 vs 27.0, Terminal-Bench-Science 79.3 vs 58.7, HealthBench Professional 76.7 vs 71.4. Read once; diff the page's tables in code before storing any of these as performance rows."
+    },
+    {
+      "id": "anthropic-models-overview-2026-12-21",
+      "url": "https://platform.claude.com/docs/en/about-claude/models/overview",
+      "title": "Models overview (Anthropic docs)",
+      "publisher": "Anthropic",
+      "published": null,
+      "retrieved_at": "2026-12-21",
+      "kind": "vendor_docs",
+      "notes": "claude-opus-5-6: 1M token context, 128K max output, default effort medium, adaptive thinking always on, knowledge cutoff October 2026, retirement not sooner than 2027-12-21. $4 input / $20 output per 1M tokens."
+    },
+    {
+      "id": "anthropic-pricing-2026-12-21",
+      "url": "https://platform.claude.com/docs/en/about-claude/pricing",
+      "title": "Pricing (Anthropic docs)",
+      "publisher": "Anthropic",
+      "published": null,
+      "retrieved_at": "2026-12-21",
+      "kind": "vendor_docs",
+      "notes": "Claude Opus 5.6 row (USD per 1M tokens): input 4, 5m cache write 5, 1h cache write 8, cache read 0.20 (0.05x base input), output 20; identical to Opus 5.5. Fast mode 8 / 40; for Opus 5.6 the page lists it on Claude Models on Google Cloud (Anthropic managed)."
     }
   ]
 }

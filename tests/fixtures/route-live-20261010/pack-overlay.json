@@ -67,7 +67,7 @@
   "review.audit": [
    {
     "provider": "claude",
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "effort": "high",
     "basis": "unvalidated",
     "evidence_refs": [
@@ -125,7 +125,7 @@
   "fanout.explore": [
    {
     "provider": "claude",
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "effort": "medium",
     "basis": "unvalidated",
     "evidence_refs": [
@@ -212,7 +212,7 @@
   "ui.computer-use": [
    {
     "provider": "claude",
-    "model": "claude-opus-5-5",
+    "model": "claude-opus-5-6",
     "effort": "medium",
     "basis": "unvalidated",
     "evidence_refs": [

@@ -88,9 +88,9 @@ def test_sensitive_work_never_goes_to_a_free_or_prepaid_arm(world, extra):
 
 
 def test_first_pass_review_takes_the_free_arm_and_the_prepaid_arm_otherwise(world):
-    public = route(world, *PUBLIC, '--maker-model', 'claude:claude-opus-5-5', op='review.first-pass', proof=JUDGED)
+    public = route(world, *PUBLIC, '--maker-model', 'claude:claude-opus-5-6', op='review.first-pass', proof=JUDGED)
     assert chosen_model(public) == DEEPSEEK_FREE
-    private = route(world, '--maker-model', 'claude:claude-opus-5-5', op='review.first-pass', proof=JUDGED)
+    private = route(world, '--maker-model', 'claude:claude-opus-5-6', op='review.first-pass', proof=JUDGED)
     assert chosen_model(private) == GEMINI
 
 
