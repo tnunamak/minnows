@@ -1,10 +1,12 @@
 name: Release
 
+# Pull requests run only the validate job, so a change that would block the release fails before it merges.
 concurrency:
-  group: minnows-release-main
+  group: minnows-release-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
   cancel-in-progress: false
 
 on:
+  pull_request:
   push:
     branches:
       - main
@@ -17,6 +19,8 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +62,7 @@ jobs:
 
   release:
     needs: validate
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -80,6 +85,7 @@ jobs:
 
   publish-pending-data-packs:
     needs: validate
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
