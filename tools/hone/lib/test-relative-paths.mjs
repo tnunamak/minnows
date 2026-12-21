@@ -20,9 +20,9 @@
 //
 // Run: node lib/test-relative-paths.mjs   Exit 0 iff every check passes.
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, sep } from 'node:path';
 import { execSync } from 'node:child_process';
 import { HONE_ROOT, buildContext } from './profile.mjs';
 import { runInventory } from './inventory.mjs';
@@ -323,7 +323,15 @@ const MARKUP_CANARY_FORMS = [
   // the same kinds of path as they appear in judge/maker markdown: the left boundary must not matter
   const canaryText = (root) => `see ${canaries(root).slice(0, 6).join(' and ')} for details; ${MARKUP_CANARY_FORMS.join(' ')}`;
 
-  /** every file under <root>/quality except .lane/.locks; returns problems. */
+  /** why a link must not be in quality/, or null: only a relative link to something inside quality/ is portable. */
+  const linkProblem = (q, p, target) => {
+    if (isAbsolute(target)) return 'absolute link target';
+    let real;
+    try { real = realpathSync(p); } catch { return 'link target does not resolve'; }
+    return real.startsWith(realpathSync(q) + sep) ? null : 'link leaves quality/';
+  };
+
+  /** every file and link target under <root>/quality except .lane/.locks; returns problems. */
   function census(label, root) {
     const q = join(root, 'quality');
     const problems = [];
@@ -332,8 +340,15 @@ const MARKUP_CANARY_FORMS = [
         if (dir === q && (e.name === '.lane' || e.name === '.locks')) continue;
         const p = join(dir, e.name);
         if (e.isDirectory()) { walk(p); continue; }
-        const text = readFileSync(p, 'utf8');
         const rel = p.slice(q.length + 1);
+        let text;
+        if (e.isSymbolicLink()) {
+          text = readlinkSync(p);
+          const problem = linkProblem(q, p, text); // what it points at is walked at its real path
+          if (problem) problems.push(`${label}:${rel}: ${problem}`);
+        } else {
+          text = readFileSync(p, 'utf8');
+        }
         for (const tok of scanTokens(text)) problems.push(`${label}:${rel}: ${tok}`);
         for (const c of canaries(root)) if (text.includes(c)) problems.push(`${label}:${rel}: canary ${c}`);
       }
@@ -346,6 +361,25 @@ const MARKUP_CANARY_FORMS = [
 
   const all = [];
 
+  // the census itself: links are read as links, and planted leaks are still caught
+  {
+    const root = track(mkdtempSync(join(tmpdir(), 'hone-relpaths-links-')));
+    const q = join(root, 'quality');
+    mkdirSync(join(q, 'generation'), { recursive: true });
+    writeFileSync(join(q, 'generation', 'ok.txt'), 'ordinary relative text');
+    symlinkSync('generation', join(q, 'current'));
+    ok('census: accepts a relative link to a directory inside quality/', census('links', root).length === 0);
+    writeFileSync(join(q, 'generation', 'planted.txt'), '/home/canary/x');
+    symlinkSync(join(q, 'generation'), join(q, 'absolute'));
+    symlinkSync('..', join(q, 'outside'));
+    symlinkSync('missing', join(q, 'dangling'));
+    const found = census('links', root);
+    const has = (s) => found.some((f) => f.includes(s));
+    ok('census: catches an absolute path planted in a file, once', has('generation/planted.txt:') && !has('current/planted.txt:'));
+    ok('census: catches an absolute link target', has('absolute: absolute link target'));
+    ok('census: catches a link that leaves quality/', has('outside: link leaves quality/'));
+    ok('census: catches a link to nothing', has('dangling: link target does not resolve'));
+  }
   // S1: emit -> gate(--revision-note) -> land(PASS, reasoning)
   {
     const root = track(laneT.fixtureRepo());
