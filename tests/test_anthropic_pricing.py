@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parents[1]
 class PricingMatchTest(unittest.TestCase):
     def test_specific_models_and_family_fallback(self):
         doc = json.loads((ROOT / 'data/model-catalog/pricing/anthropic-api-2026-07.json').read_text())
-        for identifier, expected in [('claude-fable-5-1', 'claude-fable-5-1'), ('claude-mythos-5-1', 'claude-mythos-5-1'), ('claude-fable-5', 'claude-fable-5'), ('claude-mythos-5', 'claude-mythos-5'), ('claude-fable-unknown', 'claude-fable-5')]:
+        for identifier, expected in [('claude-fable-5-1', 'claude-fable-5-1'), ('claude-mythos-5-1', 'claude-mythos-5-1'), ('claude-fable-5', 'claude-fable-5'), ('claude-mythos-5', 'claude-mythos-5'), ('claude-fable-unknown', 'claude-fable-5'),
+                                     ('claude-opus-5-6', 'claude-opus-5-6'), ('claude-opus-5.6', 'claude-opus-5-6'), ('claude opus 5.6', 'claude-opus-5-6'),
+                                     ('claude-opus-5-5', 'claude-opus-5-5'), ('claude-opus-5.5', 'claude-opus-5-5'), ('claude-opus-5', 'claude-opus-5')]:
             with self.subTest(identifier=identifier):
                 # The pricing contract is ordered, first-substring matching.
                 actual = next(rule["model"] for rule in doc["match"]
