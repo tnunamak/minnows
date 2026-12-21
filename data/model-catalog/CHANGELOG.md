@@ -5,7 +5,8 @@ Newest first. The README links here; this file is the single record.
 ## v0.5.21 — 2026-12-21
 
 - Added Claude Opus 5.6 (`claude-opus-5-6`, tier `opus`, status `ga`, released 2026-12-21). API price is $4 input, $0.20 cache read, $5 cache write (5 minutes) and $20 output per M tokens, identical to Opus 5.5. Default effort is medium; adaptive thinking is always on.
-- No benchmark rows yet. Anthropic's launch claims are quoted in the source note only; third-party boards still need a read.
+- Added a 2026-12-21 Artificial Analysis reading (Intelligence Index v5.1 and Terminal-Bench 4.1, five efforts each) for Opus 5.6, Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol and GPT-6 Luna. It replaces the 2026-10-28 reading as the newest one, which had passed the 45-day limit and was failing CI. New metric: `artificial-analysis-intelligence-index-v5-1`.
+- Anthropic's launch benchmark claims are quoted in the source note only. The other third-party boards still need a read.
 - Claude Opus 5.5 stays `ga` as the previous generation.
 
 ## v0.5.20 — 2026-12-01

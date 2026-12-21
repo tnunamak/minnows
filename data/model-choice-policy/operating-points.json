@@ -126,9 +126,11 @@
           "model": "claude-opus-5-6",
           "effort": "medium",
           "basis": "unvalidated",
-          "evidence_refs": [],
+          "evidence_refs": [
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
+          ],
           "known_gaps": [
-            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded."
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement."
           ]
         },
         {
@@ -299,11 +301,12 @@
         "cost_basis": "medium",
         "quota_basis": "medium",
         "expected_strength": "default_coding_agent_work",
-        "evidence_confidence": "low",
-        "frontier_status": "unknown_locally",
-        "basis": "tier_rule_newest_ga_opus_unmeasured"
+        "evidence_confidence": "medium",
+        "frontier_status": "likely_efficient",
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
         "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
@@ -323,7 +326,7 @@
         "recover.report"
       ],
       "known_gaps": [
-        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded.",
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement.",
         "Keep implementation separate from the audit route for independent review."
       ],
       "override_policy": "explicit_flags_win",
@@ -512,11 +515,12 @@
         "cost_basis": "medium",
         "quota_basis": "high",
         "expected_strength": "high_ceiling_coding",
-        "evidence_confidence": "low",
-        "frontier_status": "unknown_locally",
-        "basis": "tier_rule_newest_ga_opus_unmeasured"
+        "evidence_confidence": "medium",
+        "frontier_status": "likely_efficient",
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
         "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
@@ -534,7 +538,7 @@
         "implement.standard"
       ],
       "known_gaps": [
-        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded.",
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
         "Moves load from the Codex pool to the Claude pool; check clawmeter headroom before bulk use"
       ],
       "override_policy": "explicit_flags_win",
@@ -624,9 +628,11 @@
           "model": "claude-opus-5-6",
           "effort": "high",
           "basis": "unvalidated",
-          "evidence_refs": [],
+          "evidence_refs": [
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
+          ],
           "known_gaps": [
-            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded.",
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
             "No audit-quality measurement for this candidate."
           ]
         },
@@ -668,11 +674,12 @@
         "cost_basis": "medium_high",
         "quota_basis": "medium_high",
         "expected_strength": "long_horizon_design_and_synthesis",
-        "evidence_confidence": "low",
-        "frontier_status": "unknown_locally",
-        "basis": "tier_rule_newest_ga_opus_unmeasured"
+        "evidence_confidence": "medium",
+        "frontier_status": "likely_efficient",
+        "basis": "tier_rule_newest_ga_opus_plus_one_independent_board"
       },
       "evidence_refs": [
+        "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21",
         "catalog://pricing/anthropic-api-2026-07"
       ],
       "use_when": [
@@ -689,7 +696,7 @@
         "docs.lookup"
       ],
       "known_gaps": [
-        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded.",
+        "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at high support it: Intelligence Index v5.1 61.2 vs 47.6 for Opus 5.5 and 51.1 for GPT-6.2 Sol; Terminal-Bench 4.1 67.7% vs 56.1% and 58.1%. One board on release day; no local task measurement.",
         "Claude-family advisor reviewing Claude-family implementers is not a cross-model check; escalate to review.audit for independence"
       ],
       "override_policy": "explicit_flags_win",
@@ -779,9 +786,11 @@
           "model": "claude-opus-5-6",
           "effort": "medium",
           "basis": "unvalidated",
-          "evidence_refs": [],
+          "evidence_refs": [
+            "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
+          ],
           "known_gaps": [
-            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Only Anthropic's launch claims support 5.6 so far (source anthropic-opus-5-6-2026-12-21); no independent board or local task measurement is recorded."
+            "Moved from Opus 5.5 on 2026-12-21 by the newest-GA-in-tier rule. Same-day AA readings at medium support it: Intelligence Index v5.1 58.9 vs 44.7 for Opus 5.5 and 47.9 for GPT-6.2 Sol; Terminal-Bench 4.1 66.2% vs 53.0% and 53.5%. One board on release day; no local task measurement."
           ]
         },
         {

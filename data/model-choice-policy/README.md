@@ -154,7 +154,7 @@ not silently route by model name.
 ### v0.2.16 — 2026-12-21
 
 - Move `implement.standard` (medium), `implement.accuracy-first` (high) and `advisor.deep` (high) from claude/opus-5-5 to **claude/opus-5-6**, and swap the Opus 5.5 candidate arms in `fanout.explore`, `review.audit` and `ui.computer-use` for Opus 5.6. Efforts are unchanged. This applies the owner's tier rule (`ai/AGENTS.md` rule 1): the newest GA model in the Opus tier.
-- Confidence drops to low. The API price is the same as Opus 5.5. Anthropic's launch post claims gains over 5.5 on every board it names; no independent board or local task has been read yet, so the Opus 5.5 readings were removed from these ops instead of carried over.
+- The API price is the same as Opus 5.5. Same-day Artificial Analysis readings (Intelligence Index v5.1) put Opus 5.6 ahead at both efforts used here: medium 58.9 vs 44.7, high 61.2 vs 47.6. That is one board on release day, with no local task measurement. The older Opus 5.5 readings were removed from these ops instead of carried over.
 - Opus 5.5 is not retired and stays selectable by explicit flag.
 - Catalog pin: **v0.5.21**, which adds Opus 5.6.
 
