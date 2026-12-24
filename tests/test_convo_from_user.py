@@ -371,6 +371,47 @@ class CommandTests(unittest.TestCase):
         self.run_convo("sync")
         self.assertEqual(self.found("search", "gate", "--from-user"), self.GATE)
 
+    def test_a_session_with_only_words_beside_a_marker(self):
+        words = "what does <INSTRUCTIONS> pump mean"
+        self.path.unlink()
+        logs = {
+            "claude": self.root / "claude/-yard/only.jsonl",
+            "codex": self.codex("only", {"originator": "codex_cli_rs", "source": "cli"}, [self.codex_user(words)]),
+            "gemini": self.root / "gemini/yard/chats/session-only.json",
+        }
+        row = claude_row(words, AFTER, entrypoint="cli")
+        del row["isMeta"]
+        self.write(logs["claude"], [row])
+        logs["gemini"].parent.mkdir(parents=True)
+        logs["gemini"].write_text(json.dumps({"sessionId": "only", "messages": [
+            {"type": "user", "timestamp": AFTER, "content": words}]}))
+        for harness, path in logs.items():
+            for target in ([str(path)], ["only", "--harness", harness], ["--harness", harness, "--all-projects"]):
+                with self.subTest(harness, target=target[0]):
+                    out, err, code = self.run_convo("show", *target, "--from-user", "--json")
+                    self.assertEqual(code, 0, err)
+                    self.assertEqual([(m["text"], m["sender"]) for m in json.loads(out)["user_messages"]], [(words, "person")])
+            out, err, code = self.run_convo("show", str(path))      # without the option nothing is shown
+            self.assertEqual((out, code), ("", 1))
+            self.assertIn("no readable messages", err)
+        three = [(words, "person")] * 3
+        self.assertEqual(self.found("grep", "pump", "--from-user", "--all-projects"), three)
+        self.run_convo("sync")
+        self.assertEqual(self.found("grep", "pump", "--from-user", "--all-projects"), three)
+        self.assertEqual(self.found("search", "pump", "--from-user"), three)
+        self.assertEqual(json.loads(self.run_convo("status", "--json")[0])["skipped_sources"], 3)
+
+    def test_an_older_convo_that_replaces_a_source_removes_its_held_words(self):
+        row = claude_row("why <INSTRUCTIONS> at the gate", "2026-06-05T00:00:00Z", **APP)
+        del row["isMeta"]
+        self.write(self.path, [row], "a")
+        self.run_convo("sync")
+        self.assertEqual(len(self.found("search", "why gate", "--from-user")), 1)
+        with contextlib.closing(sqlite3.connect(self.root / "ledger/ledger.sqlite3")) as conn, conn:
+            conn.execute("DELETE FROM messages")          # the two statements of the older version
+            conn.execute("UPDATE source_files SET content_hash = 'new', policy_version = 'older'")
+        self.assertEqual(self.found("search", "why gate", "--from-user"), [])
+
     def test_words_beside_a_marker_in_a_whole_document_log(self):
         path = self.root / "gemini/yard/chats/session-1.json"
         path.parent.mkdir(parents=True)
@@ -497,6 +538,8 @@ class CommandTests(unittest.TestCase):
         with contextlib.closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("ALTER TABLE messages DROP COLUMN channel")
             conn.execute("DROP TABLE sender_facts")
+            conn.execute("DROP TRIGGER held_user_texts_replaced")
+            conn.execute("DROP TABLE held_user_texts")
             conn.execute("UPDATE source_files SET policy_version = 'normalized-user-assistant-v2'")
         # Filtered reads ignore the old ledger and do not touch it.
         self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), self.GATE)

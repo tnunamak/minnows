@@ -252,6 +252,11 @@ def _stem(path: Path) -> str:
     return _logical(path).stem
 
 
+def _session_id(harness: str, path: Path) -> str:
+    """The session id that the name of a JSONL log carries."""
+    return _stem(path).replace("rollout-", "") if harness == "codex" else _stem(path)
+
+
 class _ZstdPipe(io.RawIOBase):
     """Fallback reader (Python < 3.14): the zstd CLI's stdout as a binary stream.
 
@@ -643,6 +648,11 @@ def load_codex(path: Path) -> Optional[Session]:
 
 def load_gemini(path: Path) -> Optional[Session]:
     """Gemini CLI: ~/.gemini/tmp/<projectHash>/chats/session-*.json"""
+    session = _read_gemini(path)
+    return session if session.turns else None
+
+
+def _read_gemini(path: Path) -> Session:
     try:
         obj = json.loads(path.read_text(encoding="utf-8", errors="replace"))
     except json.JSONDecodeError as exc:
@@ -678,8 +688,6 @@ def load_gemini(path: Path) -> Optional[Session]:
                 turn.add_text(t)
                 turns.append(turn)
 
-    if not turns:
-        return None
     # project hash dir is the parent-of-parent (chats/ -> <hash>/)
     project = obj.get("projectHash")
     return Session("gemini", session_id, str(path), project, path.stat().st_mtime, turns, held=held)
@@ -1844,6 +1852,19 @@ def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
     return turn.channel or sender_lib.ChannelTracker(harness).channel({})
 
 
+def _load_with_held(harness: str, path: Path) -> Optional[Session]:
+    """A session for ``--from-user``: also one whose only user text is held, which the loaders reject."""
+    if harness == "gemini":
+        session = _read_gemini(path)
+        return session if session.turns or session.held else None
+    session = HARNESSES[harness]["loader"](path)
+    if session is None and harness in _JSONL_HARNESSES:
+        project, messages, _, _ = _read_user_messages(harness, str(path))
+        if messages:
+            session = Session(harness, _session_id(harness, path), str(path), project, path.stat().st_mtime)
+    return session
+
+
 def _turns_with_held(session: Session) -> list:
     """[(turn, is held)] in the order of the log."""
     turns = [(turn, False) for turn in session.turns]
@@ -2112,7 +2133,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
 
 def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) -> _StreamParse:
     """Normalize a Claude/Codex/Qwen/Pi source through a disk spool, not a Session list."""
-    session_id = _stem(path).replace("rollout-", "") if harness == "codex" else _stem(path)
+    session_id = _session_id(harness, path)
     cwd: Optional[str] = None
     malformed_error_count = 0
     other_partial_count = 0
@@ -2412,7 +2433,7 @@ def _cmd_sync_with_ledger(ledger, args):
                         continue
                     raise ValueError("source changed while streaming; retry sync")
             else:
-                session = HARNESSES[harness]["loader"](disk_path)
+                session = _load_with_held(harness, disk_path)
                 if session is None:
                     source = ledger_lib.ParsedSource(
                         harness, str(path), stat_result.st_size, stat_result.st_mtime_ns,
@@ -2422,12 +2443,9 @@ def _cmd_sync_with_ledger(ledger, args):
                     )
                 else:
                     source = _normalized_source(harness, path, session, stat_result)
-                    if not source.messages:
-                        source = ledger_lib.ParsedSource(
-                            source.harness, source.path, source.size, source.mtime_ns, source.device,
-                            source.inode, source.ctime_ns, source.session_id, source.project, (), "skipped",
-                            "source contains no normalized user or assistant messages",
-                        )
+                    if all(message.held for message in source.messages):
+                        source = replace(source, source_status="skipped",
+                                         parser_error="source contains no normalized user or assistant messages")
                 retained_bytes = sum(len(message.text.encode("utf-8")) for message in source.messages)
                 # Gemini is a whole-document format and retains its conservative
                 # hash-then-stat validation path.
@@ -2721,10 +2739,10 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
             try:
                 stat_result = path.stat()
                 logical = _logical(path)
-                session_id = _stem(path).replace("rollout-", "") if harness == "codex" else _stem(path)
+                session_id = _session_id(harness, path)
                 item = UserMessages(harness, path, session_id, None, stat_result.st_mtime, [])
                 if harness not in _JSONL_HARNESSES:
-                    session = HARNESSES[harness]["loader"](path)
+                    session = _load_with_held(harness, path)
                     if session is not None:
                         item.session_id, item.project = session.session_id, session.project
                         item.messages = [(t.text, t.ts, _turn_channel(harness, t))
@@ -3148,10 +3166,10 @@ def _sniff_harness(path: Path) -> Optional[str]:
     return "pi"
 
 
-def _load_or_exit(harness: str, path: Path) -> Optional[Session]:
+def _load_or_exit(harness: str, path: Path, load=None) -> Optional[Session]:
     """Load one session; a file that cannot be read (no zstd decoder, decoder fails to start) exits with its reason."""
     try:
-        return HARNESSES[harness]["loader"](path)
+        return load(harness, path) if load else HARNESSES[harness]["loader"](path)
     except OSError as exc:
         sys.exit(f"convo: {exc}")
 
@@ -3159,24 +3177,25 @@ def _load_or_exit(harness: str, path: Path) -> Optional[Session]:
 def _pick_session(args, require: bool = True) -> Optional[Session]:
     """Resolve a single session from --session id/path, or the most recent match."""
     target = args.session
+    load = _load_with_held if getattr(args, "from_user", False) else None
     if target:
         p = Path(target).expanduser()
         if p.exists() and p.is_file():
             sniffed = _sniff_harness(p)
             if sniffed:
-                s = _load_or_exit(sniffed, p)
+                s = _load_or_exit(sniffed, p, load)
                 if s:
                     return s
                 sys.exit(f"convo: no readable {sniffed} messages in {p}")
             for h, cfg in HARNESSES.items():
                 # crude harness detection by location
                 if any(str(root) in str(p.resolve()) for root in _harness_roots(h, cfg)):
-                    return _load_or_exit(h, p)
+                    return _load_or_exit(h, p, load)
             # fall back: try each loader, remembering why each one declined
             failures = []
             for h, cfg in HARNESSES.items():
                 try:
-                    s = cfg["loader"](p)
+                    s = load(h, p) if load else cfg["loader"](p)
                 except Exception as exc:  # noqa: BLE001
                     failures.append(f"{h}: {exc}")
                     continue
@@ -3190,7 +3209,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         for h, pth in candidates:
             # dsh's file is always session.jsonl[.zstd]; its id is the parent directory name.
             if target in pth.name or (h == "dsh" and target in pth.parent.name):
-                return _load_or_exit(h, pth)
+                return _load_or_exit(h, pth, load)
         sys.exit(f"convo: no session matching id '{target}'")
     # no explicit session → most recent matching project/harness.
     # Peek (cheap) to find the right file, then load only that one.
@@ -3204,7 +3223,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if not _candidate_may_match_project(h, p, proj):
             continue
         try:
-            pk = HARNESSES[h]["peek"](p)
+            pk = HARNESSES[h]["peek"](p) or (load and load(h, p))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{p}: {exc}")
             continue
@@ -3222,7 +3241,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if require:
             sys.exit("convo: no sessions found (try --all-projects or --harness all)")
         return None
-    return _load_or_exit(best[1], best[2])
+    return _load_or_exit(best[1], best[2], load)
 
 
 def _report_partial_session(s: Session) -> None:
@@ -3244,6 +3263,8 @@ def _report_partial_session(s: Session) -> None:
 
 def cmd_show(args):
     s = _pick_session(args)
+    if s is None:
+        sys.exit("convo: no readable messages in that session")
     _report_partial_session(s)
     if getattr(args, "from_user", False):
         _show_from_user(args, s)

@@ -32,9 +32,16 @@ SYNC_BATCH_MESSAGE_BYTES = 8 * 1024 * 1024
 # User text that the unfiltered views have always left out because it contains a client's marker.
 # It has its own table, so that ``--from-user`` can show it and every other query stays as it was.
 # ``ordinal`` is that of the next message in ``messages``.
-HELD_SQL = """CREATE TABLE IF NOT EXISTS held_user_texts (
-    id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
-    ordinal INTEGER NOT NULL, text TEXT NOT NULL, message_ts TEXT, channel TEXT)"""
+# The trigger drops the texts of a source whenever its messages are replaced, also by an older convo.
+HELD_SQL = (
+    """CREATE TABLE IF NOT EXISTS held_user_texts (
+        id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
+        ordinal INTEGER NOT NULL, text TEXT NOT NULL, message_ts TEXT, channel TEXT)""",
+    "CREATE INDEX IF NOT EXISTS held_user_texts_source ON held_user_texts(source_id)",
+    """CREATE TRIGGER IF NOT EXISTS held_user_texts_replaced AFTER UPDATE OF content_hash ON source_files BEGIN
+        DELETE FROM held_user_texts WHERE source_id = old.id;
+    END""",
+)
 
 
 class LedgerSchemaError(ValueError):
@@ -90,7 +97,7 @@ def open_for_reading():
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN")        # a sync may commit while we read; all queries see one state
         reader = LedgerReader(conn)
-        usable = reader.has_channels()
+        usable = reader.records_senders()
     except sqlite3.Error:
         yield None                   # a direct read of the logs still answers the question
         return
@@ -106,8 +113,9 @@ class LedgerReader:
     def __init__(self, conn: sqlite3.Connection):
         self._conn = conn
 
-    def has_channels(self) -> bool:
-        return any(row["name"] == "channel" for row in self._conn.execute("PRAGMA table_info(messages)"))
+    def records_senders(self) -> bool:
+        """The trigger is the last thing that an upgrade adds."""
+        return self._conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'held_user_texts_replaced'").fetchone() is not None
 
     def marks_since(self) -> Optional[str]:
         """Time of the first message this machine's app marked as an agent's."""
@@ -315,17 +323,17 @@ class Ledger:
     @staticmethod
     def _add_sender_columns(conn: sqlite3.Connection) -> None:
         """Purely additive, so the schema version stays and an older convo can still use the file."""
-        if any(row["name"] == "channel" for row in conn.execute("PRAGMA table_info(messages)")):
+        if LedgerReader(conn).records_senders():
             return
         with conn:
             conn.execute("CREATE TABLE IF NOT EXISTS sender_facts (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-            conn.execute(HELD_SQL)
-            conn.execute("CREATE INDEX IF NOT EXISTS held_user_texts_source ON held_user_texts(source_id)")
             try:
                 conn.execute("ALTER TABLE messages ADD COLUMN channel TEXT")
             except sqlite3.OperationalError as exc:
-                if "duplicate column" not in str(exc):   # another process added it first
+                if "duplicate column" not in str(exc):   # it is there already
                     raise
+            for statement in HELD_SQL:
+                conn.execute(statement)
 
     @contextmanager
     def sync_lock(self):
@@ -405,7 +413,6 @@ class Ledger:
         if existing:
             source_id = existing["id"]
             conn.execute("DELETE FROM messages WHERE source_id = ?", (source_id,))
-            conn.execute("DELETE FROM held_user_texts WHERE source_id = ?", (source_id,))
             conn.execute("""
                 UPDATE source_files SET harness = ?, size = ?, mtime_ns = ?, device = ?, inode = ?,
                     ctime_ns = ?, content_hash = ?,
