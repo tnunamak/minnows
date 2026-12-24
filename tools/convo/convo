@@ -125,6 +125,9 @@ class Session:
     # entry is a human-readable "line N: <reason>" diagnostic. Direct/raw readers
     # (list/show/grep) surface this honestly on stderr instead of dropping the session.
     parse_errors: list = field(default_factory=list)
+    # User text of a whole-document source that the unfiltered views leave out, for --from-user:
+    # [(index of the turn that follows it, Turn)].
+    held: list = field(default_factory=list)
 
     @property
     def started(self) -> Optional[str]:
@@ -197,6 +200,21 @@ def _looks_like_meta_user(text: str) -> bool:
     if s.startswith("~ >"):
         return True
     return False
+
+
+def _words_beside_marker(text: str) -> Optional[str]:
+    """What a person may have written in text that ``_looks_like_meta_user`` rejects.
+
+    A client puts its marker first.  A marker further on is one that somebody quoted.
+    """
+    text = text.strip()
+    if text.startswith("<command-"):
+        name = text.partition("<command-name>")[2].partition("</command-name>")[0].strip()
+        arguments = text.partition("<command-args>")[2].rpartition("</command-args>")[0].strip()
+        return f"{name} {arguments}".strip() if arguments else None
+    if text.startswith("# AGENTS.md instructions"):
+        return None if "<INSTRUCTIONS>" in text else text
+    return None if text.startswith(_META_USER_MARKERS) else text or None
 
 
 # --------------------------------------------------------------------------------------
@@ -637,6 +655,7 @@ def load_gemini(path: Path) -> Optional[Session]:
 
     session_id = obj.get("sessionId") or _stem(path)
     turns: list[Turn] = []
+    held: list = []
     for m in msgs:
         if not isinstance(m, dict):
             continue
@@ -648,6 +667,8 @@ def load_gemini(path: Path) -> Optional[Session]:
             t = clean_text(text)
             if t and not _looks_like_meta_user(text):
                 turns.append(Turn("user", t, ts))
+            elif words := _words_beside_marker(t):
+                held.append((len(turns), Turn("user", words, ts)))
         elif mtype in ("gemini", "assistant", "model"):
             t = clean_text(text)
             if turns and turns[-1].role == "assistant":
@@ -661,7 +682,7 @@ def load_gemini(path: Path) -> Optional[Session]:
         return None
     # project hash dir is the parent-of-parent (chats/ -> <hash>/)
     project = obj.get("projectHash")
-    return Session("gemini", session_id, str(path), project, path.stat().st_mtime, turns)
+    return Session("gemini", session_id, str(path), project, path.stat().st_mtime, turns, held=held)
 
 
 def load_qwen(path: Path) -> Optional[Session]:
@@ -1823,16 +1844,30 @@ def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
     return turn.channel or sender_lib.ChannelTracker(harness).channel({})
 
 
-def _ledger_message(role: str, text: str, ts: Optional[str], channel: Optional[str]):
+def _turns_with_held(session: Session) -> list:
+    """[(turn, is held)] in the order of the log."""
+    turns = [(turn, False) for turn in session.turns]
+    for index, turn in reversed(session.held):
+        turns.insert(index, (turn, True))
+    return turns
+
+
+def _held_messages(marks, row: dict, held: list) -> list:
+    """[(text, ts, channel)] of the held texts, without those that a mark says no person sent."""
+    found = [(text, ts, marks.channel(row, text)) for text, ts in held]
+    return [item for item in found if item[2] not in (sender_lib.CH_AGENT, sender_lib.CH_AUTOMATION)]
+
+
+def _ledger_message(role: str, text: str, ts: Optional[str], channel: Optional[str], held: bool = False):
     noted = role == "user" and sender_lib.has_agent_note(text, channel)
-    return ledger_lib.Message(role, text, ts, channel, noted)
+    return ledger_lib.Message(role, text, ts, channel, noted, held)
 
 
 def _normalized_source(harness: str, path: Path, session: Session, stat_result) -> object:
     """Adapt the existing clean-turn parser to the ledger's narrow persistence contract."""
     messages = tuple(
-        _ledger_message(turn.role, turn.text, turn.ts, _turn_channel(harness, turn))
-        for turn in session.turns
+        _ledger_message(turn.role, turn.text, turn.ts, _turn_channel(harness, turn), is_held)
+        for turn, is_held in _turns_with_held(session)
         if turn.role in ("user", "assistant") and turn.text.strip()
     )
     status, detail = "present", None
@@ -1905,7 +1940,8 @@ def _spooled_messages(path: Path) -> Iterable[object]:
     with path.open("r", encoding="utf-8") as stream:
         for line in stream:
             item = json.loads(line)
-            yield _ledger_message(item["role"], item["text"], item.get("timestamp"), item.get("channel"))
+            yield _ledger_message(item["role"], item["text"], item.get("timestamp"), item.get("channel"),
+                                  item.get("held", False))
 
 
 def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
@@ -1963,8 +1999,19 @@ def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
             yield row, None, False
 
 
-def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[Optional[str], list[tuple[str, str, Optional[str]]]]:
-    """Return this physical row's retained messages, matching raw-reader policy."""
+def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
+                          held: Optional[list] = None) -> tuple[Optional[str], list[tuple[str, str, Optional[str]]]]:
+    """Return this physical row's retained messages, matching raw-reader policy.
+
+    ``held`` collects the (text, ts) that this policy leaves out but a person may have written.
+    """
+    def left_out(text: str, raw: str) -> bool:
+        if not _looks_like_meta_user(raw):
+            return False
+        if held is not None and (words := _words_beside_marker(text)):
+            held.append((words, ts))
+        return True
+
     cwd = cwd or row.get("cwd")
     ts = row.get("timestamp")
     out: list[tuple[str, str, Optional[str]]] = []
@@ -1976,7 +2023,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[
         if rtype == "user" and not row.get("isMeta"):
             if isinstance(content, str):
                 text = clean_text(content)
-                if text and (row.get("isMeta") is False or not _looks_like_meta_user(content)):
+                if text and (row.get("isMeta") is False or not left_out(text, content)):
                     out.append(("user", text, ts))
             elif isinstance(content, list):
                 parts = []
@@ -1985,7 +2032,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[
                         continue
                     if block.get("type") == "text":
                         text = clean_text(block.get("text", ""))
-                        if text and (row.get("isMeta") is False or not _looks_like_meta_user(block.get("text", ""))):
+                        if text and (row.get("isMeta") is False or not left_out(text, block.get("text", ""))):
                             parts.append(text)
                     elif block.get("type") in ("image", "image_url", "input_image") or (
                             "source" in block and block.get("type") != "tool_result"):
@@ -2026,7 +2073,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[
             if isinstance(payload, dict) and payload.get("type") == "message":
                 role = payload.get("role")
                 text = clean_text(_codex_text(payload.get("content")))
-                if role == "user" and text and not _looks_like_meta_user(text):
+                if role == "user" and text and not left_out(text, text):
                     out.append(("user", text, ts))
                 elif role == "assistant" and text:
                     out.append(("assistant", text, ts))
@@ -2049,7 +2096,7 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str]) -> tuple[
             texts = [clean_text(part.get("text", "")) for part in parts
                      if isinstance(part, dict) and isinstance(part.get("text"), str)]
             text = "\n\n".join(text for text in texts if text)
-            if text and not _looks_like_meta_user(text):
+            if text and not left_out(text, text):
                 out.append(("user", text, ts))
         elif row.get("type") == "assistant":
             texts = []
@@ -2154,7 +2201,8 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                     flush_assistant(spool)
                     remember_partial(diagnostic, malformed=True)
                     continue
-                cwd, messages = _normalized_jsonl_row(harness, row, cwd)
+                held: list = []
+                cwd, messages = _normalized_jsonl_row(harness, row, cwd, held)
                 marks.channel(row)
                 for role, text, timestamp in messages:
                     if role == "assistant":
@@ -2163,6 +2211,10 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                     if pending_assistant is not None:
                         flush_assistant(spool)
                     write_message(spool, role, text, timestamp, marks.channel(row, text))
+                for text, timestamp, channel in _held_messages(marks, row, held):
+                    # Not counted in message_bytes: the status of a source is that of its messages.
+                    spool.write(json.dumps({"role": "user", "text": text, "timestamp": timestamp,
+                                            "channel": channel, "held": True}, ensure_ascii=False) + "\n")
             if pending_assistant is not None:
                 flush_assistant(spool)
     except BaseException:
@@ -2582,24 +2634,33 @@ def _may_hold_user_text(harness: str, raw: bytes) -> bool:
                 and b"queued_command" not in raw)
 
 
-def _resume_after(stream, size: int, content_hash: str, marks) -> bool:
+def _user_row(harness: str, raw: bytes) -> Optional[dict]:
+    """The row of a raw line if it may matter to a filtered read.  Raises on malformed JSON."""
+    if not _may_hold_user_text(harness, raw):
+        return None
+    row = json.loads(raw.decode("utf-8", errors="replace"))
+    return row if isinstance(row, dict) else None
+
+
+def _resume_after(harness: str, stream, size: int, content_hash: str, marks) -> bool:
     """Move past the first ``size`` bytes if they are still the ones that were indexed.
 
-    ``marks`` is given the rows of that part that say how later messages arrive.
+    ``marks`` is given the rows that a full read gives it, because they can say how later
+    messages arrive.  Only a Codex log has such rows.
     """
-    digest, left, first = hashlib.sha256(), size, True
+    digest, left = hashlib.sha256(), size
     while left:
         raw = stream.readline(left)
         if not raw:
             return False
         digest.update(raw)
         left -= len(raw)
-        if first or b"request_user_input" in raw:
+        if harness == "codex":
             try:
-                marks.channel(json.loads(raw))
-            except (ValueError, AttributeError):
+                if row := _user_row(harness, raw):
+                    marks.channel(row)
+            except json.JSONDecodeError:
                 pass
-        first = False
     return raw.endswith(b"\n") and digest.hexdigest() == content_hash
 
 
@@ -2612,7 +2673,7 @@ def _read_user_messages(harness: str, path_text: str, size: int = 0, content_has
     path, project, messages, errors = Path(path_text), None, [], 0
     marks = sender_lib.ChannelTracker(harness)
     with _open_binary(path) as stream:
-        resumed = bool(size) and _resume_after(stream, size, content_hash, marks)
+        resumed = bool(size) and _resume_after(harness, stream, size, content_hash, marks)
         if size and not resumed:
             stream.seek(0)
             marks = sender_lib.ChannelTracker(harness)
@@ -2622,19 +2683,19 @@ def _read_user_messages(harness: str, path_text: str, size: int = 0, content_has
                 while raw and not raw.endswith(b"\n"):
                     raw = stream.readline(MAX_JSONL_ROW_BYTES + 1)
                 continue
-            if not _may_hold_user_text(harness, raw):
-                continue
             try:
-                row = json.loads(raw.decode("utf-8", errors="replace"))
+                row = _user_row(harness, raw)
             except json.JSONDecodeError:
                 errors += raw.endswith(b"\n")   # an unfinished last row is a live log, not damage
                 continue
-            if not isinstance(row, dict):
+            if row is None:
                 continue
-            project, normalized = _normalized_jsonl_row(harness, row, project)
+            held: list = []
+            project, normalized = _normalized_jsonl_row(harness, row, project, held)
             marks.channel(row)
             messages.extend((text, ts, marks.channel(row, text))
                             for role, text, ts in normalized if role == "user")
+            messages.extend(_held_messages(marks, row, held))
     return project, messages, errors, resumed
 
 
@@ -2667,7 +2728,7 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
                     if session is not None:
                         item.session_id, item.project = session.session_id, session.project
                         item.messages = [(t.text, t.ts, _turn_channel(harness, t))
-                                         for t in session.turns if t.role == "user" and t.text.strip()]
+                                         for t, _ in _turns_with_held(session) if t.role == "user" and t.text.strip()]
                         item.errors = len(session.parse_errors)
                         found.append(item)
                     continue
@@ -2816,13 +2877,14 @@ def _list_from_user(args) -> None:
             "harness": item.harness, "session_id": item.session_id, "path": str(item.path),
             "project": item.project, "mtime": item.mtime, "person_msgs": person, "unsure_msgs": unsure,
             "first_user": first.words[:200], "first_user_sender": first.sender,
+            **({"first_user_unsure_because": first.reason} if first.reason else {}),
         } for item, person, unsure, first in rows], indent=2))
     else:
         for index, (item, person, unsure, first) in enumerate(rows, 1):
             where = (item.project or _slug_for_project(item.path, item.harness) or "?").replace(str(Path.home()), "~")
             when = datetime.fromtimestamp(item.mtime).strftime("%Y-%m-%d %H:%M")
             badge = HARNESS_BADGES.get(item.harness, item.harness[:2].upper())
-            note = "" if first.sender == sender_lib.PERSON else "[unsure] "
+            note = "" if first.sender == sender_lib.PERSON else f"[unsure: {first.reason}] "
             print(_terminal_safe(f"{index}. [{badge}] {when}  {person} person, {unsure} unsure  {where}\n"
                                  f"     {item.session_id}\n"
                                  f"     ↳ {note}{' '.join(first.words.split())[:80]}\n"))
@@ -2836,32 +2898,36 @@ def _list_from_user(args) -> None:
 
 def _show_from_user(args, session: Session) -> None:
     rules, tally = _sender_rules(), SenderTally()
-    turns = [(t, _turn_channel(session.harness, t)) for t in session.turns if t.role == "user" and t.text.strip()]
-    noted = [t.ts for t, channel in turns if t.ts and sender_lib.has_agent_note(t.text, channel)]
+    if session.harness in _JSONL_HARNESSES:
+        messages = _read_user_messages(session.harness, session.path)[1]
+    else:
+        messages = [(t.text, t.ts, _turn_channel(session.harness, t))
+                    for t, _ in _turns_with_held(session) if t.role == "user" and t.text.strip()]
+    noted = [ts for text, ts, channel in messages if ts and sender_lib.has_agent_note(text, channel)]
     marks_since = min([ts for ts in (_machine_marks_since(), *noted) if ts], default=None)
     shown = []
-    for turn, channel in turns:
-        verdict = sender_lib.classify(turn.text, channel, turn.ts, marks_since, rules)
+    for text, ts, channel in messages:
+        verdict = sender_lib.classify(text, channel, ts, marks_since, rules)
         tally.add(verdict)
         if verdict.shown:
-            shown.append((turn, verdict))
+            shown.append((ts, verdict))
     shown = _tail(shown, args.n)
     if args.json:
         print(json.dumps({
             "harness": session.harness, "session_id": session.session_id, "path": session.path,
             "project": session.project,
-            "user_messages": [{"ts": t.ts, **_verdict_json(v)} for t, v in shown],
+            "user_messages": [{"ts": ts, **_verdict_json(v)} for ts, v in shown],
         }, indent=2))
     else:
         print(_terminal_safe(f"# {session.harness}:{session.session_id}  ({session.project or '?'})  [--from-user]"))
-        for turn, verdict in shown:
-            ts = _short_ts(turn.ts)
+        for ts, verdict in shown:
+            ts = _short_ts(ts)
             who = "you" if verdict.sender == sender_lib.PERSON else "unsure"
             why = f" ({verdict.reason})" if verdict.reason else ""
             print(_terminal_safe(f"[{who}{(' · ' + ts) if ts else ''}]{why}"))
             print(_terminal_safe(verdict.words or "(no words of their own)"))
             print()
-    if tally.counts[sender_lib.PERSON] != len(turns):
+    if tally.counts[sender_lib.PERSON] != len(messages):
         tally.report("message(s)")
 
 

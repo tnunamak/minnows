@@ -41,6 +41,7 @@ REASON_BEFORE_MARKS = "from before the app marked agent messages"
 REASON_COMMAND = "the app cannot mark an agent message that starts with a command"
 REASON_TYPED_END = "opens like a script or agent, but a person may have typed the last line"
 REASON_PROGRAM_TEXT = "opens like a program's notice, but arrived as typed text"
+REASON_TERMINAL = "opens with terminal output that a person may have pasted"
 REASON_NOTE_INSIDE = "follows an agent's message in the same record"
 
 
@@ -197,6 +198,7 @@ _PROGRAM_RE = re.compile(
     r"|This thread's goal is already set\."
     r"|Continue where you left off\.(?:\s*\Z| Your last turn was cut short)"
 )
+_SHELL_PROMPT = "~ >"
 _ROLE_BRIEF_RE = re.compile(r"Act as the [\w -]{1,40} sub-agent for this task\.\s")
 
 # What the client appends to a person's message.
@@ -409,6 +411,8 @@ def _typed(text: str, rules: Optional[Rules]) -> Verdict:
     if _PROGRAM_RE.match(text) or _ROLE_BRIEF_RE.match(text):
         return Verdict(UNSURE, text, REASON_PROGRAM_TEXT)
     words, attached = _split_attached(text)
+    if text.startswith(_SHELL_PROMPT):
+        return Verdict(UNSURE, words, REASON_TERMINAL, attached)
     if NOTE_RE.match(text) or _SERVER_RE.match(text) or reads_like_a_report(words):
         return Verdict(UNSURE, words, REASON_STYLE, attached)
     return Verdict(PERSON, words, "", attached)
@@ -466,6 +470,8 @@ def _through_app(text: str, channel: str, ts: Optional[str], marks_since: Option
         reason = UNSURE_REASONS.get(channel, UNSURE_REASONS[CH_UNKNOWN])
     elif _COMMAND_RE.match(raw):
         reason = REASON_COMMAND
+    elif raw.startswith(_SHELL_PROMPT):
+        reason = REASON_TERMINAL
     elif any(a.kind in ("quote", "reference") for a in client_added):
         reason = ""                  # only the app's message box can attach these
     elif not marks_since or not ts or ts < marks_since:

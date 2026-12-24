@@ -29,6 +29,14 @@ SYNC_BATCH_SIZE = 250
 SYNC_BATCH_MESSAGE_BYTES = 8 * 1024 * 1024
 
 
+# User text that the unfiltered views have always left out because it contains a client's marker.
+# It has its own table, so that ``--from-user`` can show it and every other query stays as it was.
+# ``ordinal`` is that of the next message in ``messages``.
+HELD_SQL = """CREATE TABLE IF NOT EXISTS held_user_texts (
+    id INTEGER PRIMARY KEY, source_id INTEGER NOT NULL REFERENCES source_files(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL, text TEXT NOT NULL, message_ts TEXT, channel TEXT)"""
+
+
 class LedgerSchemaError(ValueError):
     pass
 
@@ -44,6 +52,7 @@ class Message:
     timestamp: Optional[str]
     channel: Optional[str] = None    # how a user message arrived; see convo_sender.py
     agent_note: bool = False         # the app marked this message as an agent's
+    held: bool = False               # the unfiltered views leave this text out; see HELD_SQL
 
 
 @dataclass(frozen=True)
@@ -106,15 +115,20 @@ class LedgerReader:
         return row["value"] if row else None
 
     def user_message_sources(self, policy_version: str) -> dict:
+        """Sources whose stored rows are those of the file that the row describes.
+
+        A partial or pending source can keep the rows of an older file, so it is not among them.
+        """
         return {row["path"]: row for row in self._conn.execute(
             "SELECT id, path, size, mtime_ns, CAST(device AS INTEGER) AS device, CAST(inode AS INTEGER) AS inode, "
             "session_id, project, content_hash FROM source_files "
-            "WHERE policy_version = ? AND source_status IN ('present', 'partial', 'skipped')", (policy_version,))}
+            "WHERE policy_version = ? AND source_status IN ('present', 'skipped')", (policy_version,))}
 
     def user_messages(self, source_id: int) -> list:
         return [(row["text"], row["message_ts"], row["channel"]) for row in self._conn.execute(
-            "SELECT text, message_ts, channel FROM messages WHERE source_id = ? AND role = 'user' ORDER BY ordinal",
-            (source_id,))]
+            "SELECT text, message_ts, channel, ordinal, 1 AS kept, id FROM messages WHERE source_id = ? AND role = 'user' "
+            "UNION ALL SELECT text, message_ts, channel, ordinal, 0, id FROM held_user_texts WHERE source_id = ? "
+            "ORDER BY ordinal, kept, id", (source_id, source_id))]
 
 
 def data_dir_from_environment() -> Path:
@@ -305,6 +319,8 @@ class Ledger:
             return
         with conn:
             conn.execute("CREATE TABLE IF NOT EXISTS sender_facts (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            conn.execute(HELD_SQL)
+            conn.execute("CREATE INDEX IF NOT EXISTS held_user_texts_source ON held_user_texts(source_id)")
             try:
                 conn.execute("ALTER TABLE messages ADD COLUMN channel TEXT")
             except sqlite3.OperationalError as exc:
@@ -389,6 +405,7 @@ class Ledger:
         if existing:
             source_id = existing["id"]
             conn.execute("DELETE FROM messages WHERE source_id = ?", (source_id,))
+            conn.execute("DELETE FROM held_user_texts WHERE source_id = ?", (source_id,))
             conn.execute("""
                 UPDATE source_files SET harness = ?, size = ?, mtime_ns = ?, device = ?, inode = ?,
                     ctime_ns = ?, content_hash = ?,
@@ -411,8 +428,15 @@ class Ledger:
         rows = []
         first_note = None
         insert = "INSERT INTO messages(source_id, ordinal, role, text, message_ts, channel) VALUES (?, ?, ?, ?, ?, ?)"
-        for ordinal, message in enumerate(source.messages):
-            rows.append((source_id, ordinal, message.role, message.text, message.timestamp, message.channel))
+        ordinal = 0
+        for message in source.messages:
+            if message.held:
+                conn.execute("INSERT INTO held_user_texts(source_id, ordinal, text, message_ts, channel) "
+                             "VALUES (?, ?, ?, ?, ?)",
+                             (source_id, ordinal, message.text, message.timestamp, message.channel))
+            else:
+                rows.append((source_id, ordinal, message.role, message.text, message.timestamp, message.channel))
+                ordinal += 1
             if message.agent_note and message.timestamp and (first_note is None or message.timestamp < first_note):
                 first_note = message.timestamp
             if len(rows) >= 500:
@@ -595,25 +619,35 @@ class Ledger:
         return LedgerReader(self._connect()).marks_since()
 
     def matching_user_messages(self, query: str, since: Optional[str] = None) -> Iterable[sqlite3.Row]:
-        """Every user message that matches, best first; the caller decides who sent it."""
-        fts_query = self._fts_query(query)
+        """Every user message that matches, best first; the caller decides who sent it.
+
+        Held texts are few and have no text index.  They come last, with a negative id.
+        """
+        fts_query, terms = self._fts_query(query), search_terms(query)
         if not fts_query:
-            return ()
-        return self._connect().execute("""
+            return
+        yield from self._connect().execute("""
                 SELECT m.id, m.text, m.message_ts, m.channel
                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
                 WHERE messages_fts MATCH ? AND m.role = 'user' AND (? IS NULL OR m.message_ts >= ?)
                 ORDER BY bm25(messages_fts) ASC, m.message_ts DESC, m.id DESC
         """, (fts_query, since, since))
+        for row in self._connect().execute(
+                "SELECT -id AS id, text, message_ts, channel FROM held_user_texts "
+                "WHERE ? IS NULL OR message_ts >= ? ORDER BY message_ts DESC, id DESC", (since, since)):
+            if terms <= search_terms(row["text"]):
+                yield row
 
     def message_details(self, message_ids: list[int], context: int) -> list[dict]:
         """The same fields as ``search`` for known messages, in the given order."""
         conn, out = self._connect(), []
         for message_id in message_ids:
-            row = conn.execute("""
+            table = ("messages" if message_id > 0 else
+                     "(SELECT -id AS id, source_id, ordinal, 'user' AS role, text, message_ts FROM held_user_texts)")
+            row = conn.execute(f"""
                     SELECT m.id, m.source_id, m.ordinal, m.role, m.text, m.message_ts,
                            s.harness, s.path, s.session_id, s.project, s.source_status
-                    FROM messages m JOIN source_files s ON s.id = m.source_id WHERE m.id = ?
+                    FROM {table} m JOIN source_files s ON s.id = m.source_id WHERE m.id = ?
             """, (message_id,)).fetchone()
             out.append(self._result(conn, row, max(0, min(context, 5))))
         return out

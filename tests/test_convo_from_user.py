@@ -317,6 +317,74 @@ class CommandTests(unittest.TestCase):
         self.run_convo("sync")
         self.assertEqual(self.found("grep", "colour", "--from-user", "--all-projects"), answer)
 
+    def test_the_new_part_of_a_log_whose_header_is_not_the_first_line(self):
+        for name, first in (("blank", "\n"), ("other", json.dumps({"type": "event_msg", "payload": {}}) + "\n")):
+            with self.subTest(name):
+                path = self.codex(name, {"originator": "T3 Code"}, [self.codex_user(f"{name} pump, please")])
+                path.write_text(first + path.read_text())
+                self.run_convo("sync")
+                self.write(path, [{**self.codex_user(f"{NOTE}\n\n{name} pump is in", 8), "timestamp": AFTER},
+                                  {**self.codex_user(f"{name} pump leaks", 9), "timestamp": "2026-06-02T00:00:00Z"}], "a")
+                grown = self.found("grep", f"{name} pump", "--from-user", "--all-projects")
+                self.assertIn((f"{name} pump leaks", "person"), grown)
+                self.run_convo("sync")
+                self.assertEqual(self.found("grep", f"{name} pump", "--from-user", "--all-projects"), grown)
+
+    def test_a_log_replaced_by_a_broken_one_does_not_answer_with_its_old_messages(self):
+        self.run_convo("sync")
+        self.path.write_text("{broken\n")
+        self.run_convo("sync")                    # the ledger keeps the old rows, for search only
+        self.assertEqual(self.run_convo("grep", "gate", "--from-user", "--all-projects")[2], 1)
+        self.write(self.path, [claude_row("the gate is back", "2026-06-05T00:00:00Z", **APP)], "a")
+        self.assertEqual(self.run_convo("grep", "gate blue", "--from-user", "--all-projects")[2], 1)
+        self.assertEqual([text for text, _ in self.found("grep", "gate", "--from-user", "--all-projects")],
+                         ["the gate is back"])
+
+    def test_words_beside_a_clients_marker_are_shown_and_other_views_do_not_change(self):
+        rows = [
+            claude_row(f"{NOTE}\n\nThe shed is done.", "2026-06-01T00:00:00Z", **APP),
+            claude_row("why does the gate say # AGENTS.md instructions?", "2026-06-05T00:00:00Z", **APP),
+            claude_row("<command-name>/paint</command-name>\n<command-message>paint</command-message>\n"
+                       "<command-args>gate in teal</command-args>", "2026-06-05T00:00:01Z", entrypoint="cli"),
+            claude_row("~ > open gate\ngate: stuck", "2026-06-05T00:00:02Z", entrypoint="cli"),
+            claude_row("# AGENTS.md instructions for /yard\n\n<INSTRUCTIONS>gate rules</INSTRUCTIONS>",
+                       "2026-06-05T00:00:03Z", **APP),
+            claude_row("<command-name>/gate</command-name>\n<command-args></command-args>", "2026-06-05T00:00:04Z", **APP),
+            claude_row("<local-command-stdout>gate</local-command-stdout>", "2026-06-05T00:00:05Z", **APP),
+            claude_row("a summary, continued from a previous conversation about the gate", "2026-06-05T00:00:06Z",
+                       **APP, isCompactSummary=True),
+        ]
+        for row in rows:
+            del row["isMeta"]                     # the client sets it to false only on some rows
+        self.write(self.path, rows)
+        expected = [("/paint gate in teal", "person"), ("why does the gate say # AGENTS.md instructions?", "person"),
+                    ("~ > open gate\ngate: stuck", "unsure")]
+        self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), expected)
+        messages = json.loads(self.run_convo("show", str(self.path), "--from-user", "--json")[0])["user_messages"]
+        self.assertEqual(sorted((m["text"], m["sender"]) for m in messages), sorted(expected))
+        self.run_convo("sync")
+        with patch.object(convo, "_read_user_messages", side_effect=AssertionError("must use the ledger")):
+            self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), expected)
+        self.assertEqual(sorted(self.found("search", "gate", "--from-user")), sorted(expected))
+        self.assertEqual(json.loads(self.run_convo("search", "gate", "--json")[0])["results"], [])
+        self.write(self.path, ROWS)               # a new version of the source replaces the held texts too
+        self.run_convo("sync")
+        self.assertEqual(self.found("search", "gate", "--from-user"), self.GATE)
+
+    def test_words_beside_a_marker_in_a_whole_document_log(self):
+        path = self.root / "gemini/yard/chats/session-1.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"sessionId": "g1", "messages": [
+            {"type": "user", "timestamp": f"2026-06-05T00:00:0{index}Z", "content": text}
+            for index, text in enumerate(("pump one", "pump two, see <INSTRUCTIONS>", "pump three"))]}))
+        expected = [("pump one", "person"), ("pump two, see <INSTRUCTIONS>", "person"), ("pump three", "person")]
+        messages = json.loads(self.run_convo("show", str(path), "--from-user", "--json")[0])["user_messages"]
+        self.assertEqual([(m["text"], m["sender"]) for m in messages], expected)
+        self.assertNotIn("pump two", self.run_convo("show", str(path))[0])
+        self.assertEqual(self.found("grep", "pump", "--from-user", "--all-projects"), expected[::-1])
+        self.run_convo("sync")
+        self.assertEqual(sorted(self.found("search", "pump", "--from-user")), sorted(expected))
+
     def test_equal_json_spellings_are_all_read(self):
         row = claude_row("the gate is odd", "2026-06-05T00:00:00Z", **APP)
         block = claude_row([{"type": "tool_result", "tool_use_id": "t", "content": "x"},
@@ -394,6 +462,12 @@ class CommandTests(unittest.TestCase):
         rows = json.loads(self.run_convo("list", "--from-user", "--all-projects", "--json")[0])
         self.assertEqual([(r["session_id"], r["person_msgs"], r["unsure_msgs"], r["first_user"]) for r in rows],
                          [("session-one", 2, 1, "make the gate blue")])
+        self.write(self.path, ROWS[:1])
+        row = json.loads(self.run_convo("list", "--from-user", "--all-projects", "--json")[0])[0]
+        self.assertEqual((row["first_user_sender"], row["first_user_unsure_because"]), ("unsure", sender.REASON_BEFORE_MARKS))
+        self.assertIn(f"[unsure: {sender.REASON_BEFORE_MARKS}] early words",
+                      self.run_convo("list", "--from-user", "--all-projects")[0])
+        self.write(self.path, ROWS)
         out, err, _ = self.run_convo("list", "--from-user", "--all-projects")
         self.assertIn("2 person, 1 unsure", out)
         self.assertIn("left out 2 from agents", err)      # one of them in the session that is not listed

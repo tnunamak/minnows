@@ -223,9 +223,12 @@ the history, print the plain text form directly.
   (`<task-notification>...</task-notification>`) as `type: "user"` rows. The unfiltered views show
   them as user messages. `--from-user` leaves them out.
 - **`--from-user` gaps**: an answer to an agent's multiple-choice question is unsure, because an
-  agent can answer it too. A message that starts with a pasted terminal prompt (`~ >`) is dropped as
-  command output by every view. Subagent transcripts have no messages from a person, so
-  `--from-user` skips them.
+  agent can answer it too. Subagent transcripts have no messages from a person, so `--from-user`
+  skips them. What a client itself files as a message (project instructions, a slash command
+  without arguments and its output) is left out and not counted.
+- **Text that only `--from-user` shows**: the unfiltered views leave out a message that contains a
+  client's marker (such as `# AGENTS.md instructions`) or starts with a pasted terminal prompt
+  (`~ >`). A person can write both, so `--from-user` shows them, and the arguments of a slash command.
 
 ## Implementation
 
