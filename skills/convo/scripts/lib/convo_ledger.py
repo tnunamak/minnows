@@ -9,6 +9,7 @@ the command handlers.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -16,6 +17,7 @@ import sqlite3
 import stat
 import unicodedata
 import fcntl
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -107,6 +109,9 @@ def open_for_reading():
         conn.close()
 
 
+_USER_MESSAGES = "SELECT text, message_ts, channel FROM messages WHERE source_id = ? AND role = 'user'"
+
+
 class LedgerReader:
     """The few read-only queries that ``--from-user`` needs."""
 
@@ -122,15 +127,39 @@ class LedgerReader:
         row = self._conn.execute("SELECT value FROM sender_facts WHERE key = 'marks_since'").fetchone()
         return row["value"] if row else None
 
-    def user_message_sources(self, policy_version: str) -> dict:
+    def user_message_sources(self) -> dict:
         """Sources whose stored rows are those of the file that the row describes.
 
         A partial or pending source can keep the rows of an older file, so it is not among them.
         """
         return {row["path"]: row for row in self._conn.execute(
             "SELECT id, path, size, mtime_ns, CAST(device AS INTEGER) AS device, CAST(inode AS INTEGER) AS inode, "
-            "session_id, project, content_hash FROM source_files "
-            "WHERE policy_version = ? AND source_status IN ('present', 'skipped')", (policy_version,))}
+            "session_id, project, content_hash, policy_version FROM source_files "
+            "WHERE source_status IN ('present', 'skipped')")}
+
+    def load_pages(self, source_ids: list[int]) -> None:
+        """Read the user messages of many sources once, in parallel, and drop them.
+
+        From a cold disk, thousands of lookups one after the other take most of the time of a
+        filtered read.  This only fills the system's file cache: the answer still comes from
+        this reader's own snapshot, so a sync that commits in between cannot mix into it.
+        """
+        path = next(row["file"] for row in self._conn.execute("PRAGMA database_list") if row["name"] == "main")
+
+        def read(part: list[int]) -> None:
+            try:
+                with contextlib.closing(sqlite3.connect(f"{Path(path).as_uri()}?mode=ro", uri=True)) as conn:
+                    for source_id in part:
+                        for _ in conn.execute(_USER_MESSAGES, (source_id,)):
+                            pass
+            except sqlite3.Error:
+                pass                     # the real read reports what is wrong
+
+        source_ids = sorted(source_ids)
+        size = max(50, len(source_ids) // 32 + 1)
+        parts = [source_ids[start:start + size] for start in range(0, len(source_ids), size)]
+        with ThreadPoolExecutor(8) as pool:
+            list(pool.map(read, parts))
 
     def user_messages(self, source_id: int) -> list:
         return [(row["text"], row["message_ts"], row["channel"]) for row in self._conn.execute(
@@ -634,14 +663,16 @@ class Ledger:
         if not fts_query:
             return
         yield from self._connect().execute("""
-                SELECT m.id, m.text, m.message_ts, m.channel
+                SELECT m.id, m.text, m.message_ts, m.channel, s.project
                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                JOIN source_files s ON s.id = m.source_id
                 WHERE messages_fts MATCH ? AND m.role = 'user' AND (? IS NULL OR m.message_ts >= ?)
                 ORDER BY bm25(messages_fts) ASC, m.message_ts DESC, m.id DESC
         """, (fts_query, since, since))
         for row in self._connect().execute(
-                "SELECT -id AS id, text, message_ts, channel FROM held_user_texts "
-                "WHERE ? IS NULL OR message_ts >= ? ORDER BY message_ts DESC, id DESC", (since, since)):
+                "SELECT -h.id AS id, h.text, h.message_ts, h.channel, s.project FROM held_user_texts h "
+                "JOIN source_files s ON s.id = h.source_id "
+                "WHERE ? IS NULL OR h.message_ts >= ? ORDER BY h.message_ts DESC, h.id DESC", (since, since)):
             if terms <= search_terms(row["text"]):
                 yield row
 

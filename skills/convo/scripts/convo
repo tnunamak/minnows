@@ -64,6 +64,8 @@ sender_lib = _load_lib("convo_sender")
 # a normalizer or retention-policy change must re-evaluate old physical files.
 # v3: each user message keeps its channel (see lib/convo_sender.py), so older rows are re-read once.
 LEDGER_POLICY_VERSION = "normalized-user-assistant-v3"
+# v4: Claude logs also give messages sent while the agent worked, and answers on question cards.
+LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v4"
 LEDGER_JSONL_PARSER_VERSION = "stream-jsonl-v2"
 # v2: a whole-document source whose parser reported malformed rows is stored as partial, so
 # sources cached as "present" by v1 are re-read.
@@ -419,6 +421,26 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
                 parse_errors.append(f"line {prior_no}: {exc.msg}")
 
 
+def _queued_prompt(row: dict) -> str:
+    """The text of a message sent while the agent was mid-turn, or "".
+
+    Claude Code queues it and delivers it as an attachment record instead of a "user" row.
+    A terminal records the origin "human".  An app that sends it records no origin.
+    """
+    att = row.get("attachment")
+    if not isinstance(att, dict) or att.get("type") != "queued_command" or att.get("commandMode") != "prompt":
+        return ""
+    origin = att.get("origin")
+    if att.get("isMeta") or not (origin is None or isinstance(origin, dict) and origin.get("kind") == "human"):
+        return ""
+    prompt = att.get("prompt")
+    if not isinstance(prompt, list):
+        return clean_text(prompt)
+    parts = [clean_text(b.get("text")) if b.get("type") == "text" else "[image]"
+             for b in prompt if isinstance(b, dict)]
+    return "\n\n".join(part for part in parts if part)
+
+
 def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                                parse_errors: Optional[list] = None) -> tuple[Optional[str], list[Turn]]:
     """Shared row-walk for Claude Code's per-turn JSONL schema.
@@ -478,16 +500,8 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                         turns[-1].events.extend(events)
 
         elif rtype == "attachment":
-            att = row.get("attachment")
-            if (isinstance(att, dict) and att.get("type") == "queued_command"
-                    and att.get("commandMode") == "prompt"
-                    and isinstance(att.get("origin"), dict)
-                    and att["origin"].get("kind") == "human"):
-                # A message typed while the agent was mid-turn: Claude Code queues it and
-                # delivers it later as this attachment record instead of a fresh "user" row.
-                txt = clean_text(att.get("prompt", ""))
-                if txt:
-                    turns.append(Turn("user", txt, ts, channel=marks.channel(row, txt)))
+            if txt := _queued_prompt(row):
+                turns.append(Turn("user", txt, ts, channel=marks.channel(row, txt)))
 
         elif rtype == "assistant":
             msg = row.get("message", {})
@@ -1862,6 +1876,8 @@ def _load_with_held(harness: str, path: Path) -> Optional[Session]:
         project, messages, _, _ = _read_user_messages(harness, str(path))
         if messages:
             session = Session(harness, _session_id(harness, path), str(path), project, path.stat().st_mtime)
+            for _ in _read_jsonl(path, parse_errors=session.parse_errors):
+                pass                     # the filtered read skips most rows, so it cannot count the bad ones
     return session
 
 
@@ -2042,6 +2058,9 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
         rtype = row.get("type")
         content = row.get("message", {}).get("content") if isinstance(row.get("message"), dict) else None
         if rtype == "user" and not row.get("isMeta"):
+            if held is not None and (card := sender_lib.claude_card(row)):
+                if text := sender_lib.card_text(card):
+                    held.append((text, ts))
             if isinstance(content, str):
                 text = clean_text(content)
                 if text and (row.get("isMeta") is False or not left_out(text, content)):
@@ -2061,14 +2080,8 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
                 if parts:
                     out.append(("user", "\n\n".join(parts), ts))
         elif rtype == "attachment":
-            att = row.get("attachment")
-            if (isinstance(att, dict) and att.get("type") == "queued_command"
-                    and att.get("commandMode") == "prompt"
-                    and isinstance(att.get("origin"), dict)
-                    and att["origin"].get("kind") == "human"):
-                text = clean_text(att.get("prompt", ""))
-                if text:
-                    out.append(("user", text, ts))
+            if text := _queued_prompt(row):
+                out.append(("user", text, ts))
         elif rtype == "assistant":
             parts = []
             blocks = content if isinstance(content, list) else [{"type": "text", "text": content}]
@@ -2265,6 +2278,10 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                         error if status == "partial" else None, error if status == "pending" else None)
 
 
+def _policy_version(harness: str) -> str:
+    return LEDGER_CLAUDE_POLICY_VERSION if harness == "claude" else LEDGER_POLICY_VERSION
+
+
 def _cmd_sync_with_ledger(ledger, args):
     """Incrementally capture every current source; retained rows survive disappearance."""
     max_source_bytes = ledger_lib.max_source_bytes_from_environment()
@@ -2343,9 +2360,10 @@ def _cmd_sync_with_ledger(ledger, args):
             continue
         observed_bytes += stat_result.st_size
         parser_version = LEDGER_GEMINI_PARSER_VERSION if harness in WHOLE_DOCUMENT_HARNESSES else LEDGER_JSONL_PARSER_VERSION
+        policy_version = _policy_version(harness)
         source_cap = max_source_bytes if harness in WHOLE_DOCUMENT_HARNESSES else None
         current_outcome = ledger.current_source_outcome(
-            harness, path, stat_result, parser_version, LEDGER_POLICY_VERSION, source_cap)
+            harness, path, stat_result, parser_version, policy_version, source_cap)
         if current_outcome is not None:
             current_status = current_outcome["source_status"]
             unchanged += 1
@@ -2366,9 +2384,9 @@ def _cmd_sync_with_ledger(ledger, args):
         # spool and therefore have no whole-source size cap.
         if harness in WHOLE_DOCUMENT_HARNESSES and stat_result.st_size > max_source_bytes:
             stage(lambda harness=harness, path=path, stat_result=stat_result,
-                         parser_version=parser_version, source_cap=source_cap:
+                         parser_version=parser_version, policy_version=policy_version, source_cap=source_cap:
                   ledger.record_oversized(harness, path, stat_result, max_source_bytes,
-                                          parser_version, LEDGER_POLICY_VERSION))
+                                          parser_version, policy_version))
             failed += 1
             if args.verbose:
                 print(f"convo: source preserved but not parsed (oversized): {path}: "
@@ -2408,10 +2426,10 @@ def _cmd_sync_with_ledger(ledger, args):
                             live_source = replace(source, source_status="live", parser_error=detail)
                             def replace_live(source=live_source, content_hash=content_hash,
                                              spool_path=spool_path, parser_version=parser_version,
-                                             source_cap=source_cap):
+                                             policy_version=policy_version, source_cap=source_cap):
                                 try:
                                     ledger.replace_source(source, content_hash, parser_version,
-                                                          LEDGER_POLICY_VERSION, source_cap)
+                                                          policy_version, source_cap)
                                 finally:
                                     if spool_path is not None:
                                         spool_path.unlink(missing_ok=True)
@@ -2458,10 +2476,10 @@ def _cmd_sync_with_ledger(ledger, args):
                 detail = source.parser_error or "source has no safely normalized messages"
                 record_outcome = ledger.record_partial if source.source_status == "partial" else ledger.record_pending
                 stage(lambda harness=harness, path=path, stat_result=stat_result, detail=detail,
-                             parser_version=parser_version, source_cap=source_cap,
+                             parser_version=parser_version, policy_version=policy_version, source_cap=source_cap,
                              record_outcome=record_outcome:
                       record_outcome(harness, path, stat_result, detail, parser_version,
-                                     LEDGER_POLICY_VERSION, source_cap))
+                                     policy_version, source_cap))
                 if spool_path is not None:
                     spool_path.unlink(missing_ok=True)
                     spool_path = None
@@ -2475,9 +2493,9 @@ def _cmd_sync_with_ledger(ledger, args):
                 report_progress(index)
                 continue
             def replace_source(source=source, content_hash=content_hash, spool_path=spool_path,
-                               parser_version=parser_version, source_cap=source_cap):
+                               parser_version=parser_version, policy_version=policy_version, source_cap=source_cap):
                 try:
-                    ledger.replace_source(source, content_hash, parser_version, LEDGER_POLICY_VERSION, source_cap)
+                    ledger.replace_source(source, content_hash, parser_version, policy_version, source_cap)
                 finally:
                     if spool_path is not None:
                         spool_path.unlink(missing_ok=True)
@@ -2500,9 +2518,9 @@ def _cmd_sync_with_ledger(ledger, args):
             raise
         except Exception as exc:  # Preserve the last successful snapshot on every failure.
             stage(lambda harness=harness, path=path, stat_result=stat_result, exc=exc,
-                         parser_version=parser_version, source_cap=source_cap:
+                         parser_version=parser_version, policy_version=policy_version, source_cap=source_cap:
                   ledger.record_parse_failure(harness, path, stat_result, exc, parser_version,
-                                              LEDGER_POLICY_VERSION, source_cap))
+                                              policy_version, source_cap))
             failed += 1
             if args.verbose:
                 print(f"convo: source preserved after parse failure: {path}: {exc}", file=sys.stderr)
@@ -2619,6 +2637,8 @@ _JSONL_HARNESSES = frozenset({"claude", "codex", "qwen", "pi"})
 _ESCAPED_ASCII_RE = re.compile(rb'\\u00[4-7]')
 # Parse sources in parallel only when there is enough to read to pay for the processes.
 PARALLEL_READ_BYTES = 64 * 1024 * 1024
+# The same for sessions that the ledger holds: a few lookups are quick even from a cold disk.
+PARALLEL_LOOKUPS = 200
 _CODEX_USER_ROW_RE = re.compile(rb'"role"\s*:\s*"user"|"session_meta"|"request_user_input')
 _CODEX_COMPACTED_RE = re.compile(rb'"type"\s*:\s*"compacted"')
 _TOOL_RESULT_RE = re.compile(rb'"type"\s*:\s*"tool_result"')
@@ -2649,7 +2669,7 @@ def _may_hold_user_text(harness: str, raw: bytes) -> bool:
     if b'"user"' not in raw and b"queued_command" not in raw:
         return False
     return not (harness == "claude" and _TOOL_RESULT_RE.search(raw) and not _TEXT_BLOCK_RE.search(raw)
-                and b"queued_command" not in raw)
+                and b"queued_command" not in raw and b'"answers"' not in raw)
 
 
 def _user_row(harness: str, raw: bytes) -> Optional[dict]:
@@ -2664,7 +2684,7 @@ def _resume_after(harness: str, stream, size: int, content_hash: str, marks) -> 
     """Move past the first ``size`` bytes if they are still the ones that were indexed.
 
     ``marks`` is given the rows that a full read gives it, because they can say how later
-    messages arrive.  Only a Codex log has such rows.
+    messages arrive.
     """
     digest, left = hashlib.sha256(), size
     while left:
@@ -2673,7 +2693,7 @@ def _resume_after(harness: str, stream, size: int, content_hash: str, marks) -> 
             return False
         digest.update(raw)
         left -= len(raw)
-        if harness == "codex":
+        if not marks.settled:
             try:
                 if row := _user_row(harness, raw):
                     marks.channel(row)
@@ -2730,9 +2750,13 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
     to_read: list[tuple[UserMessages, int, str]] = []    # (source, indexed size, its hash)
     marks_since = None
     with ledger_lib.open_for_reading() as ledger:
-        known = ledger.user_message_sources(LEDGER_POLICY_VERSION) if ledger else {}
+        known = ledger.user_message_sources() if ledger else {}
         if ledger:
             marks_since = ledger.marks_since()
+            ids = [row["id"] for harness, path in candidates
+                   if (row := known.get(str(_logical(path)))) and _candidate_may_match_project(harness, path, project)]
+            if len(ids) >= PARALLEL_LOOKUPS:
+                ledger.load_pages(ids)
         for harness, path in candidates:
             if harness == "claude-agent" or not _candidate_may_match_project(harness, path, project):
                 continue
@@ -2751,6 +2775,8 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
                         found.append(item)
                     continue
                 row = known.get(str(logical))
+                if row and row["policy_version"] != _policy_version(harness):
+                    row = None
                 same_file = row and (row["device"], row["inode"]) == (stat_result.st_dev, stat_result.st_ino)
                 unchanged = (same_file and row["size"] == stat_result.st_size
                              and row["mtime_ns"] == stat_result.st_mtime_ns)
@@ -2852,6 +2878,12 @@ def _verdict_json(verdict) -> dict:
     return out
 
 
+def _asked(verdict) -> str:
+    """The questions that a card's answers belong to: "Yes" alone tells a reader nothing."""
+    questions = [" ".join(a.text.split())[:120] for a in verdict.attached if a.kind == "question"]
+    return f"asked: {' | '.join(questions)}" if questions else ""
+
+
 def _sender_label(verdict) -> str:
     return "unsure" if verdict.sender == sender_lib.UNSURE else "person"
 
@@ -2876,7 +2908,7 @@ def _list_from_user(args) -> None:
         found, marks_since = collect_user_messages(candidates[start:start + batch], project, errors)
         found.sort(key=lambda item: item.mtime, reverse=True)
         for item in found:
-            verdicts = [sender_lib.classify(text, channel, ts, marks_since, rules)
+            verdicts = [sender_lib.classify(text, channel, ts, marks_since, rules, item.project)
                         for text, ts, channel in item.messages]
             shown = [v for v in verdicts if v.shown]
             if len(rows) >= args.limit:
@@ -2921,11 +2953,12 @@ def _show_from_user(args, session: Session) -> None:
     else:
         messages = [(t.text, t.ts, _turn_channel(session.harness, t))
                     for t, _ in _turns_with_held(session) if t.role == "user" and t.text.strip()]
+    _report_partial_session(session, recovered=len(messages))
     noted = [ts for text, ts, channel in messages if ts and sender_lib.has_agent_note(text, channel)]
     marks_since = min([ts for ts in (_machine_marks_since(), *noted) if ts], default=None)
     shown = []
     for text, ts, channel in messages:
-        verdict = sender_lib.classify(text, channel, ts, marks_since, rules)
+        verdict = sender_lib.classify(text, channel, ts, marks_since, rules, session.project)
         tally.add(verdict)
         if verdict.shown:
             shown.append((ts, verdict))
@@ -2943,6 +2976,8 @@ def _show_from_user(args, session: Session) -> None:
             who = "you" if verdict.sender == sender_lib.PERSON else "unsure"
             why = f" ({verdict.reason})" if verdict.reason else ""
             print(_terminal_safe(f"[{who}{(' · ' + ts) if ts else ''}]{why}"))
+            if asked := _asked(verdict):
+                print(_terminal_safe(f"({asked})"))
             print(_terminal_safe(verdict.words or "(no words of their own)"))
             print()
     if tally.counts[sender_lib.PERSON] != len(messages):
@@ -2965,7 +3000,7 @@ def _grep_from_user(args, pattern) -> None:
                 continue
             if not pattern.search(text):
                 continue
-            verdict = sender_lib.classify(text, channel, ts, marks_since, rules)
+            verdict = sender_lib.classify(text, channel, ts, marks_since, rules, item.project)
             if verdict.shown and not pattern.search(verdict.words):
                 tally.only_attached += 1
                 continue
@@ -3003,7 +3038,8 @@ def _grep_from_user(args, pattern) -> None:
             if color:
                 loc = f"\033[2;36m{loc}\033[0m"
                 window = pattern.sub(lambda m: f"\033[1;33m{m.group(0)}\033[0m", window)
-            print(f"{loc}\n    …{window}…\n")
+            asked = f"    ({_terminal_safe(_asked(verdict))})\n" if _asked(verdict) else ""
+            print(f"{loc}\n{asked}    …{window}…\n")
         if not hits:
             print("convo: no matches.", file=sys.stderr)
     tally.report("match(es)")
@@ -3026,7 +3062,8 @@ def _search_person_words(args, ledger) -> None:
     kept: dict[str, list] = {sender_lib.PERSON: [], sender_lib.UNSURE: []}
     unread = 0
     for row in ledger.matching_user_messages(args.query, floor):
-        verdict = sender_lib.classify(row["text"], row["channel"], row["message_ts"], marks_since, rules)
+        verdict = sender_lib.classify(row["text"], row["channel"], row["message_ts"], marks_since, rules,
+                                      row["project"])
         if verdict.shown and not terms <= ledger_lib.search_terms(verdict.words):
             tally.only_attached += 1
             continue
@@ -3046,6 +3083,8 @@ def _search_person_words(args, ledger) -> None:
             why = f" ({verdict.reason})" if verdict.reason else ""
             print(_terminal_safe(f"{result['harness']}:{result['session_id']} [{_sender_label(verdict)}]{why} "
                                  f"{_short_ts(result['timestamp'])} source={result['source_status']}"))
+            if asked := _asked(verdict):
+                print(_terminal_safe(f"  ({asked})"))
             print(f"  > {_terminal_safe(' '.join(verdict.words.split())[:500])}")
             print(_terminal_safe(f"  next: convo show {shlex.quote(str(result['session_id']))} --from-user"))
             print()
@@ -3244,7 +3283,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
     return _load_or_exit(best[1], best[2], load)
 
 
-def _report_partial_session(s: Session) -> None:
+def _report_partial_session(s: Session, recovered: Optional[int] = None) -> None:
     """Honestly report isolated bad JSONL rows a session recovered around, on stderr.
 
     This is the "partial" case: unlike a wholly unreadable source (permissions, a genuine
@@ -3256,7 +3295,8 @@ def _report_partial_session(s: Session) -> None:
     if not s.parse_errors:
         return
     n = len(s.parse_errors)
-    recovered = sum(1 for t in s.turns if t.role == "user" and t.text.strip())
+    if recovered is None:
+        recovered = sum(1 for t in s.turns if t.role == "user" and t.text.strip())
     print(f"convo: partial session {s.path}: {n} unparseable line(s) skipped, "
           f"{recovered} user message(s) recovered", file=sys.stderr)
 
@@ -3265,10 +3305,10 @@ def cmd_show(args):
     s = _pick_session(args)
     if s is None:
         sys.exit("convo: no readable messages in that session")
-    _report_partial_session(s)
     if getattr(args, "from_user", False):
         _show_from_user(args, s)
         return
+    _report_partial_session(s)
     if args.json:
         pairs = _tail(build_pairs(s), args.n)
         data = {

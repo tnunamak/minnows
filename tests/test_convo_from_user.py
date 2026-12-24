@@ -47,6 +47,9 @@ class VerdictTests(unittest.TestCase):
             (f"{NOTE}\n\nPaint the shed green.", "agent"),
             (f"{SCHEDULED}\n\nSweep the yard.", "automation"),
             ("Delegated task node:7 reached a terminal state: completed.", "automation"),
+            ('Delegated task "Paint the "old" shed" [completed] in child thread thread:delegated-task:7:\nPainted.',
+             "automation"),
+            ('<hook_prompt hook_run_id="stop:1">Sweep before you stop.</hook_prompt>', "automation"),
             ("<task-notification>\n<task-id>x1</task-id>\n</task-notification>", "automation"),
             ("Pull request #7 (https://example.test/yard/pull/7) was merged into main by bot as 1a2b3c4, "
              "so T3 Code stopped watching it.", "automation"),
@@ -95,6 +98,15 @@ class VerdictTests(unittest.TestCase):
             with self.subTest(reason):
                 self.assertEqual((verdict.sender, verdict.reason), ("unsure", reason))
                 self.assertTrue(verdict.shown)
+
+    def test_typed_text_in_a_temporary_folder_is_unsure(self):
+        for folder, expected in (("/tmp/shop", "unsure"), ("/yard/.tmp/try", "unsure"), ("/yard/tmp", "unsure"),
+                                 ("/var/folders/ab/T", "unsure"), ("/yard/tmpl", "person"), ("/yard", "person"),
+                                 (None, "person")):
+            with self.subTest(folder):
+                self.assertEqual(typed("paint the shed", folder=folder).sender, expected)
+        self.assertEqual(app("paint the shed", folder="/tmp/shop").sender, "person")    # the app marks agents
+        self.assertEqual(typed("Read TASK.md in this directory and do it.").reason, sender.REASON_STYLE)
 
     def test_a_pasted_notice_with_a_persons_question_is_shown(self):
         for text in ("Background task completed. what does this label mean?",
@@ -145,6 +157,32 @@ class ChannelTests(unittest.TestCase):
         ):
             with self.subTest(row):
                 self.assertEqual(self.claude(**row), expected)
+
+    def test_claude_app_message_without_a_key_joins_a_keyed_session(self):
+        tracker = sender.ChannelTracker("claude")
+        queued = {"type": "attachment", "entrypoint": "t3-code", "attachment": {"type": "queued_command"}}
+        self.assertEqual(tracker.channel(queued), "unknown")
+        self.assertFalse(tracker.settled)
+        self.assertEqual(tracker.channel(claude_row("paint the shed", AFTER, **APP)), "app")
+        self.assertEqual(tracker.channel(queued), "app")
+        self.assertTrue(tracker.settled)
+
+    def test_claude_card_channel_depends_on_the_client_and_on_who_started_the_session(self):
+        handoff = "Context handoff (3 messages)\nThread: thread:delegated-task:1\n\nUser message:\nsweep"
+        for first, marks, expected in (
+            ("paint the shed", {"entrypoint": "cli"}, "card"),
+            ("paint the shed", {}, "card"),
+            ("paint the shed", APP, "app-card"),
+            (f"{NOTE}\n\nPaint the shed.", APP, "agent-card"),
+            ("Act as the painting sub-agent for this task. Paint the shed.", APP, "agent-card"),
+            (handoff, APP, "agent-card"),
+            ("paint the shed", {"entrypoint": "t3-code"}, "agent-card"),
+            ("paint the shed", {"entrypoint": "sdk-py"}, "agent-card"),
+        ):
+            with self.subTest(first[:30], marks=marks):
+                tracker = sender.ChannelTracker("claude")
+                tracker.channel(claude_row(first, AFTER, **marks))
+                self.assertEqual(tracker.channel(card_row({"Colour?": "Red"}, AFTER, **marks)), expected)
 
     def codex(self, head, *rows):
         tracker = sender.ChannelTracker("codex")
@@ -213,6 +251,20 @@ class RulesTests(unittest.TestCase):
 def claude_row(text, ts, **marks):
     return {"type": "user", "timestamp": ts, "cwd": "/yard", "isMeta": False,
             "message": {"content": text}, **marks}
+
+
+def queued_row(prompt, ts, client="t3-code", **attachment):
+    """A message sent while the agent worked.  The app records no origin and no key on it."""
+    return {"type": "attachment", "timestamp": ts, "cwd": "/yard", "entrypoint": client,
+            "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, **attachment}}
+
+
+def card_row(answers, ts, notes=None, **marks):
+    questions = [{"question": q, "options": [{"label": "Red"}, {"label": "Blue"}]} for q in answers]
+    return {"type": "user", "timestamp": ts, "cwd": "/yard", **marks,
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "The gate card was answered"}]},
+            "toolUseResult": {"questions": questions, "answers": answers,
+                              "annotations": {q: {"notes": n} for q, n in (notes or {}).items()}}}
 
 
 APP = {"entrypoint": "t3-code", "turnAttributionKey": "k", "promptSource": "sdk"}
@@ -412,6 +464,100 @@ class CommandTests(unittest.TestCase):
             conn.execute("UPDATE source_files SET content_hash = 'new', policy_version = 'older'")
         self.assertEqual(self.found("search", "why gate", "--from-user"), [])
 
+    def test_every_command_knows_the_folder_of_the_session(self):
+        self.write(self.root / "claude/-tmp-shop/try.jsonl",
+                   [{**claude_row("the hinge squeaks", AFTER, entrypoint="cli"), "cwd": "/tmp/shop"}])
+        self.assertEqual(self.found("grep", "hinge", "--from-user", "--all-projects"), [("the hinge squeaks", "unsure")])
+        self.run_convo("sync")
+        self.assertEqual(self.found("search", "hinge", "--from-user"), [("the hinge squeaks", "unsure")])
+        self.assertIn(sender.REASON_TEMP_FOLDER, self.run_convo("show", "try", "--from-user", "--all-projects")[0])
+        self.assertIn(sender.REASON_TEMP_FOLDER, self.run_convo("list", "--from-user", "--all-projects")[0])
+
+    def test_a_message_sent_while_the_agent_worked(self):
+        image = [{"type": "text", "text": "gate with a picture"}, {"type": "image", "source": {}}]
+        self.write(self.path, [
+            queued_row("the gate, while you work", "2026-06-02T00:00:00Z"),
+            queued_row(image, "2026-06-02T00:00:01Z"),
+            queued_row(f"{NOTE}\n\ngate from an agent", "2026-06-02T00:00:02Z"),
+            queued_row("gate from a peer", "2026-06-02T00:00:03Z", origin={"kind": "peer"}),
+            queued_row("gate job", "2026-06-02T00:00:04Z", commandMode="task-notification"),
+            queued_row("gate reminder", "2026-06-02T00:00:05Z", isMeta=True),
+        ], "a")
+        expected = [("gate with a picture\n\n[image]", "person"), ("the gate, while you work", "person"), *self.GATE]
+        self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), expected)
+        plain = self.run_convo("show", str(self.path))[0]      # the unfiltered view had lost them too
+        for text in ("the gate, while you work", "gate with a picture", "gate from an agent"):
+            self.assertIn(text, plain)
+        for text in ("gate from a peer", "gate job\n", "gate reminder"):
+            self.assertNotIn(text, plain)
+        self.run_convo("sync")
+        with patch.object(convo, "_read_user_messages", side_effect=AssertionError("must use the ledger")):
+            self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), expected)
+
+    def test_answers_on_a_question_card(self):
+        self.write(self.path, [
+            card_row({"Gate colour?": "Blue"}, "2026-06-02T00:00:00Z", **APP),
+            card_row({"Gate height?": "as tall as the shed"}, "2026-06-02T00:00:01Z", **APP),
+            card_row({"Gate lock?": "(notes only)"}, "2026-06-02T00:00:02Z", {"Gate lock?": "none, it is a yard"}, **APP),
+        ], "a")
+        expected = [("none, it is a yard", "person"), ("as tall as the shed", "person"), ("[picked] Blue", "person")]
+        self.assertEqual(self.found("grep", "yard$|tall|Blue", "--from-user", "--all-projects")[:3], expected)
+        out, _, _ = self.run_convo("show", str(self.path), "--from-user")
+        self.assertIn("(asked: Gate colour?)\n[picked] Blue", out)
+        self.assertNotIn("card was answered", out)
+        self.assertIn("(asked: Gate height?)", self.run_convo("grep", "tall", "--from-user", "--all-projects")[0])
+        self.assertNotIn("as tall as", self.run_convo("show", str(self.path))[0])    # other views do not change
+        self.run_convo("sync")
+        self.assertEqual(self.found("search", "tall", "--from-user"), expected[1:2])
+        self.assertIn("(asked: Gate height?)", self.run_convo("search", "tall", "--from-user")[0])
+        err = self.run_convo("grep", "height", "--from-user", "--all-projects")[1]
+        self.assertIn("1 matched only in quoted or attached text", err)
+
+    def test_an_answer_that_an_agent_may_have_given_is_unsure(self):
+        for name, first, ts, reason in (
+            ("agent", f"{NOTE}\n\nPaint.", AFTER, sender.UNSURE_REASONS["answer"]),
+            ("early", "paint", BEFORE, sender.REASON_BEFORE_MARKS),
+        ):
+            with self.subTest(name):
+                self.write(self.root / f"claude/-yard/{name}.jsonl", [
+                    claude_row(first, ts, **APP), card_row({"Colour?": f"{name} teal"}, ts, **APP)])
+                out = json.loads(self.run_convo("grep", f"{name} teal", "--from-user", "--all-projects", "--json")[0])
+                self.assertEqual([(m["sender"], m["unsure_because"]) for m in out], [("unsure", reason)])
+
+    def test_the_new_part_of_a_log_uses_what_the_indexed_part_showed(self):
+        self.write(self.path, [claude_row(f"{NOTE}\n\nPaint.", "2026-06-01T00:00:00Z", **APP)])
+        self.run_convo("sync")
+        self.write(self.path, [queued_row("the gate, please", "2026-06-02T00:00:00Z"),
+                               card_row({"Colour?": "gate teal"}, "2026-06-02T00:00:01Z", **APP)], "a")
+        grown = [("the gate, please", "person"), ("gate teal", "unsure")]
+        self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), grown)
+        self.run_convo("sync")
+        self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), grown)
+
+    def test_only_claude_logs_indexed_by_the_version_before_are_read_again(self):
+        codex = self.codex("old", {"originator": "codex_cli_rs", "source": "cli"}, [self.codex_user("gate by hand")])
+        self.run_convo("sync")
+        db = self.root / "ledger/ledger.sqlite3"
+        with contextlib.closing(sqlite3.connect(db)) as conn, conn:
+            versions = dict(conn.execute("SELECT harness, policy_version FROM source_files"))
+            conn.execute("UPDATE source_files SET policy_version = ?", (convo.LEDGER_POLICY_VERSION,))
+        self.assertEqual(versions, {"claude": convo.LEDGER_CLAUDE_POLICY_VERSION, "codex": convo.LEDGER_POLICY_VERSION})
+        read, real = [], convo._read_user_messages
+        with patch.object(convo, "_read_user_messages", side_effect=lambda *a, **k: read.append(a[1]) or real(*a, **k)):
+            self.found("grep", "gate", "--from-user", "--all-projects")
+        self.assertEqual([str(path) for path in read], [str(self.path)])
+        self.assertNotIn(str(codex), map(str, read))
+
+    def test_a_damaged_log_with_only_words_beside_a_marker_says_that_lines_were_skipped(self):
+        row = claude_row("why does the gate say # AGENTS.md instructions?", AFTER, **APP)
+        del row["isMeta"]
+        self.path.write_text(json.dumps(row) + "\n{broken\n" + '{"type": "assistant", "message": \n')
+        out, err, code = self.run_convo("show", str(self.path), "--from-user")
+        self.assertEqual(code, 0, err)
+        self.assertIn("why does the gate say", out)
+        self.assertEqual(err.count("partial session"), 1)
+        self.assertIn("2 unparseable line(s) skipped, 1 user message(s) recovered", err)
+
     def test_words_beside_a_marker_in_a_whole_document_log(self):
         path = self.root / "gemini/yard/chats/session-1.json"
         path.parent.mkdir(parents=True)
@@ -479,6 +625,15 @@ class CommandTests(unittest.TestCase):
         with patch.object(convo, "PARALLEL_READ_BYTES", 0), patch("concurrent.futures.ProcessPoolExecutor", Pool):
             self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), inline)
         self.assertEqual(len(jobs), 1)
+
+    def test_many_ledger_lookups_give_the_same_answer(self):
+        self.run_convo("sync")
+        loaded, real = [], convo.ledger_lib.LedgerReader.load_pages
+        with patch.object(convo, "PARALLEL_LOOKUPS", 1), \
+                patch.object(convo.ledger_lib.LedgerReader, "load_pages",
+                             lambda reader, ids: loaded.append(ids) or real(reader, ids)):
+            self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), self.GATE)
+        self.assertEqual([len(ids) for ids in loaded], [1])
 
     def test_no_match_exits_1_and_a_bad_pattern_is_reported(self):
         self.assertEqual(self.run_convo("grep", "zebra", "--from-user", "--all-projects")[2], 1)
