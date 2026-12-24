@@ -14,6 +14,7 @@ import os
 import re
 import sqlite3
 import stat
+import unicodedata
 import fcntl
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -41,6 +42,7 @@ class Message:
     role: str
     text: str
     timestamp: Optional[str]
+    channel: Optional[str] = None    # how a user message arrived; see convo_sender.py
 
 
 @dataclass(frozen=True)
@@ -57,6 +59,64 @@ class ParsedSource:
     messages: Iterable[Message]
     source_status: str = "present"
     parser_error: Optional[str] = None
+
+
+# An app that marks agent messages starts them with this; see convo_sender.NOTE_RE.
+_AGENT_NOTE_PREFIX = "[T3 Code: "
+
+
+def search_terms(text: str) -> set[str]:
+    """Word terms, folded the way the FTS index folds them (case and accents)."""
+    folded = unicodedata.normalize("NFKD", text)
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    return set(re.findall(r"[^\W_]+", folded.casefold(), flags=re.UNICODE))
+
+
+@contextmanager
+def open_for_reading():
+    """The existing ledger, or None.  Never creates, migrates, or writes one."""
+    db_path = data_dir_from_environment() / "ledger.sqlite3"
+    if not db_path.exists():
+        yield None
+        return
+    try:
+        conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        reader = LedgerReader(conn)
+        usable = reader.has_channels()
+    except sqlite3.Error:
+        yield None                   # a direct read of the logs still answers the question
+        return
+    try:
+        yield reader if usable else None
+    finally:
+        conn.close()
+
+
+class LedgerReader:
+    """The few read-only queries that ``--from-user`` needs."""
+
+    def __init__(self, conn: sqlite3.Connection):
+        self._conn = conn
+
+    def has_channels(self) -> bool:
+        return any(row["name"] == "channel" for row in self._conn.execute("PRAGMA table_info(messages)"))
+
+    def marks_since(self) -> Optional[str]:
+        """Time of the first message this machine's app marked as an agent's."""
+        row = self._conn.execute("SELECT value FROM sender_facts WHERE key = 'marks_since'").fetchone()
+        return row["value"] if row else None
+
+    def user_message_sources(self, policy_version: str) -> dict:
+        return {row["path"]: row for row in self._conn.execute(
+            "SELECT id, path, size, mtime_ns, CAST(device AS INTEGER) AS device, CAST(inode AS INTEGER) AS inode, "
+            "session_id, project FROM source_files "
+            "WHERE policy_version = ? AND source_status IN ('present', 'partial', 'skipped')", (policy_version,))}
+
+    def user_messages(self, source_id: int) -> list:
+        return [(row["text"], row["message_ts"], row["channel"]) for row in self._conn.execute(
+            "SELECT text, message_ts, channel FROM messages WHERE source_id = ? AND role = 'user' ORDER BY ordinal",
+            (source_id,))]
 
 
 def data_dir_from_environment() -> Path:
@@ -185,6 +245,7 @@ class Ledger:
                 f"ledger schema version {current_version} is newer than supported version {SCHEMA_VERSION}"
             )
         if current_version == SCHEMA_VERSION:
+            Ledger._add_sender_columns(conn)
             return
         conn.executescript("""
             CREATE TABLE IF NOT EXISTS source_files (
@@ -236,7 +297,21 @@ class Ledger:
             if column not in existing_columns:
                 kind = "INTEGER" if column == "source_cap" else "TEXT"
                 conn.execute(f"ALTER TABLE source_files ADD COLUMN {column} {kind}")
+        Ledger._add_sender_columns(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    @staticmethod
+    def _add_sender_columns(conn: sqlite3.Connection) -> None:
+        """Purely additive, so the schema version stays and an older convo can still use the file."""
+        if any(row["name"] == "channel" for row in conn.execute("PRAGMA table_info(messages)")):
+            return
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS sender_facts (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            try:
+                conn.execute("ALTER TABLE messages ADD COLUMN channel TEXT")
+            except sqlite3.OperationalError as exc:
+                if "duplicate column" not in str(exc):   # another process added it first
+                    raise
 
     @contextmanager
     def sync_lock(self):
@@ -336,13 +411,21 @@ class Ledger:
                   parser_version, policy_version, source_cap, source.session_id, source.project))
             source_id = cursor.lastrowid
         rows = []
+        first_note = None
+        insert = "INSERT INTO messages(source_id, ordinal, role, text, message_ts, channel) VALUES (?, ?, ?, ?, ?, ?)"
         for ordinal, message in enumerate(source.messages):
-            rows.append((source_id, ordinal, message.role, message.text, message.timestamp))
+            rows.append((source_id, ordinal, message.role, message.text, message.timestamp, message.channel))
+            if (message.channel == "app" and message.timestamp and message.text.startswith(_AGENT_NOTE_PREFIX)
+                    and (first_note is None or message.timestamp < first_note)):
+                first_note = message.timestamp
             if len(rows) >= 500:
-                conn.executemany("INSERT INTO messages(source_id, ordinal, role, text, message_ts) VALUES (?, ?, ?, ?, ?)", rows)
+                conn.executemany(insert, rows)
                 rows.clear()
         if rows:
-            conn.executemany("INSERT INTO messages(source_id, ordinal, role, text, message_ts) VALUES (?, ?, ?, ?, ?)", rows)
+            conn.executemany(insert, rows)
+        if first_note:
+            conn.execute("INSERT INTO sender_facts(key, value) VALUES ('marks_since', ?) "
+                         "ON CONFLICT(key) DO UPDATE SET value = min(value, excluded.value)", (first_note,))
 
     def record_parse_failure(self, harness: str, path: Path, stat_result, error: Exception,
                              parser_version: str = "", policy_version: str = "",
@@ -501,7 +584,47 @@ class Ledger:
         terms = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
         return " AND ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms) or None
 
-    def search(self, query: str, limit: int = 20, context: int = 1) -> list[dict]:
+    def marks_since(self) -> Optional[str]:
+        return LedgerReader(self._connect()).marks_since()
+
+    def matching_user_messages(self, query: str, since: Optional[str] = None) -> Iterable[sqlite3.Row]:
+        """Every user message that matches, best first; the caller decides who sent it."""
+        fts_query = self._fts_query(query)
+        if not fts_query:
+            return ()
+        return self._connect().execute("""
+                SELECT m.id, m.text, m.message_ts, m.channel
+                FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                WHERE messages_fts MATCH ? AND m.role = 'user' AND (? IS NULL OR m.message_ts >= ?)
+                ORDER BY bm25(messages_fts) ASC, m.message_ts DESC, m.id DESC
+        """, (fts_query, since, since))
+
+    def message_details(self, message_ids: list[int], context: int) -> list[dict]:
+        """The same fields as ``search`` for known messages, in the given order."""
+        conn, out = self._connect(), []
+        for message_id in message_ids:
+            row = conn.execute("""
+                    SELECT m.id, m.source_id, m.ordinal, m.role, m.text, m.message_ts,
+                           s.harness, s.path, s.session_id, s.project, s.source_status
+                    FROM messages m JOIN source_files s ON s.id = m.source_id WHERE m.id = ?
+            """, (message_id,)).fetchone()
+            out.append(self._result(conn, row, max(0, min(context, 5))))
+        return out
+
+    @staticmethod
+    def _result(conn: sqlite3.Connection, row: sqlite3.Row, context: int) -> dict:
+        nearby = conn.execute("""
+                SELECT role, text, message_ts FROM messages
+                WHERE source_id = ? AND ordinal BETWEEN ? AND ? ORDER BY ordinal
+        """, (row["source_id"], row["ordinal"] - context, row["ordinal"] + context)).fetchall()
+        return {"message_id": row["id"], "harness": row["harness"], "session_id": row["session_id"],
+                "project": row["project"], "path": row["path"], "role": row["role"],
+                "text": row["text"], "timestamp": row["message_ts"],
+                "source_status": row["source_status"], "completeness": _completeness(row["source_status"]),
+                "content_basis": "snapshot",
+                "context": [dict(item) for item in nearby]}
+
+    def search(self, query: str, limit: int = 20, context: int = 1, since: Optional[str] = None) -> list[dict]:
         fts_query = self._fts_query(query)
         if not fts_query:
             return []
@@ -514,9 +637,9 @@ class Ledger:
                        bm25(messages_fts) AS relevance
                 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
                 JOIN source_files s ON s.id = m.source_id
-                WHERE messages_fts MATCH ?
+                WHERE messages_fts MATCH ? AND (? IS NULL OR m.message_ts >= ?)
                 ORDER BY relevance ASC, m.message_ts DESC, m.id DESC LIMIT ?
-        """, (fts_query, limit)).fetchall()
+        """, (fts_query, since, since, limit)).fetchall()
         results = []
         for row in rows:
             nearby = conn.execute("""
