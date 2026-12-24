@@ -1503,8 +1503,8 @@ class ShowFromUserQueuedCommandAttachmentTests(unittest.TestCase):
     421 occurrences found in one session file alone). `commandMode` distinguishes a
     real human prompt ("prompt") from an unrelated queued-command use, background
     task-notification delivery ("task-notification"), which must NOT be attributed
-    to the user. Only `origin.kind == "human"` with `commandMode == "prompt"` is a
-    real human message and must surface in `--from-user`.
+    to the user. A terminal records `origin.kind == "human"` on a prompt; an app
+    records no origin (see test_convo_from_user.py). Both must surface in `--from-user`.
     """
 
     def setUp(self):

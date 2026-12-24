@@ -29,6 +29,10 @@ PERSON, AGENT, AUTOMATION, UNSURE = "person", "agent", "automation", "unsure"
 # client that marks messages from agents.  COPY: an earlier message repeated by the client.
 CH_TERMINAL, CH_APP, CH_ANSWER, CH_COPY = "terminal", "app", "answer", "copy"
 CH_SCRIPT, CH_UNKNOWN, CH_AGENT, CH_AUTOMATION = "script", "unknown", "agent", "automation"
+# Answers on a question card (text from ``card_text``): in a terminal, in the app, and in a
+# session that an agent started or a program runs, where that agent may have answered.
+CH_CARD, CH_APP_CARD, CH_AGENT_CARD = "card", "app-card", "agent-card"
+_CARDS = (CH_CARD, CH_APP_CARD, CH_AGENT_CARD)
 
 UNSURE_REASONS = {
     CH_ANSWER: "answer to an agent's question; a person or an agent may have given it",
@@ -42,6 +46,7 @@ REASON_COMMAND = "the app cannot mark an agent message that starts with a comman
 REASON_TYPED_END = "opens like a script or agent, but a person may have typed the last line"
 REASON_PROGRAM_TEXT = "opens like a program's notice, but arrived as typed text"
 REASON_TERMINAL = "opens with terminal output that a person may have pasted"
+REASON_TEMP_FOLDER = "typed in a temporary folder, where scripts also start agents"
 REASON_NOTE_INSIDE = "follows an agent's message in the same record"
 
 
@@ -81,6 +86,18 @@ class ChannelTracker:
         self.copied_before = 0       # records with a smaller ordinal were copied from a parent
         self._head_seen = False
         self._questions: list[str] = []
+        self._app_turn_seen = False  # Claude: the app ran a turn in this session
+        self._agent_started: Optional[bool] = None   # Claude: None before the first prompt
+        self._client = None
+
+    @property
+    def settled(self) -> bool:
+        """True when no further row can change how later rows are read."""
+        if self.harness == "codex":
+            return False
+        if self.harness != "claude" or self._client not in (None, "t3-code"):
+            return self.harness != "claude" or self._client is not None
+        return self._app_turn_seen and self._agent_started is not None
 
     def channel(self, row: dict, text: str = "") -> str:
         """Channel of this row's user text.  Call it for every row: some rows only set state."""
@@ -92,8 +109,15 @@ class ChannelTracker:
             return CH_AGENT          # a subagent's "user" is the agent that started it
         return CH_TERMINAL
 
-    @staticmethod
-    def _claude(row: dict) -> str:
+    def _claude(self, row: dict) -> str:
+        self._client = row.get("entrypoint") or self._client
+        self._app_turn_seen = self._app_turn_seen or bool(row.get("turnAttributionKey"))
+        if self._agent_started is None and (prompt := _claude_prompt(row)):
+            self._agent_started = _opens_an_agents_session(prompt)
+        if claude_card(row):
+            if row.get("entrypoint") in (None, *_PERSON_CLIENTS):
+                return CH_CARD
+            return CH_APP_CARD if self._app_turn_seen and not self._agent_started else CH_AGENT_CARD
         attachment = row.get("attachment")
         source = attachment if isinstance(attachment, dict) else row
         origin = source.get("origin")
@@ -107,9 +131,10 @@ class ChannelTracker:
             return CH_AUTOMATION
         client = row.get("entrypoint")
         if client == "t3-code":
-            # The app gives each of its turns a key.  A script that starts the CLI inside the
-            # app's environment inherits the client name but not the key.
-            return CH_APP if row.get("turnAttributionKey") else CH_UNKNOWN
+            # The app gives its turns a key.  A script that starts the CLI inside the app's
+            # environment inherits the client name but not the key.  A message sent while the
+            # agent worked has no key of its own; it joined a turn that has one.
+            return CH_APP if self._app_turn_seen else CH_UNKNOWN
         if client is None or client in _PERSON_CLIENTS:
             return CH_TERMINAL
         return CH_SCRIPT if str(client).startswith("sdk") else CH_UNKNOWN
@@ -176,6 +201,7 @@ NOTE_RE = re.compile(_NOTE)
 _SERVER_NOTICE = (
     r"Delegated tasks? (?:node:|[\w:%.-]+ (?:reached a terminal state|asked a question|is blocked on a question))"
     r"|Delegated tasks [^\n]{1,2000}? reached terminal states"
+    r"|Delegated task \"[^\n]{1,500}?\" \[[\w -]{1,40}\] in child thread "
     r"|Background task completed\."
     r"|Background command completed \(exit "
     r"|Update on pull requests? #?\d*[^\n]{0,300}which T3 Code is watching for you"
@@ -191,7 +217,7 @@ _HISTORY_RE = re.compile(r"\[Historical user; user_message; [^\]]*\]\s*")
 
 # Text that only a program writes, whatever the client.
 _PROGRAM_RE = re.compile(
-    r"<task-notification\b|<codex_internal_context\b|<environment_context>|<user_instructions>|<turn_aborted>"
+    r"<task-notification\b|<hook_prompt\b|<codex_internal_context\b|<environment_context>|<user_instructions>|<turn_aborted>"
     r"|This session is being continued from a previous conversation"
     r"|Base directory for this skill:|Stop hook feedback:|\[Request interrupted by user"
     r"|<bash-std(?:out|err)>|Subagent completed: /|The following is the Codex agent history"
@@ -256,6 +282,85 @@ def _split_attached(text: str) -> tuple[str, list]:
 
 
 # --------------------------------------------------------------------------------------
+# Claude rows: the prompt that opened a session, and question cards
+# --------------------------------------------------------------------------------------
+
+_AGENTS_THREAD_RE = re.compile(r"Thread: (?:thread:delegated-task:|mcp:launch:)")
+_FIELD, _ENTRY = "\x1f", "\x1e"      # separators that no typed text holds
+_NO_OPTION = "(notes only)"          # the client's own words for a note without a choice
+
+
+def _claude_prompt(row: dict) -> str:
+    """The text of a row that can be the first prompt of a session; empty for other rows."""
+    if row.get("type") != "user" or row.get("isMeta") or row.get("isCompactSummary"):
+        return ""
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, list):
+        content = "\n\n".join(b["text"] for b in content if isinstance(b, dict) and isinstance(b.get("text"), str))
+    text = content.strip() if isinstance(content, str) else ""
+    return "" if text.startswith("<") else text
+
+
+def _opens_an_agents_session(prompt: str) -> bool:
+    return bool(NOTE_RE.match(prompt) or _ROLE_BRIEF_RE.match(prompt)
+                or (_HANDOFF_RE.match(prompt) and _AGENTS_THREAD_RE.search(prompt[:1000])))
+
+
+def claude_card(row: dict) -> Optional[dict]:
+    """The result of a question card that somebody answered, or None."""
+    result = row.get("toolUseResult")
+    if row.get("type") == "user" and isinstance(result, dict) and isinstance(result.get("questions"), list) \
+            and isinstance(result.get("answers"), dict) and result["answers"]:
+        return result
+    return None
+
+
+def card_text(result: dict) -> str:
+    """The answers of a card as one text, to store and to give to ``classify``.
+
+    Each entry holds the question, the options that were picked, and the words that were typed.
+    """
+    options = {}
+    for question in result["questions"]:
+        if isinstance(question, dict):
+            options[question.get("question")] = {
+                str(o.get("label")) for o in question.get("options") or [] if isinstance(o, dict)}
+    notes = result.get("annotations")
+    notes = notes if isinstance(notes, dict) else {}
+    entries = []
+    for question, answer in result["answers"].items():
+        answer = ", ".join(map(str, answer)) if isinstance(answer, list) else str(answer)
+        labels = options.get(question, set())
+        picked = answer in labels or (bool(answer) and all(part in labels for part in answer.split(", ")))
+        note = notes.get(question)
+        note = note.get("notes") if isinstance(note, dict) else None
+        typed = [] if picked or answer.strip() == _NO_OPTION else [answer.strip()]
+        typed += [note.strip()] if isinstance(note, str) else []
+        fields = (str(question), answer if picked else "", "\n".join(filter(None, typed)))
+        if any(fields[1:]):
+            entries.append(_FIELD.join(re.sub(f"[{_FIELD}{_ENTRY}]", " ", f) for f in fields))
+    return _ENTRY.join(entries)
+
+
+def _card_verdict(text: str, channel: str, ts: Optional[str], marks_since: Optional[str]) -> Verdict:
+    words, questions = [], []
+    for entry in text.split(_ENTRY):
+        question, picked, typed = (entry.split(_FIELD) + ["", ""])[:3]
+        questions.append(Attachment("question", question))
+        # The agent wrote the options, so a picked one is labelled: it is a choice, not a quote.
+        words += [f"[picked] {picked}"] if picked else []
+        words += [typed] if typed else []
+    if channel == CH_AGENT_CARD:
+        reason = UNSURE_REASONS[CH_ANSWER]
+    elif channel == CH_APP_CARD and (not marks_since or not ts or ts < marks_since):
+        reason = REASON_BEFORE_MARKS     # nothing shows yet whether an agent started the session
+    else:
+        reason = ""
+    return Verdict(UNSURE if reason else PERSON, "\n".join(words), reason, questions)
+
+
+# --------------------------------------------------------------------------------------
 # Terminal text: a script that types into a terminal leaves the same marks as a person
 # --------------------------------------------------------------------------------------
 
@@ -283,6 +388,8 @@ _PERSONAL_RE = re.compile(
     r"\b(?:I'm (?:not sure|confused|lost|trying)|I don't (?:know|understand|think|want|see)|not sure"
     r"|I (?:just|think|thought|hope|wish|guess|want|need|like)\b)")
 _LONG = 160
+_ORDER_FILE_RE = re.compile(r"Read (?:the file )?[\w./~-]+\.(?:md|txt)\b")     # how a script hands over a brief
+_TEMP_FOLDER_RE = re.compile(r"/\.?tmp(?:/|\Z)|\A(?:/private)?/var/folders/")
 
 
 def reads_like_a_report(text: str) -> bool:
@@ -292,7 +399,7 @@ def reads_like_a_report(text: str) -> bool:
     """
     text = re.sub(r"\A(?:\s*\[(?:image|Image|Thread:)[^\]]*\])+", "", text).strip()
     label = bool(_LABEL_RE.match(text))
-    if label and text[:1] == "[":
+    if (label and text[:1] == "[") or _ORDER_FILE_RE.match(text):
         return True
     if text[:1].islower() or _CASUAL_RE.search(text):
         return False
@@ -375,20 +482,26 @@ def has_agent_note(text: str, channel: Optional[str]) -> bool:
 
 
 def classify(text: str, channel: Optional[str], ts: Optional[str] = None,
-             marks_since: Optional[str] = None, rules: Optional[Rules] = None) -> Verdict:
-    """Name the sender of one user message.
+             marks_since: Optional[str] = None, rules: Optional[Rules] = None,
+             folder: Optional[str] = None) -> Verdict:
+    """Name the sender of one user message.  ``folder`` is where its session ran.
 
     ``marks_since`` is the time of the first agent note seen on this machine.  The app only
     started to mark agents at some version, so an unmarked message proves nothing before it.
     """
     channel = channel or CH_UNKNOWN
+    if channel in _CARDS:
+        return _card_verdict(text, channel, ts, marks_since)
     text = text.strip()
     if channel == CH_AGENT:
         return Verdict(AGENT, text)
     if channel == CH_AUTOMATION:
         return Verdict(AUTOMATION, text)
     if channel == CH_TERMINAL:
-        return _typed(text, rules)
+        verdict = _typed(text, rules)
+        if verdict.sender == PERSON and folder and _TEMP_FOLDER_RE.search(folder):
+            return Verdict(UNSURE, verdict.words, REASON_TEMP_FOLDER, verdict.attached)
+        return verdict
     return _through_app(text, channel, ts, marks_since, rules)
 
 

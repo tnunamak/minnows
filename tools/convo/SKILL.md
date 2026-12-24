@@ -121,12 +121,16 @@ What to know when you read the result:
 - When a program attached something to a person's message (a hook notice, a quoted reply, a file,
   a handoff from another session), only the person's words are searched and shown. The rest is in
   `attached` in `--json`. `--json` also has `sender` and `unsure_because`.
+- An answer on a Claude Code question card is included, with the question beside it. `[picked]`
+  marks an option that the person chose; the agent wrote those words. Do not quote them as the
+  person's own.
 - `grep` and `search` list the person's messages first, then the unsure ones. `grep` reads every
   session in the window, so `--limit` does not bound it. `--since` goes by the time of the message.
 - Many messages are unsure when they are older than the app's own agent marks: an unmarked message
   proves nothing from before that time. `convo` finds that time in the logs.
 - A script that types into a terminal leaves the same marks as a person. Text that reads like a
-  status report is therefore unsure, but a short scripted line can still pass as a person's. To
+  status report is therefore unsure, and so is all terminal text from a session in a temporary
+  folder, where scripts often start agents. A short scripted line can still pass as a person's. To
   name your own scripts, put regular expressions for their openings in
   `~/.config/minnows/convo-senders.json` (or `$CONVO_SENDER_RULES`):
   `{"automation": ["\\[nightly-build\\]"], "agent": ["\\[planner\\]"]}`. They match at the start
@@ -222,8 +226,8 @@ the history, print the plain text form directly.
 - **Task notifications without `--from-user`**: Claude Code writes background-task notices
   (`<task-notification>...</task-notification>`) as `type: "user"` rows. The unfiltered views show
   them as user messages. `--from-user` leaves them out.
-- **`--from-user` gaps**: an answer to an agent's multiple-choice question is unsure, because an
-  agent can answer it too. Subagent transcripts have no messages from a person, so `--from-user`
+- **`--from-user` gaps**: an answer to an agent's question is unsure when an agent may have given
+  it: in Codex app sessions, and in Claude Code sessions that an agent or a program started. Subagent transcripts have no messages from a person, so `--from-user`
   skips them. What a client itself files as a message (project instructions, a slash command
   without arguments and its output) is left out and not counted.
 - **Text that only `--from-user` shows**: the unfiltered views leave out a message that contains a
