@@ -1,6 +1,6 @@
 ---
 name: convo-history
-description: "Read past agent conversation history across harnesses (Claude Code, Codex CLI, Gemini CLI, Qwen Code, Pi, DeepSeek Harness) via the `convo` CLI. Use when the user asks to recall, print, search, or summarize earlier sessions — 'what did we discuss', 'print the last N messages', 'find where we talked about X', 'what did I ask you yesterday', 'pull up that earlier conversation', 'read our history', 'what was the conclusion in the other session'. The signature view is the clean transcript: each user prompt paired with only the agent's FINAL reply before the next prompt, tool-call noise stripped. Works cross-harness so you can read Codex/Gemini/Qwen/Pi/dsh logs from Claude and vice-versa. Triggers: 'last N messages', 'our conversation', 'previous session', 'what did we say', 'search my sessions', 'recall what I asked', 'read the transcript'."
+description: "Read past agent conversation history across harnesses (Claude Code, Codex CLI, Gemini CLI, Qwen Code, Pi, DeepSeek Harness) via the `convo` CLI. Use when the user asks to recall, print, search, or summarize earlier sessions — 'what did we discuss', 'print the last N messages', 'find where we talked about X', 'what did I ask you yesterday', 'what did the user say about X', 'pull up that earlier conversation', 'read our history', 'what was the conclusion in the other session'. The signature view is the clean transcript: each user prompt paired with only the agent's FINAL reply before the next prompt, tool-call noise stripped. Works cross-harness so you can read Codex/Gemini/Qwen/Pi/dsh logs from Claude and vice-versa. Triggers: 'last N messages', 'our conversation', 'previous session', 'what did we say', 'search my sessions', 'recall what I asked', 'read the transcript'."
 ---
 
 # convo — cross-harness conversation history
@@ -36,9 +36,12 @@ convo show <id> --json         # structured exchanges for programmatic use
 convo grep 'god files'         # search turn text across sessions in this project
 convo grep 'X' --all-projects --since 30d
 convo grep 'X' --include-subagents      # also search Task-tool subagent transcripts
-convo show <id> --from-user             # only the human's own messages, no agent replies
+convo grep 'X' --from-user --all-projects --since 60d   # only what a PERSON wrote about X
+convo show <id> --from-user             # only what a person wrote in one session
+convo list --from-user                  # sessions a person wrote in
 convo sync                     # incrementally persist normalized text from all sources
 convo search 'SQLite ledger'   # ranked FTS search of retained message snapshots
+convo search 'X' --from-user --since 60d   # the same, only what a person wrote
 convo status                   # source presence, retained rows, and parser health
 ```
 
@@ -98,8 +101,39 @@ skipped entirely, with a `corrupt/unreadable session skipped` message.
 - `--no-color` — plain text.
 - `grep --include-subagents` — also search Claude Code subagent (Task-tool) transcripts,
   labeled distinctly from their parent session.
-- `show --from-user` — print only the human's own messages (no agent replies): the
-  ask/decision trail for "give me the whole story" without the noise.
+- `--from-user` — only what a person wrote. See the next section.
+
+### `--from-user`: what a person said
+
+Logs file every message to an agent under "user": what a person typed, but also what another
+agent sent, what a scheduled task or hook wrote, and job results. **Before you write "the user
+said X", find X with `--from-user` and quote only a `[person]` result.** The filter works for
+`list`, `show`, `grep`, and `search`. It gives each message one of four senders:
+
+- **person** — the log has the marks of a person's message. Read the whole message before you quote
+  it: people also paste an agent's sentence by hand and comment on it.
+- **unsure** — shown, marked `[unsure]` with the reason. Do not quote it as the person. Say that
+  you are not sure, or read the session around it.
+- **agent**, **automation** — left out. The count is on stderr.
+
+What to know when you read the result:
+
+- When a program attached something to a person's message (a hook notice, a quoted reply, a file,
+  a handoff from another session), only the person's words are searched and shown. The rest is in
+  `attached` in `--json`. `--json` also has `sender` and `unsure_because`.
+- `grep` and `search` list the person's messages first, then the unsure ones. `grep` reads every
+  session in the window, so `--limit` does not bound it. `--since` goes by the time of the message.
+- Many messages are unsure when they are older than the app's own agent marks: an unmarked message
+  proves nothing from before that time. `convo` finds that time in the logs.
+- A script that types into a terminal leaves the same marks as a person. Text that reads like a
+  status report is therefore unsure, but a short scripted line can still pass as a person's. To
+  name your own scripts, put regular expressions for their openings in
+  `~/.config/minnows/convo-senders.json` (or `$CONVO_SENDER_RULES`):
+  `{"automation": ["\\[nightly-build\\]"], "agent": ["\\[planner\\]"]}`. They match at the start
+  of a message and apply at once, without a new sync.
+- Run `convo sync` first when speed matters. `grep` and `list` take unchanged sessions from the
+  ledger and read only the new part of a log that grew. Without a ledger they read all logs in the
+  window. They never create or change the ledger.
 
 ### `show --mode`
 - `final` (default): user prompt + agent's **last** text reply per exchange.
@@ -185,11 +219,16 @@ the history, print the plain text form directly.
   Successful assistant replies (`assistant/message`, text chunks) and `tool/*` events are
   parsed from inferred shapes and are untested against real dsh output. Reading `.zstd`
   needs Python 3.14 (`compression.zstd`) or the `zstd` CLI.
-- **`--from-user`/task-notification turns**: Claude Code injects background-task-completion
-  notices (`<task-notification>...</task-notification>`) as `type: "user"` rows. They are
-  not yet recognized as system/meta content the way `<command-name>`/compaction markers are,
-  so they currently appear as if they were a real human message in every mode, including
-  `--from-user`. Known, not silently different from existing `final`/`text`/`full` behavior.
+- **Task notifications without `--from-user`**: Claude Code writes background-task notices
+  (`<task-notification>...</task-notification>`) as `type: "user"` rows. The unfiltered views show
+  them as user messages. `--from-user` leaves them out.
+- **`--from-user` gaps**: an answer to an agent's multiple-choice question is unsure, because an
+  agent can answer it too. Subagent transcripts have no messages from a person, so `--from-user`
+  skips them. What a client itself files as a message (project instructions, a slash command
+  without arguments and its output) is left out and not counted.
+- **Text that only `--from-user` shows**: the unfiltered views leave out a message that contains a
+  client's marker (such as `# AGENTS.md instructions`) or starts with a pasted terminal prompt
+  (`~ >`). A person can write both, so `--from-user` shows them, and the arguments of a slash command.
 
 ## Implementation
 
