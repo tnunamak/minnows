@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +95,25 @@ class VerdictTests(unittest.TestCase):
             with self.subTest(reason):
                 self.assertEqual((verdict.sender, verdict.reason), ("unsure", reason))
                 self.assertTrue(verdict.shown)
+
+    def test_a_pasted_notice_with_a_persons_question_is_shown(self):
+        for text in ("Background task completed. what does this label mean?",
+                     "<task-notification>x</task-notification>\nwhy do i see this",
+                     "Stop hook feedback:\nrun the tests\n\nis this from you?"):
+            with self.subTest(text):
+                self.assertEqual((app(text).sender, app(text).words), ("unsure", text))
+        for text in ("Stop hook feedback: fix the fence", "Background task completed.",
+                     "<task-notification> is shown in my window",
+                     "This session is being continued from a previous conversation. I want to know when."):
+            with self.subTest(text):
+                self.assertTrue(typed(text).shown, "typed text is never hidden because of its wording")
+
+    def test_long_unclosed_tags_do_not_take_long(self):
+        for tag in ("<assistant_citations>", "<pasted_content id=1>", "<t3_context "):
+            started = time.monotonic()
+            app(tag * 5000)
+            app("</assistant_citations></pasted_content></t3_context>" + tag * 5000)
+            self.assertLess(time.monotonic() - started, 2, tag)
 
     def test_ordinary_typing_is_a_person(self):
         for text in ("ok", "can you check whether the gate closes?", "i think the fence is too tall, make it lower",
@@ -267,6 +287,62 @@ class CommandTests(unittest.TestCase):
         self.write(self.path, ROWS[:1])           # rewritten and shorter: the ledger copy is stale
         self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"), self.GATE[1:])
 
+    def test_a_rewritten_log_that_also_grew_is_read_again(self):
+        self.run_convo("sync")
+        text = self.path.read_text().replace("make the gate blue", "make the gate pink")
+        with self.path.open("r+") as stream:      # the same file, longer, with the old line boundary
+            stream.write(text + json.dumps(claude_row("gate again", "2026-06-04T00:00:00Z", **APP)) + "\n")
+        self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects"),
+                         [("gate again", "person"), ("make the gate pink", "person"), self.GATE[1]])
+
+    def codex(self, name, head, rows):
+        path = self.root / f"codex/2026/06/01/rollout-{name}.jsonl"
+        self.write(path, [{"type": "session_meta", "ordinal": 0, "payload": {"cwd": "/yard", **head}}, *rows])
+        return path
+
+    @staticmethod
+    def codex_user(text, ordinal=1):
+        return {"type": "response_item", "ordinal": ordinal, "timestamp": "2026-06-01T01:00:00Z",
+                "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+    def test_an_answer_in_the_new_part_to_a_question_in_the_indexed_part(self):
+        ask = {"type": "response_item", "payload": {
+            "type": "function_call", "name": "request_user_input",
+            "arguments": json.dumps({"questions": [{"question": "Which colour for the shed?"}]})}}
+        path = self.codex("ask", {"originator": "T3 Code"}, [self.codex_user("ask me"), ask])
+        self.run_convo("sync")
+        self.write(path, [self.codex_user("Which colour for the shed?\ngreen", 9)], "a")
+        answer = [("Which colour for the shed?\ngreen", "unsure")]
+        self.assertEqual(self.found("grep", "colour", "--from-user", "--all-projects"), answer)
+        self.run_convo("sync")
+        self.assertEqual(self.found("grep", "colour", "--from-user", "--all-projects"), answer)
+
+    def test_equal_json_spellings_are_all_read(self):
+        row = claude_row("the gate is odd", "2026-06-05T00:00:00Z", **APP)
+        block = claude_row([{"type": "tool_result", "tool_use_id": "t", "content": "x"},
+                            {"type": "text", "text": "the gate is even"}], "2026-06-05T00:00:01Z", **APP)
+        self.path.write_text(json.dumps(row).replace('"user"', '"\\u0075ser"') + "\n"
+                             + json.dumps(block, separators=(" , ", " : ")) + "\n"
+                             + json.dumps(ROWS[1]) + "\n")
+        self.assertEqual({text for text, _ in self.found("grep", "gate is", "--from-user", "--all-projects")},
+                         {"the gate is odd", "the gate is even"})
+
+    def test_search_keeps_one_state_while_a_sync_commits(self):
+        self.run_convo("sync")
+        classify, other = sender.classify, []
+
+        def sync_in_between(*args, **kwargs):
+            if not other:
+                other.append(1)
+                with contextlib.closing(sqlite3.connect(self.root / "ledger/ledger.sqlite3")) as conn, conn:
+                    conn.execute("UPDATE messages SET text = 'replaced gate'")
+            return classify(*args, **kwargs)
+
+        with patch.object(sender, "classify", sync_in_between):
+            data = json.loads(self.run_convo("search", "gate", "--from-user", "--json")[0])
+        self.assertNotIn("replaced gate", json.dumps(data))
+        self.assertEqual([m["text"] for m in data["results"]], [text for text, _ in self.GATE])
+
     def test_grep_since_uses_the_time_of_the_message(self):
         self.assertEqual(self.found("grep", "gate", "--from-user", "--all-projects", "--since", "2026-06-01T00:00:00+00:00"),
                          self.GATE[:1])
@@ -318,7 +394,9 @@ class CommandTests(unittest.TestCase):
         rows = json.loads(self.run_convo("list", "--from-user", "--all-projects", "--json")[0])
         self.assertEqual([(r["session_id"], r["person_msgs"], r["unsure_msgs"], r["first_user"]) for r in rows],
                          [("session-one", 2, 1, "make the gate blue")])
-        self.assertIn("2 person, 1 unsure", self.run_convo("list", "--from-user", "--all-projects")[0])
+        out, err, _ = self.run_convo("list", "--from-user", "--all-projects")
+        self.assertIn("2 person, 1 unsure", out)
+        self.assertIn("left out 2 from agents", err)      # one of them in the session that is not listed
 
     def test_search(self):
         self.run_convo("sync")
@@ -356,11 +434,8 @@ class CommandTests(unittest.TestCase):
 
     def test_codex_fork_repeats_are_counted_not_shown_twice(self):
         def session(name, head, rows):
-            self.write(self.root / f"codex/2026/06/01/rollout-{name}.jsonl", [
-                {"type": "session_meta", "ordinal": 0, "payload": {"cwd": "/yard", **head}},
-                *({"type": "response_item", "ordinal": n, "timestamp": "2026-06-01T01:00:00Z",
-                   "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": t}]}}
-                  for n, t in rows)])
+            self.codex(name, head, [self.codex_user(text, ordinal) for ordinal, text in rows])
+
         session("parent", {"originator": "codex_cli_rs", "source": "cli"}, [(1, "build a pond")])
         session("child", {"source": {"subagent": {"thread_spawn": {}}}, "forked_from_id": "p",
                           "subagent_history_start_ordinal": 5}, [(1, "build a pond"), (6, "dig the pond hole")])

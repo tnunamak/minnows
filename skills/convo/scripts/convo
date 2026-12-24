@@ -1823,10 +1823,15 @@ def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
     return turn.channel or sender_lib.ChannelTracker(harness).channel({})
 
 
+def _ledger_message(role: str, text: str, ts: Optional[str], channel: Optional[str]):
+    noted = role == "user" and sender_lib.has_agent_note(text, channel)
+    return ledger_lib.Message(role, text, ts, channel, noted)
+
+
 def _normalized_source(harness: str, path: Path, session: Session, stat_result) -> object:
     """Adapt the existing clean-turn parser to the ledger's narrow persistence contract."""
     messages = tuple(
-        ledger_lib.Message(turn.role, turn.text, turn.ts, _turn_channel(harness, turn))
+        _ledger_message(turn.role, turn.text, turn.ts, _turn_channel(harness, turn))
         for turn in session.turns
         if turn.role in ("user", "assistant") and turn.text.strip()
     )
@@ -1900,7 +1905,7 @@ def _spooled_messages(path: Path) -> Iterable[object]:
     with path.open("r", encoding="utf-8") as stream:
         for line in stream:
             item = json.loads(line)
-            yield ledger_lib.Message(item["role"], item["text"], item.get("timestamp"), item.get("channel"))
+            yield _ledger_message(item["role"], item["text"], item.get("timestamp"), item.get("channel"))
 
 
 def _sync_jsonl_rows(path: Path, byte_limit: Optional[int] = None,
@@ -2541,11 +2546,13 @@ def cmd_search(args):
 # --------------------------------------------------------------------------------------
 
 _JSONL_HARNESSES = frozenset({"claude", "codex", "qwen", "pi"})
+_ESCAPED_ASCII_RE = re.compile(rb'\\u00[4-7]')
 # Parse sources in parallel only when there is enough to read to pay for the processes.
 PARALLEL_READ_BYTES = 64 * 1024 * 1024
-_CODEX_USER_ROW_RE = re.compile(rb'"role":\s*"user"|"session_meta"|"request_user_input')
-_CODEX_COMPACTED_RE = re.compile(rb'"type":\s*"compacted"')
-_TEXT_BLOCK_RE = re.compile(rb'"type":\s*"text"')
+_CODEX_USER_ROW_RE = re.compile(rb'"role"\s*:\s*"user"|"session_meta"|"request_user_input')
+_CODEX_COMPACTED_RE = re.compile(rb'"type"\s*:\s*"compacted"')
+_TOOL_RESULT_RE = re.compile(rb'"type"\s*:\s*"tool_result"')
+_TEXT_BLOCK_RE = re.compile(rb'"type"\s*:\s*"text"')
 
 
 @dataclass
@@ -2561,26 +2568,54 @@ class UserMessages:
 
 
 def _may_hold_user_text(harness: str, raw: bytes) -> bool:
-    """Cheap test on a raw line, so that tool output is not decoded.  It may say yes too often."""
+    """Cheap test on a raw line, so that tool output is not decoded.  It may say yes too often.
+
+    A JSON writer may escape any letter; a line with an escaped ASCII letter is therefore kept.
+    """
+    if _ESCAPED_ASCII_RE.search(raw):
+        return True
     if harness == "codex":
         return bool(_CODEX_USER_ROW_RE.search(raw)) and not _CODEX_COMPACTED_RE.search(raw[:200])
     if b'"user"' not in raw and b"queued_command" not in raw:
         return False
-    return not (harness == "claude" and b'"tool_use_id"' in raw and not _TEXT_BLOCK_RE.search(raw))
+    return not (harness == "claude" and _TOOL_RESULT_RE.search(raw) and not _TEXT_BLOCK_RE.search(raw)
+                and b"queued_command" not in raw)
 
 
-def _read_user_messages(harness: str, path_text: str, offset: int = 0) -> tuple:
-    """(project, messages, malformed rows) of one JSONL source, from byte ``offset`` on."""
+def _resume_after(stream, size: int, content_hash: str, marks) -> bool:
+    """Move past the first ``size`` bytes if they are still the ones that were indexed.
+
+    ``marks`` is given the rows of that part that say how later messages arrive.
+    """
+    digest, left, first = hashlib.sha256(), size, True
+    while left:
+        raw = stream.readline(left)
+        if not raw:
+            return False
+        digest.update(raw)
+        left -= len(raw)
+        if first or b"request_user_input" in raw:
+            try:
+                marks.channel(json.loads(raw))
+            except (ValueError, AttributeError):
+                pass
+        first = False
+    return raw.endswith(b"\n") and digest.hexdigest() == content_hash
+
+
+def _read_user_messages(harness: str, path_text: str, size: int = 0, content_hash: str = "") -> tuple:
+    """(project, messages, malformed rows, resumed) of one JSONL source.
+
+    With ``size`` and ``content_hash`` it reads only what was added to that indexed part, and
+    says so in ``resumed``.  If the indexed part has changed, it reads the whole source.
+    """
     path, project, messages, errors = Path(path_text), None, [], 0
     marks = sender_lib.ChannelTracker(harness)
     with _open_binary(path) as stream:
-        if offset:
-            head = stream.readline(MAX_JSONL_ROW_BYTES + 1)   # the marks of a session are in its first row
-            try:
-                marks.channel(json.loads(head))
-            except (ValueError, AttributeError):
-                pass
-            stream.seek(offset)
+        resumed = bool(size) and _resume_after(stream, size, content_hash, marks)
+        if size and not resumed:
+            stream.seek(0)
+            marks = sender_lib.ChannelTracker(harness)
         while raw := stream.readline(MAX_JSONL_ROW_BYTES + 1):
             if len(raw) > MAX_JSONL_ROW_BYTES and not raw.endswith(b"\n"):
                 errors += 1
@@ -2600,13 +2635,7 @@ def _read_user_messages(harness: str, path_text: str, offset: int = 0) -> tuple:
             marks.channel(row)
             messages.extend((text, ts, marks.channel(row, text))
                             for role, text, ts in normalized if role == "user")
-    return project, messages, errors
-
-
-def _append_boundary_is_clean(path: Path, size: int) -> bool:
-    with path.open("rb") as stream:
-        stream.seek(size - 1)
-        return stream.read(1) == b"\n"
+    return project, messages, errors, resumed
 
 
 def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[str],
@@ -2615,9 +2644,11 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
 
     A source that the ledger holds unchanged is read from the ledger.  A log that only grew is
     read from the ledger plus its new tail.  Everything else is read from disk, in parallel.
+    Without a ledger the time of the first mark comes from the candidates alone.  A smaller set
+    can only move it later, which makes more messages unsure, never more of them a person's.
     """
     found: list[UserMessages] = []
-    to_read: list[tuple[UserMessages, int]] = []
+    to_read: list[tuple[UserMessages, int, str]] = []    # (source, indexed size, its hash)
     marks_since = None
     with ledger_lib.open_for_reading() as ledger:
         known = ledger.user_message_sources(LEDGER_POLICY_VERSION) if ledger else {}
@@ -2642,29 +2673,28 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
                     continue
                 row = known.get(str(logical))
                 same_file = row and (row["device"], row["inode"]) == (stat_result.st_dev, stat_result.st_ino)
-                offset = 0
-                if same_file and row["size"] == stat_result.st_size and row["mtime_ns"] == stat_result.st_mtime_ns:
-                    offset = -1
-                elif (same_file and 0 < row["size"] < stat_result.st_size and not _is_zst_log(path)
-                      and _append_boundary_is_clean(path, row["size"])):
-                    offset = row["size"]
-                if offset:
+                unchanged = (same_file and row["size"] == stat_result.st_size
+                             and row["mtime_ns"] == stat_result.st_mtime_ns)
+                grown = (same_file and 0 < row["size"] < stat_result.st_size and row["content_hash"]
+                         and not _is_zst_log(path))
+                if unchanged or grown:
                     item.session_id, item.project = row["session_id"] or session_id, row["project"]
                     item.messages = ledger.user_messages(row["id"])
                 found.append(item)
-                if offset >= 0:
-                    to_read.append((item, offset))
+                if not unchanged:
+                    to_read.append((item, row["size"], row["content_hash"]) if grown else (item, 0, ""))
             except Exception as exc:  # noqa: BLE001 - one bad source must not hide the others
                 errors.append(f"{path}: {exc}")
 
     def store(item: UserMessages, result: tuple) -> None:
-        item.project = item.project or result[0]
-        item.messages = item.messages + result[1]
-        item.errors += result[2]
+        project_read, messages, malformed, resumed = result
+        item.project = (item.project if resumed else None) or project_read
+        item.messages = (item.messages if resumed else []) + messages
+        item.errors += malformed
 
     def size_of(entry) -> int:
         try:
-            return max(0, entry[0].path.stat().st_size - entry[1])
+            return entry[0].path.stat().st_size
         except OSError:
             return 0
 
@@ -2672,17 +2702,17 @@ def collect_user_messages(candidates: list[tuple[str, Path]], project: Optional[
     if len(to_read) > 1 and sum(map(size_of, to_read)) >= PARALLEL_READ_BYTES:
         from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-            jobs = [(item, pool.submit(_read_user_messages, item.harness, str(item.path), offset))
-                    for item, offset in to_read]
+            jobs = [(item, pool.submit(_read_user_messages, item.harness, str(item.path), size, digest))
+                    for item, size, digest in to_read]
             for item, job in jobs:
                 try:
                     store(item, job.result())
                 except Exception as exc:  # noqa: BLE001
                     errors.append(f"{item.path}: {exc}")
     else:
-        for item, offset in to_read:
+        for item, size, digest in to_read:
             try:
-                store(item, _read_user_messages(item.harness, str(item.path), offset))
+                store(item, _read_user_messages(item.harness, str(item.path), size, digest))
             except Exception as exc:  # noqa: BLE001
                 errors.append(f"{item.path}: {exc}")
 
@@ -2770,10 +2800,12 @@ def _list_from_user(args) -> None:
             verdicts = [sender_lib.classify(text, channel, ts, marks_since, rules)
                         for text, ts, channel in item.messages]
             shown = [v for v in verdicts if v.shown]
-            if not shown or len(rows) >= args.limit:
-                continue
+            if len(rows) >= args.limit:
+                break
             for verdict in verdicts:
                 tally.add(verdict)
+            if not shown:
+                continue
             person = [v for v in shown if v.sender == sender_lib.PERSON]
             rows.append((item, len(person), len(shown) - len(person), (person or shown)[0]))
             items.append(item)
@@ -2899,6 +2931,11 @@ def _grep_from_user(args, pattern) -> None:
 
 
 def _search_from_user(args, ledger) -> None:
+    with ledger.snapshot():
+        _search_person_words(args, ledger)
+
+
+def _search_person_words(args, ledger) -> None:
     rules, tally = _sender_rules(), SenderTally()
     floor = _search_floor(args.since)
     marks_since, terms = ledger.marks_since(), ledger_lib.search_terms(args.query)

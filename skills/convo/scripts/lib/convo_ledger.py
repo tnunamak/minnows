@@ -43,6 +43,7 @@ class Message:
     text: str
     timestamp: Optional[str]
     channel: Optional[str] = None    # how a user message arrived; see convo_sender.py
+    agent_note: bool = False         # the app marked this message as an agent's
 
 
 @dataclass(frozen=True)
@@ -61,10 +62,6 @@ class ParsedSource:
     parser_error: Optional[str] = None
 
 
-# An app that marks agent messages starts them with this; see convo_sender.NOTE_RE.
-_AGENT_NOTE_PREFIX = "[T3 Code: "
-
-
 def search_terms(text: str) -> set[str]:
     """Word terms, folded the way the FTS index folds them (case and accents)."""
     folded = unicodedata.normalize("NFKD", text)
@@ -74,7 +71,7 @@ def search_terms(text: str) -> set[str]:
 
 @contextmanager
 def open_for_reading():
-    """The existing ledger, or None.  Never creates, migrates, or writes one."""
+    """The existing ledger as one snapshot, or None.  Never creates, migrates, or writes one."""
     db_path = data_dir_from_environment() / "ledger.sqlite3"
     if not db_path.exists():
         yield None
@@ -82,6 +79,7 @@ def open_for_reading():
     try:
         conn = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN")        # a sync may commit while we read; all queries see one state
         reader = LedgerReader(conn)
         usable = reader.has_channels()
     except sqlite3.Error:
@@ -110,7 +108,7 @@ class LedgerReader:
     def user_message_sources(self, policy_version: str) -> dict:
         return {row["path"]: row for row in self._conn.execute(
             "SELECT id, path, size, mtime_ns, CAST(device AS INTEGER) AS device, CAST(inode AS INTEGER) AS inode, "
-            "session_id, project FROM source_files "
+            "session_id, project, content_hash FROM source_files "
             "WHERE policy_version = ? AND source_status IN ('present', 'partial', 'skipped')", (policy_version,))}
 
     def user_messages(self, source_id: int) -> list:
@@ -415,8 +413,7 @@ class Ledger:
         insert = "INSERT INTO messages(source_id, ordinal, role, text, message_ts, channel) VALUES (?, ?, ?, ?, ?, ?)"
         for ordinal, message in enumerate(source.messages):
             rows.append((source_id, ordinal, message.role, message.text, message.timestamp, message.channel))
-            if (message.channel == "app" and message.timestamp and message.text.startswith(_AGENT_NOTE_PREFIX)
-                    and (first_note is None or message.timestamp < first_note)):
+            if message.agent_note and message.timestamp and (first_note is None or message.timestamp < first_note):
                 first_note = message.timestamp
             if len(rows) >= 500:
                 conn.executemany(insert, rows)
@@ -583,6 +580,16 @@ class Ledger:
         # quoted literals, so punctuation and operators cannot alter the SQL/FTS program.
         terms = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
         return " AND ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms) or None
+
+    @contextmanager
+    def snapshot(self):
+        """Several queries that must agree: a sync may replace rows, and reuse their ids, between them."""
+        conn = self._connect()
+        conn.execute("BEGIN")
+        try:
+            yield self
+        finally:
+            conn.rollback()
 
     def marks_since(self) -> Optional[str]:
         return LedgerReader(self._connect()).marks_since()

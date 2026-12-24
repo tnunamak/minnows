@@ -40,6 +40,7 @@ REASON_STYLE = "arrived as typed text but reads like a script or agent"
 REASON_BEFORE_MARKS = "from before the app marked agent messages"
 REASON_COMMAND = "the app cannot mark an agent message that starts with a command"
 REASON_TYPED_END = "opens like a script or agent, but a person may have typed the last line"
+REASON_PROGRAM_TEXT = "opens like a program's notice, but arrived as typed text"
 REASON_NOTE_INSIDE = "follows an agent's message in the same record"
 
 
@@ -237,9 +238,14 @@ def _split_attached(text: str) -> tuple[str, list]:
             return placeholder
         return replace
 
-    text = _CITATIONS_RE.sub(citations, text)
-    text = _CONTEXT_RE.sub(keep("reference"), text)
-    text = _PASTED_RE.sub(keep("paste", "[pasted text]"), text)
+    def split(rule, closing, replace):
+        # Without the bound, each opening that is never closed would scan to the end of the text.
+        end = text.rfind(closing) + len(closing) if closing in text else 0
+        return rule.sub(replace, text[:end]) + text[end:]
+
+    text = split(_CITATIONS_RE, "</assistant_citations>", citations)
+    text = split(_CONTEXT_RE, "</t3_context>", keep("reference"))
+    text = split(_PASTED_RE, "</pasted_content>", keep("paste", "[pasted text]"))
     text = _FILE_RE.sub(keep("file"), text)
     if attached:
         text = _QUOTE_REF_RE.sub("", text)
@@ -296,12 +302,19 @@ def reads_like_a_report(text: str) -> bool:
     return label or cues >= 1
 
 
-def ends_like_typing(text: str) -> bool:
-    """True when the last line looks typed below, or into, a text that a script left in the input box."""
+def ends_like_typing(text: str, lowercase: bool = False) -> bool:
+    """True when the end looks typed by a person, below or behind text that a program wrote.
+
+    A person can paste a notice and ask about it, or type into a box that a script filled.
+    ``lowercase`` also accepts a last line that starts small, as program output often does.
+    """
     _, joined, last = text.rstrip().rpartition("\n")
     last = last.strip()
-    command = "/" in last or "`" in last
-    return bool(joined) and (" < " in last or (not command and (last[:1].islower() or bool(_CASUAL_RE.search(last)))))
+    if last.endswith("?") or " < " in last:
+        return True
+    command = "/" in last or "`" in last or last.endswith(">")
+    return bool(joined) and not command and (
+        (lowercase and last[:1].islower()) or bool(_CASUAL_RE.search(last)))
 
 
 # --------------------------------------------------------------------------------------
@@ -374,8 +387,6 @@ def classify(text: str, channel: Optional[str], ts: Optional[str] = None,
         return Verdict(AUTOMATION, text)
     if channel == CH_TERMINAL:
         return _typed(text, rules)
-    if channel == CH_SCRIPT and _script_with_typed_end(text, rules):
-        return Verdict(UNSURE, text, REASON_TYPED_END)
     return _through_app(text, channel, ts, marks_since, rules)
 
 
@@ -387,16 +398,16 @@ def _fixed_sender(text: str, rules: Optional[Rules]) -> Optional[str]:
     return AGENT if _ROLE_BRIEF_RE.match(text) else None
 
 
-def _script_with_typed_end(text: str, rules: Optional[Rules]) -> bool:
-    return rules is not None and rules.sender(text) is not None and ends_like_typing(text)
-
-
 def _typed(text: str, rules: Optional[Rules]) -> Verdict:
-    sender = _fixed_sender(text, rules)
+    # The record says a person typed this, so wording alone may not hide it.  Only the owner's
+    # own rules can, because the owner knows which openings are never typed here.
+    sender = rules.sender(text) if rules is not None else None
     if sender:
-        if _script_with_typed_end(text, rules):
+        if ends_like_typing(text, lowercase=True):
             return Verdict(UNSURE, text, REASON_TYPED_END)
         return Verdict(sender, text)
+    if _PROGRAM_RE.match(text) or _ROLE_BRIEF_RE.match(text):
+        return Verdict(UNSURE, text, REASON_PROGRAM_TEXT)
     words, attached = _split_attached(text)
     if NOTE_RE.match(text) or _SERVER_RE.match(text) or reads_like_a_report(words):
         return Verdict(UNSURE, words, REASON_STYLE, attached)
@@ -419,17 +430,21 @@ def _through_app(text: str, channel: str, ts: Optional[str], marks_since: Option
 
     own: list[str] = []
     others: list[tuple[str, str]] = []
-    after_agent = False
-    for part in _PART_SPLIT_RE.split(text):
+    after_agent = typed_end = False
+    parts = _PART_SPLIT_RE.split(text)
+    for part in parts:
         body = part[len(_PERSON_PART):].strip() if part.startswith(_PERSON_PART) else part.strip()
         note = NOTE_RE.match(body)
         if note:
             scheduled = "scheduled task" in note.group(0)
             others.append((AUTOMATION if scheduled else AGENT, body))
-        elif _SERVER_RE.match(body):
-            others.append((AUTOMATION, body))
-        elif sender := _fixed_sender(body, rules):
-            others.append((sender, body))
+        elif sender := AUTOMATION if _SERVER_RE.match(body) else _fixed_sender(body, rules):
+            # The app marks an agent's message, but it does not mark its own notices.
+            if part is parts[-1] and ends_like_typing(body, lowercase=channel == CH_SCRIPT):
+                typed_end = True
+                own.append(body)
+            else:
+                others.append((sender, body))
         elif body:
             own.append(body)
             # An agent's own text can contain the separator, so its presence proves nothing here.
@@ -445,6 +460,8 @@ def _through_app(text: str, channel: str, ts: Optional[str], marks_since: Option
 
     if after_agent:
         reason = REASON_NOTE_INSIDE
+    elif typed_end:
+        reason = REASON_TYPED_END
     elif channel != CH_APP:
         reason = UNSURE_REASONS.get(channel, UNSURE_REASONS[CH_UNKNOWN])
     elif _COMMAND_RE.match(raw):
