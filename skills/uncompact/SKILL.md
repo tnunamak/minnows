@@ -73,7 +73,7 @@ uncompact <session-id> --go-back 2
 
 ## Known gaps
 
-- **No evals yet** (`tools/uncompact/evals/` is empty) — behavior is verified manually against real compacted sessions.
+- **No evals yet** — behavior is verified manually against real compacted sessions.
 
 ## Implementation
 

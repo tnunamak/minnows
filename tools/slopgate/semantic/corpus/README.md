@@ -7,8 +7,8 @@
 | `pr-slop/315.txt` | **Tim, explicitly** ("here's a terrible one") | high |
 | `pr-slop/318.txt` | me, by analogy to 315 | medium — same defect, unconfirmed |
 | `pr-good/*` | **me, guessing** | **low — not confirmed by Tim** |
-| `../human/*` | real Django maintainer commits | high (authorship is a fact) |
-| `../ai/*` | one local model's drafts | high for authorship, unrepresentative of frontier slop |
+| `human/*` | real Django maintainer commits | high (authorship is a fact) |
+| `machine/*` | one local model's drafts | high for authorship, unrepresentative of frontier slop |
 
 The `pr-good` labels are the weak link. Thresholds derived from them encode my
 taste, not the owner's, which is the exact failure this tool exists to avoid.
@@ -37,7 +37,7 @@ for a repo insider, glossing IS the failure. The rules encode that.
 
 ## Observed separation on the four added rules
 
-| PR | teaches_project | defines_std | glosses_terms | length_excess |
+| PR | teaches_the_project | defines_external_standard | glosses_own_terms | length_exceeds_change |
 | --- | --- | --- | --- | --- |
 | 315 (owner: slop) | 0.90 | 0.93 | 0.91 | 0.75 |
 | 318 (same defect) | 0.34 | 0.06 | **0.93** | 0.81 |
@@ -61,12 +61,14 @@ Owner labels on more PRs, particularly:
 2. Three or four confirmed good bodies, to set thresholds against a real
    precision ceiling instead of my guesses.
 
-Thresholds for the four new rules are currently set by hand at 0.45-0.55 and are
-NOT calibrated. They are deliberately conservative pending those labels.
+Current thresholds for the four new rules in `../rules.json` are
+`teaches_the_project` 0.87, `defines_external_standard` 0.18 (0.86 for
+`--kind pr`), `glosses_own_terms` 0.90 and `length_exceeds_change` 0.64.
 
 ## Doc-kind rules: derived from Tim's own corrections
 
-The five `--kind doc` rules are not my taste. They come from the words Tim
+The five rules below, each scoped to `--kind doc` among other kinds, are not
+my taste. They come from the words Tim
 repeats when steering agents on documents, mined from agent sessions:
 "neutral tone", "don't repeat yourself", "concise", "editorial", "executive",
 "facts", "citations", "positive statements".
@@ -88,7 +90,7 @@ Verbatim instances that produced each rule:
 
 ### A correction worth recording
 
-I initially called `corpus/docs/dr-briefing-excerpt.md` "genuinely good
+I initially called `docs/dr-briefing-excerpt.md` "genuinely good
 technical writing" on my own reading. The session log shows Tim steered that
 document hard before it reached the state I read: no names or owner tags, no
 build-status language, and a challenge on whether the framing was technical or

@@ -10,8 +10,8 @@ Contracts for every JSON file in this pack. **Validated by**
 | [`pricing-v1.schema.json`](schemas/pricing-v1.schema.json) | `pricing/*.json` |
 | [`performance-v1.schema.json`](schemas/performance-v1.schema.json) | `performance/*.json` |
 | [`capabilities-v1.schema.json`](schemas/capabilities-v1.schema.json) | `capabilities/*.json` |
-| [`../../schemas/pack-v1.schema.json`](../../schemas/pack-v1.schema.json) | `pack.json` |
-| [`../../schemas/index-v1.schema.json`](../../schemas/index-v1.schema.json) | `data/index.json` |
+| [`../schemas/pack-v1.schema.json`](../schemas/pack-v1.schema.json) | `pack.json` |
+| [`../schemas/index-v1.schema.json`](../schemas/index-v1.schema.json) | `data/index.json` |
 
 ## Design principles
 
@@ -89,7 +89,7 @@ are meaningful within a provider and do not imply a universal ordering across pr
 }
 ```
 
-Kinds: `vendor_blog` | `vendor_docs` | `third_party_eval` | `academic` | `other`.
+Kinds: `vendor_blog` | `vendor_docs` | `third_party_eval` | `academic` | `digitized_chart` | `local_eval` | `other`.
 
 Consumers: resolve `source_ids` / `source_id` → registry entry → URL. Do not treat bare
 scores as ground truth without checking `kind` (vendor vs third_party).
@@ -121,7 +121,7 @@ scores as ground truth without checking `kind` (vendor vs third_party).
 
 - Rates are **per 1M tokens** (USD or Codex credits).
 - `match` is **ordered**; first substring hit wins; every `model` must exist in `models`.
-- `agent` is the session family used when resolving (`claude-code` | `codex` | `grok` | `google` | `other`).
+- `agent` is the session family used when resolving (`claude-code` | `codex` | `grok` | `google` | `qwen-code` | `other`).
 - Optional `long_prompt` on a model row records a prompt-length price tier:
   `{ "above_prompt_tokens": 100000, "fresh_input_per_m": …, "cache_read_per_m": …, "cache_write_per_m": …, "output_per_m": … }`.
   The four base fields apply when the request's prompt is at most `above_prompt_tokens`. When the
@@ -148,8 +148,6 @@ At least one of `claims` or `scores` must be non-empty.
 
 ```json
 {
-  "$schema": "schemas/performance-v1.schema.json",
-| [`capabilities-v1.schema.json`](schemas/capabilities-v1.schema.json) | `capabilities/*.json` |
   "id": "…",
   "schema_version": 1,
   "kind": "performance",
