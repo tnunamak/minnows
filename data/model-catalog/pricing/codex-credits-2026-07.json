@@ -74,7 +74,7 @@
       "output_per_m": 1500,
       "confidence": "high",
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-5.6-terra-2026-07": {
       "fresh_input_per_m": 125,
@@ -83,7 +83,7 @@
       "output_per_m": 125,
       "confidence": "high",
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-5.6-luna-2026-07": {
       "fresh_input_per_m": 50,
@@ -92,7 +92,7 @@
       "output_per_m": 300,
       "confidence": "high",
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-6.1-sol": {
       "fresh_input_per_m": 50,
