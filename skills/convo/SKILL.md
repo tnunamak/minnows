@@ -45,6 +45,12 @@ convo search 'X' --from-user --since 60d   # the same, only what a person wrote
 convo status                   # source presence, retained rows, and parser health
 ```
 
+**One wording often misses.** `convo search` needs every word in the same message. Before you say
+"not found", run it with 3 or 4 different wordings, one after the other, and read the first five
+results of each: the person's own words, the product name, the outcome, a synonym. Example, for "did
+we pick a colour for the shed?": `'colour for the shed'`, `'shed paint'`, `'painted green'`,
+`'garden hut'`. In a small test of 20 questions this found 13 answers instead of 8.
+
 Claude Code sessions are discovered under **every** `~/.claude*/projects` config dir on this
 machine, plus `$CLAUDE_CONFIG_DIR` if it points somewhere else — not just the default
 `~/.claude`. This matters because Claude Code itself only writes to whichever config dir is
