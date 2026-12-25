@@ -11,7 +11,7 @@
 
 ```bash
 # Fail if any load-bearing retrieved_at is older than 45 days (CI passes --fail):
-./scripts/check_freshness.py --max-age-days 45
+./scripts/check_freshness.py --max-age-days 45 --fail
 ```
 
 Pricing and capability files are checked by name. Boards are checked by their **newest
@@ -29,8 +29,8 @@ An expired live promo can also pass when its `post_valid_until` supplies a compl
 follow-on rate (all four prices, as for Argon); never mark a live model historical
 to silence a missing rate.
 
-The OpenAI Sol recheck requires an individually dated source for both GPT-6.2 Sol and
-GPT-5.6 Sol. In the card's notes, add a line per re-read:
+The OpenAI Sol recheck requires an individually dated source, dated 2026-12-08 or later
+and not in the future, for both GPT-6.2 Sol and GPT-5.6 Sol. In the card's notes, add a line per re-read:
 `[pricing-recheck gpt-6.2-sol retrieved_at=YYYY-MM-DD source=SOURCE_ID]`.
 Cite that evidence in the card's `source_ids`; changing the shared card date does not
 re-verify either model, and one model's note never re-verifies the other.

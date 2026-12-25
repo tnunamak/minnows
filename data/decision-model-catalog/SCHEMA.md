@@ -14,7 +14,7 @@ and lists only the differences in full.
 | [`pricing-v1`](schemas/pricing-v1.schema.json) | `pricing/*.json` |
 | [`performance-v1`](schemas/performance-v1.schema.json) | `performance/*.json` |
 | [`capabilities-v1`](schemas/capabilities-v1.schema.json) | `capabilities/*.json` |
-| [`../../schemas/pack-v1.schema.json`](../schemas/pack-v1.schema.json) | `pack.json` |
+| [`../schemas/pack-v1.schema.json`](../schemas/pack-v1.schema.json) | `pack.json` |
 
 All seven payload schemas are enforced under `--require-jsonschema`. The validator adds the
 cross-file checks JSON Schema cannot express (id resolution, caveat ids, file list).
@@ -143,8 +143,8 @@ cache behavior. Record per-token rates in `pricing/`. Record decision-level cost
 row with `unit: "usd_per_decision"` and a `measurement` (at least `measured_by`; add
 `input_tokens`, `questions_per_request`, `prefix_cache` when stated). Never compute a
 cost-per-decision from per-token rates in this pack without saying so in `caveat`.
-Name the unit exactly: a request carrying k questions costs `input_tokens x price`; the
-per-decision cost is that figure divided by k (README worked example shows both).
+Name the unit exactly: for an input-only per-token charge, a request costs `input_tokens x fresh_input_per_m / 1,000,000`; the
+per-decision cost is total request cost (including any other fees) divided by k (README worked example shows both).
 
 ## Capabilities (`kind`: `capabilities`)
 
@@ -189,7 +189,7 @@ Nuance lives here so a consumer cannot drop it. Each caveat:
 
 ## Conventions
 
-- **Dates.** `retrieved_at` and `generated_at` are UTC dates. The research ran the evening of 2026-10-06 US Central (2026-10-07 UTC); everything is dated 2026-10-07.
+- **Dates.** `retrieved_at` and `generated_at` are UTC dates. The initial v0.1.0 research ran the evening of 2026-10-06 US Central (2026-10-07 UTC); that initial snapshot is dated 2026-10-07; later snapshots use their actual dates.
 - **Cache fields.** A `per_token` row has all four keys, but a cache rate is a number only when the source prints it. Otherwise the key is `null` and `cache_rates_status.cache_read` / `.cache_write` says why: `published` (number printed by the source, for example an OpenRouter `input_cache_read`), `not_published` (the source gives no cache rate; null), or `vendor_states_none_charged` (the vendor says there is no such charge; null, with the verbatim sentence kept in `notes` and not turned into a number). A null cache rate must carry one of the last two statuses, and those statuses forbid a number. Never copy `fresh_input_per_m` into a cache field. Consumers that need a number (tokensmash-style cost math) must choose a fallback themselves and say so; this pack does not choose one.
 - **Raw units.** Workers AI is billed in neurons: the row is `billing_basis: raw_units`, `raw_units.unit: neurons`, the USD figure the vendor prints sits in `fresh_input_per_m`, and `usd_conversion` (`0.000011` USD per neuron, source cited) is stored separately.
 - **Score scale.** Per-benchmark scores from the Decision Index and Cloudflare tables are percent (the Index publishes 0-1 fractions; stored x100 and rounded to four decimals). `ece` and `brier` are stored as published (0-1). Chance-corrected "skill" is an index, not an accuracy.

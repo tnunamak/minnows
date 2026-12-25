@@ -46,7 +46,7 @@ Findings come out severity-ordered, so fixing `high` first is the fast path.
    or command name with the padding. Measured: 2 of 3 real pull request bodies
    lost one such detail, each recoverable by reading the diff.
 
-Re-run until it exits 0, or until findings stop decreasing.
+Re-run until fewer than two `high` findings are left, or until findings stop decreasing.
 
 ## Two layers
 

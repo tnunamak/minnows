@@ -19,22 +19,26 @@ vendors bury curves in figures. Prefer published tables when they exist.
 4. If markers only → geometric with an explicit plot-box + axis scales.
 5. Spot-check 2–3 points by eye against the image.
 6. Optional: dual-read (independent vision estimate) → record median |Δ|.
-7. Merge into performance/*.json with source_id + caveat.
+7. Merge into data/model-catalog/performance/*.json with source_id + caveat.
 ```
 
 ## Commands
 
+Requires Pillow and numpy.
+
 ```bash
 # Printed table / bars — most reliable
-./scripts/digitize_chart.py from-labels \
+# /tmp/points.json: JSON list of {"model": ..., "y": ...} (or {"points": [...]})
+python3 scripts/digitize_chart.py from-labels \
   --image data/model-catalog/digitized/assets/anthropic-sonnet5-benchmark-table.png \
   --points /tmp/points.json \
+  --source-url 'https://cdn.sanity.io/images/4zrzovbb/website/9941d610909f28a504e16dd5af823df172ec6035-2600x1234.png' \
   --page-url 'https://www.anthropic.com/news/claude-sonnet-5' \
   --title 'Sonnet 5 benchmark table' \
   --out data/model-catalog/digitized/example-labels.json
 
 # Unlabeled markers — workable; tune --plot-box once per figure family
-./scripts/digitize_chart.py geometric \
+python3 scripts/digitize_chart.py geometric \
   --image data/model-catalog/digitized/assets/anthropic-sonnet5-browsecomp-effort.png \
   --source-url 'https://cdn.sanity.io/images/4zrzovbb/website/cd0df787f39b6408dcba539fba93f817f2f3c0b4-3840x2160.png' \
   --page-url 'https://www.anthropic.com/news/claude-sonnet-5' \
@@ -70,4 +74,4 @@ Always keep: **asset URL, sha256, axis/box, method, caveats**.
 | `anthropic-sonnet5-misaligned-behavior.json` | Printed bars |
 | `anthropic-sonnet5-firefox147-exploit.json` | Printed bars |
 
-Catalog: `performance/anthropic-sonnet5-digitized-2026-07.json`.
+Catalog: `data/model-catalog/performance/anthropic-sonnet5-digitized-2026-07.json`.
