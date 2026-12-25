@@ -60,7 +60,7 @@ Validate: `./scripts/validate_data_pack.py` (all packs + index).
   - `data-<pack>-vX.Y.Z.tar.gz` (directory named `<pack>/`)
   - `data-<pack>-vX.Y.Z-pack.json` (copy of `pack.json`)
   - `data-<pack>-vX.Y.Z.SHA256SUMS`
-- Before publishing: commit the pack, its README “this version” links and `data/index.json`. After a push to `main`, the release workflow publishes the tag in each `pack.json` that is valid and has no release yet.
+- Before publishing: commit the pack, its README “this version” links and `data/index.json`. After a push to `main`, the release workflow checks the packs and then tries to publish the tags that have no release yet.
 
 Helper: `./scripts/release-data-pack.sh model-catalog 0.1.0` (tarball + optional `gh release create`).
 
