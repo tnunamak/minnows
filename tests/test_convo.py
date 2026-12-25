@@ -150,13 +150,14 @@ class ConversationIdentityAndBoundaryTests(unittest.TestCase):
             load.assert_not_called()
 
     def test_one_whole_id_in_two_harnesses_is_refused(self):
-        args = mock.Mock(session="same-id", harness="all", from_user=False)
-        candidates = [("claude", Path("/a/same-id.jsonl")), ("codex", Path("/b/rollout-same-id.jsonl"))]
-        with mock.patch.object(convo, "discover", return_value=candidates), \
-                mock.patch.object(convo, "_load_or_exit") as load:
-            with self.assertRaisesRegex(SystemExit, "--harness: same-id .claude., same-id .codex."):
-                convo._pick_session(args)
-            load.assert_not_called()
+        for harness, name in (("codex", "rollout-same-id"), ("pi", "2026-12-24T10-00-00_same-id")):
+            args = mock.Mock(session="same-id", harness="all", from_user=False)
+            candidates = [("claude", Path("/a/same-id.jsonl")), (harness, Path("/b") / f"{name}.jsonl")]
+            with self.subTest(harness=harness), mock.patch.object(convo, "discover", return_value=candidates), \
+                    mock.patch.object(convo, "_load_or_exit") as load:
+                with self.assertRaisesRegex(SystemExit, f"--harness: same-id .claude., same-id .{harness}."):
+                    convo._pick_session(args)
+                load.assert_not_called()
 
     def test_a_whole_id_or_a_second_copy_of_the_same_conversation_still_opens(self):
         for target, names in (("abc-one", ("abc-one", "abc-one-more")), ("abc", ("abc-one", "abc-one"))):

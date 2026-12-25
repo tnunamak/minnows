@@ -272,6 +272,8 @@ def _stem(path: Path) -> str:
 
 def _session_id(harness: str, path: Path) -> str:
     """The session id that the name of a JSONL log carries."""
+    if harness == "pi":  # <time>_<id>
+        return _stem(path).split("_", 1)[-1]
     return _stem(path).replace("rollout-", "") if harness == "codex" else _stem(path)
 
 
