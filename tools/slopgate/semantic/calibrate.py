@@ -21,7 +21,7 @@ than missing a real slop instance."
 Usage:
   calibrate.py --human <dir> --ai <dir> [--margin 0.05] [--emit]
 
---emit prints a THRESHOLDS dict ready to paste into jevgate.py.
+--emit prints numeric threshold suggestions for independent review; it changes no rules.
 """
 import argparse
 import json
@@ -30,20 +30,20 @@ import statistics
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from jevgate import load_rules  # noqa: E402
+from jevgate import KIND_STATE, load_rules  # noqa: E402
 
 
-def score_dir(d, kind):
+def score_dir(d, state_kind, checks):
     from typesafe_sdk import Noul, TypeSafeClient
-    qs = {k: Noul(instructions=v[0]) for k, v in CHECKS.items()}
+    qs = {k: Noul(instructions=v["question"]) for k, v in checks.items()}
     out = {}
     for f in sorted(pathlib.Path(d).glob("*.*")):
         t = f.read_text(encoding="utf-8", errors="replace").strip()
         if len(t) < 80:
             continue
         with TypeSafeClient() as client:
-            r = client.system_one(state={kind: t}, questions=qs)
-        out[f.stem] = {k: r.nouls[k].noul for k in CHECKS}
+            r = client.system_one(state={state_kind: t}, questions=qs)
+        out[f.stem] = {k: r.nouls[k].noul for k in checks}
         print(f"  scored {f.stem}", file=sys.stderr, flush=True)
     return out
 
@@ -58,21 +58,45 @@ def main():
     ap.add_argument("--cache", default="calibration.json")
     a = ap.parse_args()
 
+    # The historical --kind value names a state field; rule kinds use
+    # short names (for example commit -> commit_message).
+    rule_kind = next((k for k, state in KIND_STATE.items() if state == a.kind), a.kind)
+    state_kind = KIND_STATE.get(rule_kind, a.kind)
+    rules = load_rules(rule_kind)
+    checks = {k: v for k, v in rules.items() if not v.get("choices") and not v.get("levels")}
+    if not checks:
+        ap.error("no numeric yes/no rules loaded for this kind")
+    if len(checks) != len(rules):
+        print(f"not calibrated: {len(rules) - len(checks)} choice/score rules (numeric calibration only)",
+              file=sys.stderr)
+
+    human, ai = (pathlib.Path(d).expanduser().resolve() for d in (a.human, a.ai))
+    if not human.is_dir() or not ai.is_dir():
+        ap.error("--human and --ai must name existing directories")
+
     cache = pathlib.Path(__file__).parent / a.cache
     if cache.exists():
         data = json.loads(cache.read_text())
+        print("using cached scores; input documents are not rescored in this run", file=sys.stderr)
+        if not all(isinstance(data.get(group), dict) for group in ("human", "ai")):
+            ap.error("cached calibration has missing score groups")
+        if any(set(row) != set(checks) for group in ("human", "ai")
+               for row in data.get(group, {}).values()):
+            ap.error("cached rule set differs; select a new cache for this calibration")
     else:
-        data = {"human": score_dir(a.human, a.kind),
-                "ai": score_dir(a.ai, a.kind)}
+        data = {"human": score_dir(human, state_kind, checks),
+                "ai": score_dir(ai, state_kind, checks)}
         cache.write_text(json.dumps(data, indent=2))
 
     nh, na = len(data["human"]), len(data["ai"])
+    if not nh or not na:
+        ap.error("calibration needs at least one scored document in each group")
     print(f"\ncalibrating on {nh} human / {na} machine documents\n")
     print(f"{'rule':24} {'h_max':>6} {'h_mean':>7} {'ai_mean':>8} "
           f"{'sep':>7}  {'threshold':>9}  verdict")
 
     keep = {}
-    for k in CHECKS:
+    for k in checks:
         hv = [v[k] for v in data["human"].values()]
         av = [v[k] for v in data["ai"].values()]
         h_max, h_mean, a_mean = max(hv), statistics.mean(hv), statistics.mean(av)
@@ -95,7 +119,7 @@ def main():
              if any(v[k] >= t for k, t in keep.items()))
     tp = sum(1 for v in data["ai"].values()
              if any(v[k] >= t for k, t in keep.items()))
-    print(f"\nkept {len(keep)}/{len(CHECKS)} rules")
+    print(f"\nkept {len(keep)}/{len(checks)} numeric yes/no rules")
     print(f"documents with >=1 finding: human {fp}/{nh} (false positives), "
           f"machine {tp}/{na} (caught)")
 
@@ -104,7 +128,7 @@ def main():
         for k, t in sorted(keep.items()):
             print(f'    "{k}": {t},')
         print("}")
-        dropped = [k for k in CHECKS if k not in keep]
+        dropped = [k for k in checks if k not in keep]
         if dropped:
             print(f"# dropped as non-discriminating: {', '.join(dropped)}")
 

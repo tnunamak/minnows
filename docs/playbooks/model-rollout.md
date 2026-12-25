@@ -39,7 +39,7 @@ Files to touch for a new model:
 - `performance/anthropic-<model>-launch-*.json`: the launch benchmark table. Add digitized effort curves (`digitized/`) and system-card rows only if they are published. Otherwise say so in the report.
 - `metrics.json`: new metrics only.
 - `pack.json` (`files[]`, version tag, description), `README.md` ("This version"), `CHANGELOG.md`.
-- `tools/hone/models.json`: the Hone registry. A model with `calibration: null` cannot route until `hone calibrate` runs. Do not fake a calibration.
+- `tools/hone/models.json`: the Hone registry. Ordinary routing excludes models with `calibration: null`. `hone calibrate` does not change eligibility yet: it is a stub that calls no model, reports evidence insufficient for routing eligibility, and never edits the registry. Do not fake a calibration.
 - Search the repo for lists of current models (`grep -rn "<previous-model-id>"`) and update them.
 
 ## 2. Third-party boards
@@ -104,7 +104,7 @@ Merging to `main` publishes any pack whose `pack.json` `tag` has no GitHub Relea
 
 | Where | Action |
 |-------|--------|
-| This machine's installed packs (`~/.local/share/minnows-data/`) | Refresh with `./scripts/fetch-data-pack.sh <pack>` or `./install.sh`. Check `jq -r .tag` on both `pack.json` files. `model-policy-check` reads this copy. |
+| This machine's installed packs (`~/.local/share/minnows-data/`) | Refresh the clone you installed from with `git pull` (installed packs are links into it). Run `./install.sh` if a pack is new. The fetch script downloads into its chosen destination, not the installed links by default. Check `jq -r .tag` on both `pack.json` files. `model-policy-check` reads this copy. |
 | `model-policy-check` (dotfiles `bin/.local/bin`) | Run it. It fails when the pack pins a catalog that differs from the installed one, so refresh both packs together. |
 | waspflow | Its bundled `data/model-choice-policy/` copy refreshes from the released pack only. Add runtime-attestation test cases for the new model id (below). |
 | Clawmeter | Read-only check with `clawmeter claude --json`. It reads model scopes generically. Last two rollouts needed no change. |
