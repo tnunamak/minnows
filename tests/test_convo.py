@@ -1061,6 +1061,80 @@ class LedgerTests(unittest.TestCase):
             _, _, code = self.run_convo("search", query, "--json")
             self.assertEqual(code, 0, query)
 
+    def write_chat(self, name: str, *exchanges: tuple[str, str], day: int = 1) -> None:
+        write_jsonl(self.claude_path(name), [row for minute, (user, assistant) in enumerate(exchanges) for row in (
+            {"type": "user", "timestamp": f"2026-08-{day:02}T00:{minute:02}:00Z", "cwd": "/project", "isMeta": False,
+             "message": {"content": user}},
+            {"type": "assistant", "timestamp": f"2026-08-{day:02}T00:{minute:02}:30Z", "message": {"content": [
+                {"type": "text", "text": assistant}]}},
+        )])
+
+    def find(self, *args: str) -> list[dict]:
+        stdout, stderr, code = self.run_convo("find", *args, "--json")
+        self.assertEqual(code, 0, stderr)
+        return json.loads(stdout)["results"]
+
+    def test_find_answers_a_question_whose_words_are_in_no_single_message(self):
+        self.write_chat("shed.jsonl", ("The shed needs a coat of paint", "Which colour do you want?"),
+                        ("Green, like the fence", "Green it is."))
+        self.write_chat("soup.jsonl", ("How long does lentil soup keep?", "Four days in the fridge."))
+        self.run_convo("sync")
+        question = "didn't we pick a colour of paint for the shed?"
+        self.assertEqual(self.ledger().search(question), [])
+        found = self.find(question)
+        self.assertEqual([hit["session_id"] for hit in found], ["shed"])
+        self.assertEqual(found[0]["matching_messages"], 2)
+
+    def test_find_shows_a_conversation_once_and_prefers_one_that_stays_on_the_subject(self):
+        self.write_chat("passing.jsonl", ("greenhouse", "Noted."), ("Now the lentil soup", "Four days."), day=2)
+        self.write_chat("subject.jsonl", ("Where should the greenhouse stand?", "The greenhouse wants morning sun."),
+                        ("Is the greenhouse too close to the wall?", "Move the greenhouse one metre."))
+        self.run_convo("sync")
+        self.assertEqual([hit["session_id"] for hit in self.find("where did we put the greenhouse")],
+                         ["subject", "passing"])
+
+    def test_find_folds_a_resumed_copy_but_not_a_conversation_that_shares_one_message(self):
+        start = (("Plan the greenhouse", "Start with the greenhouse floor."), ("Greenhouse glass?", "Use old windows."))
+        self.write_chat("first.jsonl", *start)
+        self.write_chat("resumed.jsonl", *start, day=2)
+        self.write_chat("other.jsonl", ("Plan the greenhouse", "A greenhouse heater costs more to run."),
+                        ("Greenhouse heater wattage?", "Two kilowatts for that greenhouse."), day=3)
+        self.run_convo("sync")
+        found = self.find("greenhouse plan")
+        self.assertEqual(sorted(len(hit["copies"]) for hit in found), [0, 1])
+        self.assertEqual({hit["session_id"] for hit in found} | set(sum((hit["copies"] for hit in found), [])),
+                         {"first", "resumed", "other"})
+
+    def test_find_time_window_can_leave_out_the_conversation_that_asks(self):
+        self.write_chat("answer.jsonl", ("Paint the shed green", "Done."), day=1)
+        self.write_chat("asking.jsonl", ("which paint did we use for the shed", "Let me look."), day=5)
+        self.run_convo("sync")
+        question = "which paint did we use for the shed"
+        self.assertEqual({hit["session_id"] for hit in self.find(question)}, {"answer", "asking"})
+        self.assertEqual([hit["session_id"] for hit in self.find(question, "--before", "2026-08-04T00:00:00+00:00")],
+                         ["answer"])
+        self.assertEqual([hit["session_id"] for hit in self.find(question, "--since", "2026-08-04T00:00:00+00:00")],
+                         ["asking"])
+        _, stderr, code = self.run_convo("find", question, "--before", "yesterday-ish")
+        self.assertNotEqual(code, 0)
+
+    def test_find_treats_operators_as_words_and_survives_a_question_of_common_words_only(self):
+        self.write_chat("safe.jsonl", ("NEAR the shed OR NOT", "answer"))
+        self.run_convo("sync")
+        for question in ('"shed* OR (', "NEAR(shed)", "what did we say about that", "((()))", "col:shed -x ^y"):
+            _, _, code = self.run_convo("find", question, "--json")
+            self.assertEqual(code, 0, question)
+
+    def test_find_prints_one_clean_line_for_each_conversation(self):
+        source = convo.ledger_lib.ParsedSource(
+            "claude", "/untrusted/source", 1, 1, 0, 0, 1, "odd\x1b[31m\nid", "/project",
+            (convo.ledger_lib.Message("user", "greenhouse\nfloor \x1b[2J plan", "2026-08-01T00:00:00Z"),))
+        self.ledger().replace_source(source, "hash")
+        stdout, _, code = self.run_convo("find", "greenhouse floor")
+        self.assertEqual(code, 0)
+        self.assertNotIn("\x1b", stdout)
+        self.assertEqual(len(stdout.splitlines()), 2)      # the conversation, and what to do next
+
     def test_search_human_output_sanitizes_ids_and_quotes_next_command(self):
         source = convo.ledger_lib.ParsedSource(
             "claude", "/untrusted/source", 1, 1,

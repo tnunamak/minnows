@@ -40,16 +40,17 @@ convo grep 'X' --from-user --all-projects --since 60d   # only what a PERSON wro
 convo show <id> --from-user             # only what a person wrote in one session
 convo list --from-user                  # sessions a person wrote in
 convo sync                     # incrementally persist normalized text from all sources
-convo search 'SQLite ledger'   # ranked FTS search of retained message snapshots
+convo find 'did we pick a colour for the shed?'   # the conversations a question is about
+convo search 'SQLite ledger'   # messages that hold every word, best first
 convo search 'X' --from-user --since 60d   # the same, only what a person wrote
 convo status                   # source presence, retained rows, and parser health
 ```
 
-**One wording often misses.** `convo search` needs every word in the same message. Before you say
-"not found", run it with 3 or 4 different wordings, one after the other, and read the first five
-results of each: the person's own words, the product name, the outcome, a synonym. Example, for "did
-we pick a colour for the shed?": `'colour for the shed'`, `'shed paint'`, `'painted green'`,
-`'garden hut'`. In a small test of 20 questions this found 13 answers instead of 8.
+**To find an earlier conversation, start with `convo find` and the whole question**, in the person's
+own words. It ranks conversations that match any of the words, shows each once on one line, and needs
+no keywords from you. Not in the first five? Ask again with the words likely used at the time (the
+product name, the outcome) before you say "not found". If it returns the conversation that is asking,
+add `--before 1h`. `convo search` needs every word in the same message: use it for an exact name.
 
 Claude Code sessions are discovered under **every** `~/.claude*/projects` config dir on this
 machine, plus `$CLAUDE_CONFIG_DIR` if it points somewhere else — not just the default
@@ -58,7 +59,7 @@ active for a given invocation; a machine with more than one profile (or a tempor
 repointed `CLAUDE_CONFIG_DIR`) has real sessions split across roots, and all of them are in
 scope by default.
 
-`sync`, `status`, and `search` use `$CONVO_DATA_DIR` when set (useful for isolated
+`sync`, `status`, `find`, and `search` use `$CONVO_DATA_DIR` when set (useful for isolated
 tests), otherwise `$XDG_DATA_HOME/minnows/convo`. `sync` is safe to repeat. A missing
 raw log stays searchable from its retained normalized snapshot and is labeled as such;
 search never claims it can reconstruct raw tool traces.
@@ -162,7 +163,7 @@ exist to give. They are never silently dropped, though: use `--harness claude-ag
 search. Output always labels a subagent turn distinctly (`CCA` badge, `SUBAGENT [agentType]
 description`, and `(subagent of <parent-id>)` on grep hits) — never as if it were part of
 the parent thread. Subagent transcripts are **not yet** synced into the durable local ledger
-(`sync`/`search`/`status`) — `status` discloses this explicitly; use the direct readers for
+(`sync`/`find`/`search`/`status`) — `status` discloses this explicitly; use the direct readers for
 subagent content.
 
 ## How to answer common requests
@@ -170,7 +171,7 @@ subagent content.
 - **"print the last 20 messages we exchanged"** → `convo show -n 20` (current session is the
   most recent one in this project). If the user is mid-session and wants *this* conversation,
   that's exactly it. Show the output; don't reconstruct from memory.
-- **"what did we decide about X / where did we discuss X"** → `convo grep 'X' --all-projects`,
+- **"what did we decide about X / where did we discuss X"** → `convo find '<the question>'`,
   then `convo show <id>` on the hit to read the surrounding exchange.
 - **"read my Codex session from yesterday"** → `convo list --harness codex --since 1d` then
   `convo show <id> --harness codex`.
