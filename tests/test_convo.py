@@ -149,6 +149,15 @@ class ConversationIdentityAndBoundaryTests(unittest.TestCase):
                 convo._pick_session(args)
             load.assert_not_called()
 
+    def test_one_whole_id_in_two_harnesses_is_refused(self):
+        args = mock.Mock(session="same-id", harness="all", from_user=False)
+        candidates = [("claude", Path("/a/same-id.jsonl")), ("codex", Path("/b/rollout-same-id.jsonl"))]
+        with mock.patch.object(convo, "discover", return_value=candidates), \
+                mock.patch.object(convo, "_load_or_exit") as load:
+            with self.assertRaisesRegex(SystemExit, "--harness: same-id .claude., same-id .codex."):
+                convo._pick_session(args)
+            load.assert_not_called()
+
     def test_a_whole_id_or_a_second_copy_of_the_same_conversation_still_opens(self):
         for target, names in (("abc-one", ("abc-one", "abc-one-more")), ("abc", ("abc-one", "abc-one"))):
             args = mock.Mock(session=target, harness="codex", from_user=False)

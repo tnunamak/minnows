@@ -3288,10 +3288,10 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         ids = [(h, pth.parent.name if h == "dsh" else _session_id(h, pth)) for h, pth in matching]
         whole = [item for item, (_, sid) in zip(matching, ids) if sid == target]
         if whole:
-            matching = whole
-        elif len(set(ids)) > 1:
-            names = ", ".join(sid for _, sid in list(dict.fromkeys(ids)))
-            sys.exit(f"convo: {len(set(ids))} conversations match '{target}'; use one full id: {names}")
+            matching, ids = whole, [item for item in ids if item[1] == target]
+        if len(set(ids)) > 1:
+            names = ", ".join(f"{sid} ({h})" for h, sid in dict.fromkeys(ids))
+            sys.exit(f"convo: {len(set(ids))} conversations match '{target}'; use one full id, or add --harness: {names}")
         if matching:
             h, pth = matching[0]
             return _load_or_exit(h, pth, load)

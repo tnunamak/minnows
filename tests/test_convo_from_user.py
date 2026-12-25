@@ -384,6 +384,16 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.found("grep", "teal", "--from-user", "--all-projects"), expected)
         self.assertEqual(self.found("search", "teal", "--from-user"), expected)
 
+    def test_two_questions_with_the_same_words_keep_both_answers(self):
+        marks = sender.ChannelTracker("codex")
+        marks.channel({"type": "response_item", "payload": {
+            "type": "function_call", "name": "request_user_input", "call_id": "twins",
+            "arguments": json.dumps({"questions": [{"id": "a", "question": "Go on?"}, {"id": "b", "question": "Go on?"}]})}})
+        card = marks.take_codex_card({"type": "response_item", "payload": {
+            "type": "function_call_output", "call_id": "twins",
+            "output": json.dumps({"answers": {"a": {"answers": ["first teal"]}, "b": {"answers": ["then green"]}}})}})
+        self.assertEqual(sender.classify(card, sender.CH_CARD).words, "first teal\nthen green")
+
     def test_an_answer_in_the_new_part_to_a_question_in_the_indexed_part(self):
         ask = {"type": "response_item", "payload": {
             "type": "function_call", "name": "request_user_input",

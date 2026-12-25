@@ -229,17 +229,17 @@ class ChannelTracker:
         answers = result.get("answers") if isinstance(result, dict) else None
         if not isinstance(answers, dict):
             return ""
-        known, selected = [], {}
+        cards = []
         for question in questions:
             question_id, text = question.get("id"), question.get("question")
-            if not isinstance(question_id, str) or not isinstance(text, str) or text in selected:
+            if not isinstance(question_id, str) or not isinstance(text, str):
                 continue
             item = answers.get(question_id)
             values = item.get("answers") if isinstance(item, dict) else None
             if isinstance(values, list) and values and all(isinstance(v, str) for v in values):
-                known.append(question)
-                selected[text] = values
-        return card_text({"questions": known, "answers": selected}) if selected else ""
+                # One at a time: two questions of a card can have the same words.
+                cards.append(card_text({"questions": [question], "answers": {text: values}}))
+        return _ENTRY.join(filter(None, cards))
 
 
 # --------------------------------------------------------------------------------------
