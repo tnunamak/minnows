@@ -71,11 +71,10 @@
     "effort": "high",
     "basis": "unvalidated",
     "evidence_refs": [
-     "catalog://performance/artificial-analysis-intelligence-index-opus-5-5-2026-09",
-     "catalog://performance/arcprize-leaderboard-2026-10-07"
+     "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
     ],
     "known_gaps": [
-     "Only aggregate support (AA Intelligence Index 53.6 vs 50.2, ARC-AGI-2)",
+     "Only aggregate and coding benchmark evidence, not audit validation",
      "No audit-quality board"
     ]
    },
@@ -129,11 +128,10 @@
     "effort": "medium",
     "basis": "unvalidated",
     "evidence_refs": [
-     "catalog://performance/anthropic-opus5-5-digitized-2026-09",
-     "catalog://performance/artificial-analysis-gpt-6-1-sol-2026-09-29"
+     "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
     ],
     "known_gaps": [
-     "Mixed boards: AutomationBench 61.2 vs 62.6, GDPval-AA higher"
+     "Aggregate and coding benchmark evidence, not validated for this task"
     ]
    },
    {
@@ -216,11 +214,10 @@
     "effort": "medium",
     "basis": "unvalidated",
     "evidence_refs": [
-     "catalog://performance/openai-gpt-6-1-sol-launch-2026-09",
-     "catalog://performance/anthropic-opus5-5-digitized-2026-09"
+     "catalog://performance/artificial-analysis-claude-opus-5-6-2026-12-21"
     ],
     "known_gaps": [
-     "Mixed and borderline: AutomationBench 61.2 vs 62.6"
+     "No task-specific computer-use board reading for this model"
     ]
    }
   ]

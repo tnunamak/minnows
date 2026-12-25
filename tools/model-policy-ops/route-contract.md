@@ -59,8 +59,8 @@ no preferences. The **policy** is the pack data. Each op has an optional
 ```json
 {"provider": "claude", "model": "claude-opus-5-6", "effort": "high",
  "basis": "primary | task_benchmark_prior | unvalidated",
- "evidence_refs": ["catalog://..."], "prior": {"board": "AA Terminal-Bench 4.0", "board_cited_for_op": true, "effort_matched": true,
-           "harness_matched": false, "note": "48.0 vs 29.8 at medium (pack gap text, 2026-10-07)"},
+ "evidence_refs": ["catalog://..."], "prior": {"board": "Illustrative benchmark", "board_cited_for_op": false, "effort_matched": false,
+           "harness_matched": false, "note": "Example only; no measurement is asserted"},
  "known_gaps": ["No local validation as a reviewer"],
  "requires": {"proof_class": ["oracle"]}}
 ```
