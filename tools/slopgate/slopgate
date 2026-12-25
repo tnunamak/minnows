@@ -193,8 +193,10 @@ def cmd_calibrate(a):
     if not script.exists():
         print("slopgate: calibrate.py missing", file=sys.stderr)
         return 0
+    human = str(pathlib.Path(a.human).expanduser().resolve())
+    ai = str(pathlib.Path(a.ai).expanduser().resolve())
     return subprocess.call(
-        [sys.executable, str(script), "--human", a.human, "--ai", a.ai]
+        [sys.executable, str(script), "--human", human, "--ai", ai]
         + (["--emit"] if a.emit else []), cwd=str(HERE / "semantic"))
 
 
