@@ -20,8 +20,8 @@ Machine-readable index (always on `main`): **[index.json](index.json)** — list
 
 ### Latest
 
-1. Open this README or [index.json](index.json).
-2. Click **Latest** / copy the tarball URL for the pack (no path algebra).
+1. Open [index.json](index.json).
+2. Copy the `tarball` URL of the pack (no path algebra).
 3. Or:
 
 ```bash
@@ -43,7 +43,7 @@ Machine-readable index (always on `main`): **[index.json](index.json)** — list
 
 ```text
 data/<pack-name>/
-  pack.json       # required: name, tag, files[], description, schema_version
+  pack.json       # required: name, tag, generated_at, files[], description, schema_version
   README.md       # required: Get this pack table with real links
   SCHEMA.md       # recommended: human contract for payloads
   schemas/        # recommended: JSON Schema files
@@ -56,18 +56,18 @@ Validate: `./scripts/validate_data_pack.py` (all packs + index).
 ## Tag & release convention
 
 - Tags: `data-<pack-name>-v<semver>` (e.g. `data-model-catalog-v0.1.0`)
-- Each version: GitHub **Release** with the same name, assets:
+- Each version: GitHub **Release** for that tag, assets:
   - `data-<pack>-vX.Y.Z.tar.gz` (directory named `<pack>/`)
-  - `pack.json` (copy)
-  - `SHA256SUMS`
-- After cutting a release: update the pack README “this version” links and `data/index.json`.
+  - `data-<pack>-vX.Y.Z-pack.json` (copy of `pack.json`)
+  - `data-<pack>-vX.Y.Z.SHA256SUMS`
+- Before publishing: commit the pack, its README “this version” links and `data/index.json`. A push to `main` publishes every pack tag that has no release yet.
 
 Helper: `./scripts/release-data-pack.sh model-catalog 0.1.0` (tarball + optional `gh release create`).
 
 ## Env conventions
 
 ```bash
-export DATA_PACKS_HOME=~/.local/share/minnows-data   # set by install.sh
+export DATA_PACKS_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/minnows-data"   # install.sh fills this folder; set the variable yourself
 # each pack: $DATA_PACKS_HOME/<pack-name>/pack.json
 ```
 
