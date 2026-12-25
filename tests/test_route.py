@@ -559,6 +559,18 @@ def test_filter_allow_metered_directive_passes_a_metered_pair(world):
     assert 'metered-ok' in out['routing']['directives_applied']
 
 
+def test_metered_spend_needs_the_owner_and_a_named_account(world):
+    world.add_directive('from-lead', 'allow-metered', 'account=claude-api', source='lead')
+    world.add_directive('no-account', 'allow-metered', 'op=implement.quota-tight')
+    out = world.route('implement.quota-tight')
+    assert entry(out, 'claude-api', 0)['removed_by'] == 'billing_not_subscription'
+    assert not {'from-lead', 'no-account'} & set(out['routing']['directives_applied'])
+    for name, source, match in (('lead', 'lead', 'account=claude-api'), ('wide', 'owner', 'provider=claude')):
+        result, _ = world.cli('directive', 'add', '--id', name, '--effect', 'allow-metered', '--match', match, '--until', soon(days=1),
+                              '--reason', 'test', '--source', source)
+        assert result.returncode == 1 and 'needs --source owner' in result.stderr
+
+
 def test_filter_unmapped_account_with_allow_metered_is_removed_and_keeps_unknown_pace(world):
     # A metered directive is permission to spend, not a billing classification: an account with no
     # billing row stays out of the ranking so it cannot block a classified subscription account.

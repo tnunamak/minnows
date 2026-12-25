@@ -1382,8 +1382,8 @@ failure events still demote instances through `availability`; these notes do not
   Authentication is not attested.
 - The T3 read depends on the observed `orchestration_v2_projection_*` schema. A
   schema change gives `unknown`, not an error.
-- `route` does not price metered API use. It excludes it unless an
-  `allow-metered` directive matches.
+- `route` does not price metered API use. It excludes it unless an `allow-metered`
+  directive matches. Only the owner's directive that names the account counts.
 - `audit` reports `route_coverage`: the delegate calls whose receipt came from
   `route`, from `resolve`, or from no receipt. Use by other threads is measured
   there, not assumed.
