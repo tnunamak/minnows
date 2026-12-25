@@ -2,6 +2,11 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.22 — 2026-12-25
+
+- A model name written with a dot, such as `claude-sonnet-5.5`, now gets the price of that model. Before, some of these names got the price of an older model, and Sonnet 5.5 cache reads counted twice as dear.
+- The July OpenAI and Codex credit rates for GPT Sol, Terra and Luna end on 2026-09-04. Before, they and the newer rates both applied on 2026-09-05. No rate changed.
+
 ## v0.5.21 — 2026-12-21
 
 - Added Claude Opus 5.6 (`claude-opus-5-6`, tier `opus`, status `ga`, released 2026-12-21). API price is $4 input, $0.20 cache read, $5 cache write (5 minutes) and $20 output per M tokens, identical to Opus 5.5. Default effort is medium; adaptive thinking is always on.
