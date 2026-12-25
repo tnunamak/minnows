@@ -217,6 +217,13 @@ class ChannelTests(unittest.TestCase):
         self.assertEqual(self.codex({"originator": "T3 Code"}, (ask, ""), ({}, "Which colour for the shed?\ngreen"),
                                     ({}, "green")), ["app", "answer", "app"])
 
+    def test_joined_card_labels_with_commas_are_choices_not_typed_words(self):
+        result = {"questions": [{"question": "Colour?", "options": [
+            {"label": "Blue"}, {"label": "Hot, dry"}]}],
+            "answers": {"Colour?": "Blue, Hot, dry, paint the shed"}}
+        verdict = sender.classify(sender.card_text(result), sender.CH_CARD)
+        self.assertEqual(verdict.words, "[picked] Blue, Hot, dry\npaint the shed")
+
 
 class RulesTests(unittest.TestCase):
     def test_private_rules_name_this_machines_scripts(self):
@@ -356,6 +363,36 @@ class CommandTests(unittest.TestCase):
     def codex_user(text, ordinal=1):
         return {"type": "response_item", "ordinal": ordinal, "timestamp": "2026-06-01T01:00:00Z",
                 "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}}
+
+    def test_matched_card_reply_is_unsure_and_other_output_is_not_admitted(self):
+        ask = {"type": "response_item", "payload": {
+            "type": "function_call", "name": "request_user_input", "call_id": "fixture-card",
+            "arguments": json.dumps({"questions": [{"id": "colour", "question": "Which colour?",
+                "options": [{"label": "Blue, green"}]}]})}}
+        response = {"type": "response_item", "timestamp": AFTER, "payload": {
+            "type": "function_call_output", "call_id": "fixture-card",
+            "output": json.dumps({"answers": {"colour": {"answers": ["quiet teal"]}}})}}
+        unrelated = {"type": "response_item", "timestamp": AFTER, "payload": {
+            "type": "function_call_output", "call_id": "fixture-other",
+            "output": json.dumps({"answers": {"colour": {"answers": ["unrelated teal"]}}})}}
+        path = self.codex("card", {"originator": "T3 Code"}, [self.codex_user("ask me"), ask])
+        self.run_convo("sync")
+        self.write(path, [unrelated, response, response], "a")
+        expected = [("quiet teal", "unsure")]
+        self.assertEqual(self.found("grep", "teal", "--from-user", "--all-projects"), expected)
+        self.run_convo("sync")
+        self.assertEqual(self.found("grep", "teal", "--from-user", "--all-projects"), expected)
+        self.assertEqual(self.found("search", "teal", "--from-user"), expected)
+
+    def test_two_questions_with_the_same_words_keep_both_answers(self):
+        marks = sender.ChannelTracker("codex")
+        marks.channel({"type": "response_item", "payload": {
+            "type": "function_call", "name": "request_user_input", "call_id": "twins",
+            "arguments": json.dumps({"questions": [{"id": "a", "question": "Go on?"}, {"id": "b", "question": "Go on?"}]})}})
+        card = marks.take_codex_card({"type": "response_item", "payload": {
+            "type": "function_call_output", "call_id": "twins",
+            "output": json.dumps({"answers": {"a": {"answers": ["first teal"]}, "b": {"answers": ["then green"]}}})}})
+        self.assertEqual(sender.classify(card, sender.CH_CARD).words, "first teal\nthen green")
 
     def test_an_answer_in_the_new_part_to_a_question_in_the_indexed_part(self):
         ask = {"type": "response_item", "payload": {

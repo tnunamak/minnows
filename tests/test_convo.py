@@ -124,6 +124,90 @@ class CrossHarnessGrepTests(unittest.TestCase):
         self.assertEqual(default, explicit_all)
 
 
+class ConversationIdentityAndBoundaryTests(unittest.TestCase):
+    def test_codex_grep_prints_complete_synthetic_hit_id(self):
+        hit_id = "2026-12-24T10-00-00-synthetic-session"
+        turn = mock.Mock(text="needle in selected fixture", ts="2026-12-24T10:00:00Z", role="user")
+        session = mock.Mock(harness="codex", session_id=hit_id, mtime=1,
+                            turns=[turn], parent_session_id=None)
+        stdout = io.StringIO()
+        with mock.patch.object(convo, "discover", return_value=[]), \
+                mock.patch.object(convo, "load_sessions", return_value=[session]), \
+                mock.patch.object(convo, "_report_partial_session"), \
+                contextlib.redirect_stdout(stdout):
+            convo.main(["grep", "needle", "--harness", "codex", "--project", "/synthetic"])
+        self.assertIn(f"CX:{hit_id} ", stdout.getvalue())
+
+    def test_ambiguous_synthetic_id_is_refused_without_loading_a_transcript(self):
+        target = "2026-12-24T1-synthetic"
+        args = mock.Mock(session=target, harness="codex", from_user=False)
+        candidates = [("codex", Path("/fixture") / (target + suffix + ".jsonl"))
+                      for suffix in ("-one", "-two")]
+        with mock.patch.object(convo, "discover", return_value=candidates), \
+                mock.patch.object(convo, "_load_or_exit") as load:
+            with self.assertRaisesRegex(SystemExit, "2 conversations match.*-one"):
+                convo._pick_session(args)
+            load.assert_not_called()
+
+    def test_one_whole_id_in_two_harnesses_is_refused(self):
+        for harness, name in (("codex", "rollout-same-id"), ("pi", "2026-12-24T10-00-00_same-id")):
+            args = mock.Mock(session="same-id", harness="all", from_user=False)
+            candidates = [("claude", Path("/a/same-id.jsonl")), (harness, Path("/b") / f"{name}.jsonl")]
+            with self.subTest(harness=harness), mock.patch.object(convo, "discover", return_value=candidates), \
+                    mock.patch.object(convo, "_load_or_exit") as load:
+                with self.assertRaisesRegex(SystemExit, f"--harness: same-id .claude., same-id .{harness}."):
+                    convo._pick_session(args)
+                load.assert_not_called()
+
+    def test_a_whole_id_or_a_second_copy_of_the_same_conversation_still_opens(self):
+        for target, names in (("abc-one", ("abc-one", "abc-one-more")), ("abc", ("abc-one", "abc-one"))):
+            args = mock.Mock(session=target, harness="codex", from_user=False)
+            candidates = [("codex", Path(f"/account-{n}") / f"rollout-{name}.jsonl") for n, name in enumerate(names)]
+            with self.subTest(target=target), mock.patch.object(convo, "discover", return_value=candidates), \
+                    mock.patch.object(convo, "_load_or_exit") as load:
+                convo._pick_session(args)
+                self.assertEqual(load.call_args.args[:2], candidates[0])
+
+    def test_a_typed_command_is_shown_and_keeps_the_earlier_answer(self):
+        marker = "<command-name>/review</command-name><command-args>check the login page</command-args>"
+        listed = [{"type": "text", "text": marker}]
+        for command, meta in ((marker, {}), (listed, {}), (marker, {"isMeta": False}), (listed, {"isMeta": False})):
+            with self.subTest(command_type=type(command).__name__, **meta):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = Path(directory) / "synthetic-command.jsonl"
+                    write_jsonl(path, [
+                        {"type": "user", "isMeta": False, "message": {"content": "First question"}},
+                        {"type": "assistant", "message": {"content": [{"type": "text", "text": "First answer"}]}},
+                        {"type": "user", **meta, "message": {"content": command}},
+                        {"type": "assistant", "message": {"content": [{"type": "text", "text": "Second answer"}]}},
+                    ])
+                    session = convo.load_claude(path)
+                pairs = convo.build_pairs(session)
+                self.assertEqual(pairs[0]["assistant_texts"], ["First answer"])
+                self.assertEqual(pairs[1]["assistant_texts"], ["Second answer"])
+                self.assertIn("/review check the login page", [turn.text for turn in session.turns])
+
+
+    def test_a_typed_command_is_never_shown_or_stored_as_markup(self):
+        def row(arguments, meta, listed):
+            text = f"<command-name>/review</command-name><command-args>{arguments}</command-args>"
+            return {"type": "user", **meta, "message": {"content": [{"type": "text", "text": text}] if listed else text}}
+        typed, unknown = {"isMeta": False}, {}
+        for arguments, meta, expected in (("check the login page", typed, ["/review check the login page"]),
+                                          ("check the login page", unknown, ["/review check the login page"]),
+                                          ("", typed, ["/review"]), ("", unknown, [])):
+            for listed in (False, True):
+                with self.subTest(arguments=arguments, listed=listed, **meta), tempfile.TemporaryDirectory() as directory:
+                    source, path = row(arguments, meta, listed), Path(directory) / "synthetic-command.jsonl"
+                    write_jsonl(path, [{"type": "user", "isMeta": False, "message": {"content": "First"}}, source])
+                    self.assertEqual([turn.text for turn in convo.load_claude(path).turns][1:], expected)
+                    held = []
+                    stored = convo._normalized_jsonl_row("claude", source, None, held)[1]
+                    # Without the client's mark, only `--from-user` gives the words.
+                    self.assertEqual([text for _, text, _ in stored], expected if meta else [])
+                    self.assertEqual([text for text, _ in held], [] if meta else expected)
+
+
 class MultiRootClaudeDiscoveryTests(unittest.TestCase):
     """Claude Code sessions living under a second/alternate config dir (CLAUDE_CONFIG_DIR,
     or any other ~/.claude*/projects) must be as visible as the default ~/.claude — this
