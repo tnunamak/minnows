@@ -87,6 +87,36 @@ def search_terms(text: str) -> set[str]:
     return set(re.findall(r"[^\W_]+", folded.casefold(), flags=re.UNICODE))
 
 
+# Words that say nothing about the subject of a question, so ranking on them only adds noise.
+_COMMON_WORDS = frozenset("""
+    a about an and any are as at be been but by can could d did do does for from had has have he her his i
+    if in into is it its just ll m me my no not of on once or our out over re s she so some something t that
+    the their them then there they this to too up us use used using ve was we were what when where which who
+    whose why will with would you your
+""".split())
+# The words people use to ask for an earlier conversation, as opposed to what it was about.
+_RECALL_WORDS = frozenset("""
+    agent agents already also before chat claude codex conversation conversations convo discuss discussed
+    earlier find logs long maybe old past previous recall recently remember said search session sessions
+    talk talked thought thread told
+""".split())
+# How many ranked messages ``find`` reads, and how it adds up those of one conversation.
+FIND_MESSAGES = 600
+FIND_PER_CONVERSATION = 10
+FIND_DECAY = 0.7
+
+
+def question_query(question: str) -> Optional[str]:
+    """An FTS query that any one word of the question satisfies; adjacent words count as a unit too."""
+    clauses = [re.findall(r"[^\W_]+", part) for part in re.split(r"[^\w\s'’/-]+", question.casefold())]
+    words = [word for clause in clauses for word in clause]
+    subject = ([w for w in words if w not in _COMMON_WORDS and w not in _RECALL_WORDS]
+               or [w for w in words if w not in _COMMON_WORDS] or words)
+    pairs = [f"{a} {b}" for clause in clauses for a, b in zip(clause, clause[1:])
+             if a not in _COMMON_WORDS and b not in _COMMON_WORDS]
+    return " OR ".join(f'"{term}"' for term in dict.fromkeys(subject + pairs)) or None
+
+
 @contextmanager
 def open_for_reading():
     """The existing ledger as one snapshot, or None.  Never creates, migrates, or writes one."""
@@ -702,6 +732,59 @@ class Ledger:
                 "source_status": row["source_status"], "completeness": _completeness(row["source_status"]),
                 "content_basis": "snapshot",
                 "context": [dict(item) for item in nearby]}
+
+    def find(self, question: str, limit: int = 5, since: Optional[str] = None,
+             before: Optional[str] = None) -> list[dict]:
+        """The conversations that best fit a question, each once.
+
+        No single message has to hold every word.  A conversation is as good as its best messages
+        together, so one that stays on the subject beats one that mentions it in passing.
+        """
+        fts_query = question_query(question)
+        if not fts_query:
+            return []
+        with self.snapshot():
+            return self._find(self._connect(), fts_query, max(1, min(limit, 100)), since, before)
+
+    @staticmethod
+    def _find(conn: sqlite3.Connection, fts_query: str, limit: int, since: Optional[str],
+              before: Optional[str]) -> list[dict]:
+        rows = conn.execute("""
+                SELECT m.id, m.role, m.message_ts, substr(m.text, 1, 400) AS opening, s.harness, s.session_id,
+                       s.project, s.path, s.source_status, -bm25(messages_fts) AS relevance
+                FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+                JOIN source_files s ON s.id = m.source_id
+                WHERE messages_fts MATCH ? AND (? IS NULL OR m.message_ts >= ?) AND (? IS NULL OR m.message_ts < ?)
+                ORDER BY relevance DESC, m.message_ts DESC, m.id DESC LIMIT ?
+        """, (fts_query, since, since, before, before, FIND_MESSAGES)).fetchall()
+        hits: dict[tuple, dict] = {}      # conversation -> {opening of a message: its row}, best first
+        for row in rows:
+            hits.setdefault((row["harness"], row["session_id"]), {}).setdefault(row["opening"], row)
+
+        def score(messages: dict) -> float:
+            best = list(messages.values())[:FIND_PER_CONVERSATION]
+            return sum(row["relevance"] * FIND_DECAY ** place for place, row in enumerate(best))
+
+        found: list[dict] = []
+        for (harness, session_id), messages in sorted(hits.items(), key=lambda item: -score(item[1])):
+            # A resumed session can be a new file that repeats the old one: show it as a copy.
+            original = next((f for f in found if 2 * len(f["openings"] & messages.keys()) >= len(messages)
+                             and next(iter(messages)) in f["openings"]), None)
+            if original:
+                original["copies"].append(session_id)
+            elif len(found) < limit:
+                found.append({"harness": harness, "session_id": session_id, "copies": [],
+                              "openings": messages.keys(), "best": next(iter(messages.values())),
+                              "score": round(score(messages), 2)})
+        results = []
+        for item in found:
+            best, openings = item.pop("best"), item.pop("openings")
+            excerpt = conn.execute("SELECT snippet(messages_fts, 0, '', '', '…', 32) FROM messages_fts "
+                                   "WHERE messages_fts MATCH ? AND rowid = ?", (fts_query, best["id"])).fetchone()[0]
+            results.append({**item, "matching_messages": len(openings), "project": best["project"],
+                            "path": best["path"], "source_status": best["source_status"], "message_id": best["id"],
+                            "role": best["role"], "timestamp": best["message_ts"], "excerpt": excerpt})
+        return results
 
     def search(self, query: str, limit: int = 20, context: int = 1, since: Optional[str] = None) -> list[dict]:
         fts_query = self._fts_query(query)

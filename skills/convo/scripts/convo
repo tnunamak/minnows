@@ -2662,6 +2662,32 @@ def cmd_search(args):
             print()
 
 
+def cmd_find(args):
+    if args.limit < 1:
+        sys.exit("convo: --limit must be at least 1")
+    try:
+        before = _search_floor(args.before)
+    except ValueError as exc:
+        sys.exit(f"convo: {str(exc).replace('--since', '--before')}")
+    with _require_ledger() as ledger:
+        staleness = _ledger_staleness(ledger)
+        if staleness["stale"]:
+            print(_stale_warning(staleness), file=sys.stderr)
+        results = ledger.find(args.question, args.limit, since=_search_floor(args.since), before=before)
+    if args.json:
+        print(json.dumps({"schema_version": ledger_lib.SCHEMA_VERSION, "results": results}, indent=2))
+        return
+    if not results:
+        print("convo: no matches.", file=sys.stderr)
+        return
+    for result in results:
+        copies = f" (+{len(result['copies'])} copies)" if result["copies"] else ""
+        line = (f"{result['harness']}:{result['session_id']}{copies} {_short_ts(result['timestamp'])} "
+                f"{result['project'] or ''} | {result['role']}: {' '.join(result['excerpt'].split())[:300]}")
+        print(_terminal_safe(" ".join(line.split())))
+    print("next: convo show <id>; not there? raise --limit, or ask again with the words used at the time")
+
+
 # --------------------------------------------------------------------------------------
 # --from-user: only what a person wrote
 # --------------------------------------------------------------------------------------
@@ -3555,6 +3581,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp_status.add_argument("--json", action="store_true", help="emit a versioned JSON result")
     sp_status.set_defaults(func=cmd_status)
 
+    sp_find = sub.add_parser("find", help="find the past conversation that a question is about")
+    sp_find.add_argument("question", help="the question in ordinary words; no message has to hold all of them")
+    sp_find.add_argument("--limit", type=int, default=5, help="max conversations (default 5)")
+    sp_find.add_argument("--since", help="only messages after: 7d, 24h, 30m, 2w, or ISO date")
+    sp_find.add_argument("--before", help="only messages before: 7d, 24h, 30m, 2w, or ISO date")
+    sp_find.add_argument("--json", action="store_true", help="emit a versioned JSON result")
+    sp_find.set_defaults(func=cmd_find)
+
     sp_search = sub.add_parser("search", help="rank retained user/assistant messages with FTS")
     sp_search.add_argument("query", help="ordinary words to search (FTS syntax is treated literally)")
     sp_search.add_argument("--limit", type=int, default=20, help="max ranked messages (default 20)")
@@ -3580,13 +3614,14 @@ def textwrap_epilog() -> str:
         "  convo grep 'god files' --all-projects --since 30d\n"
         "  convo grep 'release' --from-user --all-projects --since 60d   # only what a person wrote\n"
         "  convo sync                     # incrementally capture current raw logs\n"
+        "  convo find 'did we pick a colour for the shed?'   # the conversations a question is about\n"
         "  convo search 'SQLite ledger'   # ranked retained message search\n"
         "  convo status                   # source, retention, and parser health\n"
         "\nThe default 'final' mode shows each of your prompts paired with ONLY the agent's last\n"
         "text reply before your next prompt — tool calls and noise stripped. That's the clean\n"
         "transcript that's usually most useful when reviewing 'what did we actually say'.\n"
         "\nState boundary: list, show, and grep remain stateless direct/raw readers in this\n"
-        "increment. Only sync, status, and search use the local SQLite ledger.\n"
+        "increment. Only sync, status, find, and search use the local SQLite ledger.\n"
         "Exception: with --from-user, list, show, and grep read an existing ledger to go faster and\n"
         "to learn when this machine began to mark agent messages. They never create or change it.\n"
         "sync streams Claude, Codex, Qwen, and Pi JSONL; Gemini and dsh (possibly zstd) documents\n"
@@ -3599,7 +3634,7 @@ def main(argv=None):
     parser = build_parser()
 
     # Let -h/--help and a bare subcommand reach the top-level parser directly.
-    subcommands = {"list", "show", "grep", "sync", "status", "search"}
+    subcommands = {"list", "show", "grep", "sync", "status", "find", "search"}
     if argv and (argv[0] in ("-h", "--help") or argv[0] in subcommands):
         args = parser.parse_args(argv)
     elif not argv:

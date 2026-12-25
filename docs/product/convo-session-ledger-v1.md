@@ -51,6 +51,7 @@ Preserve the existing `list`, `show`, and `grep` behavior unless a versioned mig
 ```text
 convo                              recent sessions for the current project
 convo list [filters]               deterministic session list
+convo find <question>              conversations that fit a question, one line each
 convo search <query>               ranked FTS search by message
 convo grep <pattern>               exhaustive literal or regex search
 convo show <session>               bounded clean transcript
