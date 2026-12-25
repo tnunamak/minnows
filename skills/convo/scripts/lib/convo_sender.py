@@ -86,6 +86,7 @@ class ChannelTracker:
         self.copied_before = 0       # records with a smaller ordinal were copied from a parent
         self._head_seen = False
         self._questions: list[str] = []
+        self._card_questions: dict[str, list[dict]] = {}
         self._app_turn_seen = False  # Claude: the app ran a turn in this session
         self._agent_started: Optional[bool] = None   # Claude: None before the first prompt
         self._client = None
@@ -147,13 +148,13 @@ class ChannelTracker:
                 self._head_seen = True
                 self._read_codex_head(payload)
             return self.session
-        if payload.get("type") == "function_call" and payload.get("name") in _QUESTION_TOOLS:
-            self._remember_questions(payload.get("arguments"))
-            return self.session
         ordinal = row.get("ordinal")
         if self.copied_before and isinstance(ordinal, int):
             if ordinal < self.copied_before:
                 return CH_COPY
+        if payload.get("type") == "function_call" and payload.get("name") in _QUESTION_TOOLS:
+            self._remember_questions(payload.get("arguments"), payload.get("call_id"))
+            return self.session
         if self.session == CH_APP and text and any(text.startswith(q) for q in self._questions):
             return CH_ANSWER
         return self.session
@@ -178,16 +179,67 @@ class ChannelTracker:
         else:
             self.session = CH_SCRIPT
 
-    def _remember_questions(self, arguments) -> None:
+    def _remember_questions(self, arguments, call_id=None) -> None:
         try:
             parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
-            for question in parsed["questions"]:
+            questions = parsed["questions"]
+            if not isinstance(questions, list):
+                return
+            for question in questions:
+                if not isinstance(question, dict):
+                    continue
                 for key in ("question", "title"):
                     value = question.get(key)
                     if isinstance(value, str) and len(value) >= 12:
                         self._questions.append(value.strip())
+            if isinstance(call_id, str) and 0 < len(call_id) <= 128:
+                # Only a bounded set of unanswered question cards.
+                if len(self._card_questions) >= 64:
+                    self._card_questions.pop(next(iter(self._card_questions)))
+                self._card_questions[call_id] = [q for q in questions[:64] if isinstance(q, dict)]
         except (ValueError, TypeError, KeyError, AttributeError):
             return
+
+    def may_hold_card_result(self, raw: bytes) -> bool:
+        """Admit only a pending question's reply, not arbitrary tool output."""
+        return (self.harness == "codex" and b'"function_call_output"' in raw
+                and any(json.dumps(call_id).encode("utf-8") in raw for call_id in self._card_questions))
+
+    def take_codex_card(self, row: dict) -> str:
+        """A structured reply to a known card, with no inference of who answered."""
+        if self.harness != "codex" or row.get("type") != "response_item":
+            return ""
+        payload = row.get("payload")
+        if not isinstance(payload, dict) or payload.get("type") != "function_call_output":
+            return ""
+        call_id = payload.get("call_id")
+        if not isinstance(call_id, str):
+            return ""
+        questions = self._card_questions.pop(call_id, None)
+        if not questions or self.session in (CH_AGENT, CH_AUTOMATION):
+            return ""
+        ordinal = row.get("ordinal")
+        if self.copied_before and isinstance(ordinal, int) and ordinal < self.copied_before:
+            return ""
+        try:
+            output = payload.get("output")
+            result = json.loads(output) if isinstance(output, str) else output
+        except (ValueError, TypeError):
+            return ""
+        answers = result.get("answers") if isinstance(result, dict) else None
+        if not isinstance(answers, dict):
+            return ""
+        known, selected = [], {}
+        for question in questions:
+            question_id, text = question.get("id"), question.get("question")
+            if not isinstance(question_id, str) or not isinstance(text, str) or text in selected:
+                continue
+            item = answers.get(question_id)
+            values = item.get("answers") if isinstance(item, dict) else None
+            if isinstance(values, list) and values and all(isinstance(v, str) for v in values):
+                known.append(question)
+                selected[text] = values
+        return card_text({"questions": known, "answers": selected}) if selected else ""
 
 
 # --------------------------------------------------------------------------------------
@@ -316,28 +368,44 @@ def claude_card(row: dict) -> Optional[dict]:
     return None
 
 
-def card_text(result: dict) -> str:
-    """The answers of a card as one text, to store and to give to ``classify``.
+def _card_choices(answer, labels: set[str]) -> tuple[str, str]:
+    """Recognize whole labels, longest first at comma-space boundaries."""
+    picked, typed = [], []
+    if isinstance(answer, list):
+        for item in map(str, answer):
+            (picked if item in labels else typed).append(item)
+    else:
+        remaining = str(answer)
+        ordered = sorted(labels, key=lambda label: (-len(label), label))
+        while remaining:
+            label = next((x for x in ordered if remaining == x or remaining.startswith(x + ", ")), None)
+            if label is not None:
+                picked.append(label)
+                remaining = remaining[len(label):].removeprefix(", ")
+            else:
+                part, _, remaining = remaining.partition(", ")
+                typed.append(part)
+    return ", ".join(picked), ", ".join(x for x in typed if x.strip() != _NO_OPTION).strip()
 
-    Each entry holds the question, the options that were picked, and the words that were typed.
-    """
+
+def card_text(result: dict) -> str:
+    """The answers of a card as one text, to store and to give to ``classify``."""
     options = {}
     for question in result["questions"]:
         if isinstance(question, dict):
             options[question.get("question")] = {
-                str(o.get("label")) for o in question.get("options") or [] if isinstance(o, dict)}
+                o["label"] for o in question.get("options") or []
+                if isinstance(o, dict) and isinstance(o.get("label"), str) and o["label"]}
     notes = result.get("annotations")
     notes = notes if isinstance(notes, dict) else {}
     entries = []
     for question, answer in result["answers"].items():
-        answer = ", ".join(map(str, answer)) if isinstance(answer, list) else str(answer)
-        labels = options.get(question, set())
-        picked = answer in labels or (bool(answer) and all(part in labels for part in answer.split(", ")))
+        picked, words = _card_choices(answer, options.get(question, set()))
         note = notes.get(question)
         note = note.get("notes") if isinstance(note, dict) else None
-        typed = [] if picked or answer.strip() == _NO_OPTION else [answer.strip()]
+        typed = [words] if words else []
         typed += [note.strip()] if isinstance(note, str) else []
-        fields = (str(question), answer if picked else "", "\n".join(filter(None, typed)))
+        fields = (str(question), picked, "\n".join(filter(None, typed)))
         if any(fields[1:]):
             entries.append(_FIELD.join(re.sub(f"[{_FIELD}{_ENTRY}]", " ", f) for f in fields))
     return _ENTRY.join(entries)

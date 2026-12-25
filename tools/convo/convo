@@ -472,6 +472,10 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                 txt = clean_text(content)
                 if txt and (row.get("isMeta") is False or not _looks_like_meta_user(content)):
                     turns.append(Turn("user", txt, ts, channel=marks.channel(row, txt)))
+                elif content.lstrip().startswith("<command-") and (words := _words_beside_marker(content)):
+                    # A command with words is something the person asked: show it, so that the answer
+                    # is not read as the answer to the message before it.
+                    turns.append(Turn("user", words, ts, channel=marks.channel(row, words)))
             elif isinstance(content, list):
                 # List form: real user text blocks, OR tool_results masquerading as 'user'.
                 text_parts, events = [], []
@@ -483,6 +487,8 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                         t = clean_text(b.get("text", ""))
                         if t and (row.get("isMeta") is False or not _looks_like_meta_user(b.get("text", ""))):
                             text_parts.append(t)
+                        elif t.startswith("<command-") and (words := _words_beside_marker(t)):
+                            text_parts.append(words)
                     elif bt in ("image", "image_url", "input_image") or "source" in b and bt != "tool_result":
                         text_parts.append("[image]")
                     elif bt == "tool_result":
@@ -598,6 +604,7 @@ def load_codex(path: Path) -> Optional[Session]:
     session_id = _stem(path).replace("rollout-", "")
     cwd = None
     turns: list[Turn] = []
+    held: list = []
     seen_first_user = False
     parse_errors: list = []
     marks = sender_lib.ChannelTracker("codex")
@@ -643,6 +650,8 @@ def load_codex(path: Path) -> Optional[Session]:
                 turns.append(Turn("assistant", "", ts))
             turns[-1].events.append(ev)
         elif ptype in ("function_call_output", "custom_tool_call_output"):
+            if card := marks.take_codex_card(row):
+                held.append((len(turns), Turn("user", card, ts, channel=sender_lib.CH_AGENT_CARD)))
             ev = {"kind": "tool_result", "name": p.get("call_id", ""),
                   "text": _stringify_tool_result(p.get("output", ""))}
             if not turns or turns[-1].role != "assistant":
@@ -657,7 +666,7 @@ def load_codex(path: Path) -> Optional[Session]:
     if not turns:
         return None
     return Session("codex", session_id, str(path), cwd, path.stat().st_mtime, turns,
-                    parse_errors=parse_errors)
+                    parse_errors=parse_errors, held=held)
 
 
 def load_gemini(path: Path) -> Optional[Session]:
@@ -1892,6 +1901,8 @@ def _turns_with_held(session: Session) -> list:
 def _held_messages(marks, row: dict, held: list) -> list:
     """[(text, ts, channel)] of the held texts, without those that a mark says no person sent."""
     found = [(text, ts, marks.channel(row, text)) for text, ts in held]
+    if card := marks.take_codex_card(row):
+        found.append((card, row.get("timestamp"), sender_lib.CH_AGENT_CARD))
     return [item for item in found if item[2] not in (sender_lib.CH_AGENT, sender_lib.CH_AUTOMATION)]
 
 
@@ -2657,7 +2668,7 @@ class UserMessages:
     errors: int = 0
 
 
-def _may_hold_user_text(harness: str, raw: bytes) -> bool:
+def _may_hold_user_text(harness: str, raw: bytes, marks=None) -> bool:
     """Cheap test on a raw line, so that tool output is not decoded.  It may say yes too often.
 
     A JSON writer may escape any letter; a line with an escaped ASCII letter is therefore kept.
@@ -2665,16 +2676,16 @@ def _may_hold_user_text(harness: str, raw: bytes) -> bool:
     if _ESCAPED_ASCII_RE.search(raw):
         return True
     if harness == "codex":
-        return bool(_CODEX_USER_ROW_RE.search(raw)) and not _CODEX_COMPACTED_RE.search(raw[:200])
+        return (bool(_CODEX_USER_ROW_RE.search(raw)) or bool(marks and marks.may_hold_card_result(raw))) and not _CODEX_COMPACTED_RE.search(raw[:200])
     if b'"user"' not in raw and b"queued_command" not in raw:
         return False
     return not (harness == "claude" and _TOOL_RESULT_RE.search(raw) and not _TEXT_BLOCK_RE.search(raw)
                 and b"queued_command" not in raw and b'"answers"' not in raw)
 
 
-def _user_row(harness: str, raw: bytes) -> Optional[dict]:
+def _user_row(harness: str, raw: bytes, marks=None) -> Optional[dict]:
     """The row of a raw line if it may matter to a filtered read.  Raises on malformed JSON."""
-    if not _may_hold_user_text(harness, raw):
+    if not _may_hold_user_text(harness, raw, marks):
         return None
     row = json.loads(raw.decode("utf-8", errors="replace"))
     return row if isinstance(row, dict) else None
@@ -2695,8 +2706,9 @@ def _resume_after(harness: str, stream, size: int, content_hash: str, marks) -> 
         left -= len(raw)
         if not marks.settled:
             try:
-                if row := _user_row(harness, raw):
+                if row := _user_row(harness, raw, marks):
                     marks.channel(row)
+                    marks.take_codex_card(row)  # do not replay completed prefix cards
             except json.JSONDecodeError:
                 pass
     return raw.endswith(b"\n") and digest.hexdigest() == content_hash
@@ -2722,7 +2734,7 @@ def _read_user_messages(harness: str, path_text: str, size: int = 0, content_has
                     raw = stream.readline(MAX_JSONL_ROW_BYTES + 1)
                 continue
             try:
-                row = _user_row(harness, raw)
+                row = _user_row(harness, raw, marks)
             except json.JSONDecodeError:
                 errors += raw.endswith(b"\n")   # an unfinished last row is a live log, not damage
                 continue
@@ -3030,7 +3042,8 @@ def _grep_from_user(args, pattern) -> None:
         for item, ts, verdict in hits:
             badge = HARNESS_BADGES.get(item.harness, item.harness)
             why = f" ({verdict.reason})" if verdict.reason else ""
-            loc = f"{badge}:{item.session_id[:12]} {_short_ts(ts)} [{_sender_label(verdict)}]{why}"
+            hit_id = item.session_id if item.harness == "codex" else item.session_id[:12]
+            loc = f"{badge}:{hit_id} {_short_ts(ts)} [{_sender_label(verdict)}]{why}"
             flat = _terminal_safe(" ".join(verdict.words.split()))
             match = pattern.search(flat)
             start = max(0, (match.start() if match else 0) - 60)
@@ -3245,10 +3258,23 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         # treat as session-id substring
         harnesses = resolve_harnesses(args.harness)
         candidates = discover(harnesses, None, None, 9999, force_full=frozenset(harnesses))   # an id can name the oldest session
+        matching = []
         for h, pth in candidates:
             # dsh's file is always session.jsonl[.zstd]; its id is the parent directory name.
             if target in pth.name or (h == "dsh" and target in pth.parent.name):
-                return _load_or_exit(h, pth, load)
+                if (h, pth) not in matching:
+                    matching.append((h, pth))
+        # The same conversation can be stored under two accounts: same id, newest copy first.
+        ids = [(h, pth.parent.name if h == "dsh" else _session_id(h, pth)) for h, pth in matching]
+        whole = [item for item, (_, sid) in zip(matching, ids) if sid == target]
+        if whole:
+            matching = whole
+        elif len(set(ids)) > 1:
+            names = ", ".join(sid for _, sid in list(dict.fromkeys(ids))[:5])
+            sys.exit(f"convo: {len(set(ids))} conversations match '{target}'; use one full id: {names}")
+        if matching:
+            h, pth = matching[0]
+            return _load_or_exit(h, pth, load)
         sys.exit(f"convo: no session matching id '{target}'")
     # no explicit session → most recent matching project/harness.
     # Peek (cheap) to find the right file, then load only that one.
@@ -3418,7 +3444,8 @@ def cmd_grep(args):
         badge = HARNESS_BADGES.get(s.harness, s.harness)
         # A subagent hit must never read like a parent-session hit: label the parent id too.
         subagent_note = f" (subagent of {s.parent_session_id[:12]})" if s.harness == "claude-agent" and s.parent_session_id else ""
-        loc = f"{badge}:{s.session_id[:12]}{subagent_note} {_short_ts(t.ts)} [{t.role}]"
+        hit_id = s.session_id if s.harness == "codex" else s.session_id[:12]
+        loc = f"{badge}:{hit_id}{subagent_note} {_short_ts(t.ts)} [{t.role}]"
         snippet = _terminal_safe(" ".join(t.text.split()))
         # highlight match
         if color:
