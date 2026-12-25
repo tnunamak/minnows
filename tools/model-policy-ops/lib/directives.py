@@ -160,8 +160,17 @@ def view(record, at, max_days=None):
 
 
 def matching(directives, effect, **facts):
-    """Active directives of one effect whose every match key equals the pair's fact."""
-    return [d for d in directives if d['effect'] == effect and matches(d, **facts)]
+    """Active directives of one effect whose every match key equals the pair's fact.
+
+    Paid API credit needs the owner's own yes for a named account: an `allow-metered` row from the lead,
+    or one that names no account, grants nothing.
+    """
+    return [d for d in directives if d['effect'] == effect and matches(d, **facts)
+            and (effect != 'allow-metered' or grants_spend(d['source'], d['match']))]
+
+
+def grants_spend(source, match):
+    return source == 'owner' and 'account' in match
 
 
 def matches(directive, **facts):
@@ -202,6 +211,8 @@ def add(path, directive_id, effect, match_items, until, reason, source, at, know
     if max_days is not None and expiry > at + timedelta(days=max_days):
         raise ValueError(f'--until is beyond the pack limit of {max_days} days (routing.directive_max_days); a longer rule belongs in the pack')
     row['until'] = expiry.isoformat()
+    if effect == 'allow-metered' and not grants_spend(source, row['match']):
+        raise ValueError('allow-metered spends real money: it needs --source owner and --match account=ACCOUNT')
     warnings = check_known(row['match'], known)
     if Path(path).exists():
         refuse_writable(path)

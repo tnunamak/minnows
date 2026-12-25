@@ -180,7 +180,7 @@ destinations and unrelated providers retain their existing behavior.
    `--accounts`). It maps each T3 instance to `{quota_provider, quota_source,
    billing[, substitution_rank]}`. `free` and `subscription` pass without a
    metered-spend directive. `metered` passes only when an active `allow-metered`
-   directive matches. A missing or unmapped billing classification is excluded.
+   directive from the owner names the account. A missing or unmapped billing classification is excluded.
 5. **Directives**: `directives.jsonl` beside the receipts. Effects:
    - `avoid`: hard exclusion.
    - `prefer`: a rank key only.
