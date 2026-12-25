@@ -65,10 +65,16 @@ def find_session_file(session_id: str):
     return None, None
 
 
+def split_jsonl_lines(text: str) -> list[str]:
+    """Preserve the LF record delimiter, not Unicode separators inside a JSON string."""
+    parts = text.split("\n")
+    return [part + "\n" for part in parts[:-1]] + ([parts[-1]] if parts[-1] else [])
+
+
 def read_session_lines(path: Path) -> list:
     """Lines of a session file, decompressing X.jsonl.zst with the zstd CLI."""
     if not path.name.endswith(".jsonl.zst"):
-        return path.read_text().splitlines(keepends=True)
+        return split_jsonl_lines(path.read_text())
     try:
         raw = subprocess.run(["zstd", "-dc", str(path)], capture_output=True, check=True).stdout
     except subprocess.CalledProcessError as exc:
@@ -76,7 +82,7 @@ def read_session_lines(path: Path) -> list:
         sys.exit(f"uncompact: cannot decompress {path}: zstd exit {exc.returncode}: {detail}")
     except OSError as exc:
         sys.exit(f"uncompact: cannot decompress {path}: {exc}")
-    return raw.decode("utf-8").splitlines(keepends=True)
+    return split_jsonl_lines(raw.decode("utf-8"))
 
 
 def trim_trailing_noise(lines: list, cutoff: int) -> int:

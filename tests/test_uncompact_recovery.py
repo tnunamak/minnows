@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -17,6 +18,27 @@ def load_cli(script, name):
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
     return module
+
+
+@pytest.mark.parametrize("script", [SCRIPT, VENDORED_SCRIPT], ids=["tool", "vendored-skill"])
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.parametrize("ending", ["", "\n"])
+def test_jsonl_unicode_separators_are_not_record_delimiters(tmp_path, monkeypatch, script, compressed, ending):
+    uncompact = load_cli(script, "uncompact_jsonl_delimiters")
+    records = [{"text": "first\u2028second\u2029third"}, {"text": "plain"}]
+    encoded = [json.dumps(record, ensure_ascii=False) for record in records]
+    raw = "\n".join(encoded) + ending
+    if compressed:
+        path = tmp_path / "fixture.jsonl.zst"
+        # No compressor/decompressor process or real inputs: supply fictional decoded bytes.
+        monkeypatch.setattr(uncompact.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=raw.encode("utf-8")))
+    else:
+        path = tmp_path / "fixture.jsonl"
+        path.write_text(raw, encoding="utf-8")
+
+    lines = uncompact.read_session_lines(path)
+    assert lines == [encoded[0] + "\n", encoded[1] + ending]
+    assert [json.loads(line) for line in lines] == records
 
 
 @pytest.mark.parametrize("script", [SCRIPT, VENDORED_SCRIPT], ids=["tool", "vendored-skill"])
