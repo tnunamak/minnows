@@ -5,10 +5,9 @@ candidate packets → classification → ranking → (wave 2) workflow execution
 The design is frozen in [SPEC.md](SPEC.md); the packet format in
 [schemas/candidate-packet.yaml](schemas/candidate-packet.yaml). This README is operational docs only.
 
-**v1 wave 1 scope:** `inventory` + `plan` (deterministic-heuristic classification). `work`,
-`report`, `run` are stubs that exit 1. Packet enrichment via LLM providers is wave 2 — every
-judgment-dependent packet field is emitted with an explicit `[v1 deterministic heuristic …]`
-label, never presented as validated.
+**What runs today:** `inventory` and `plan` classify by fixed rules, and `work`, `report` and `run`
+work too. Packet enrichment via LLM providers is still to come: each packet from `plan` says
+`[v1 deterministic heuristic …]` in `why_this_matters`, and its classification is not validated.
 
 ## Usage
 

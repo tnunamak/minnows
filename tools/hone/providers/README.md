@@ -37,11 +37,12 @@ Failure can never produce PASS:
 
 | failure | behavior |
 |---|---|
-| reply has no parseable JSON / invalid verdict | **one** retry with a strict "ONLY the fenced json block" prompt, then `judge` → `{verdict: "REVISE", reasoning: "unparseable"}`; `propose` → `{design: null, error: "unparseable"}` |
+| reply has no parseable JSON | **one** retry with a strict "ONLY the fenced json block" prompt, then `judge` → `{verdict: "REVISE", reasoning: "unparseable"}`; `propose` → `{design: null, error: "unparseable"}` |
+| parseable JSON, but an invalid verdict or no design | no retry; fail closed as above |
 | subprocess error / nonzero exit | **one** retry with the same prompt, then fail closed as above |
 | timeout (default **5 min/call**, `HONE_JUDGE_TIMEOUT_MS`) | process-group SIGKILL (the whole CLI tree dies), then same retry-once/fail-closed path |
 
-At most one retry total per operation → max 2 subprocess calls. All paths are covered by
+At most one retry total per operation → max 2 model calls. All paths are covered by
 the offline self-test: `node test-discrimination.mjs --self-test` (no LLM calls).
 
 ## Adapters
@@ -49,18 +50,18 @@ the offline self-test: `node test-discrimination.mjs --self-test` (no LLM calls)
 **`claude.mjs`** — `claude -p --model <m> --output-format json --no-session-persistence`,
 prompt on stdin, run from a fresh empty temp cwd (no repo CLAUDE.md/hooks leak into the
 judge). The JSON envelope supplies real `costUsd` and token usage. Model:
-`HONE_CLAUDE_MODEL` (default `sonnet`). Verified against claude 2.1.198.
+`HONE_CLAUDE_MODEL` (default `sonnet`); effort: `HONE_CLAUDE_JUDGE_EFFORT` (default `high`). Verified against claude 2.1.198.
 
 **`codex.mjs`** — `codex exec --ephemeral --skip-git-repo-check -s read-only --color never
 -m <m> -o <file> -`, prompt on stdin, fresh temp cwd. `-o` captures the final message
 robustly; `-s read-only` because a judge reviews evidence, it never mutates. Model:
-`HONE_CODEX_MODEL` (default `gpt-5.6-sol`; non-GPT-5.6 values are refused). ChatGPT-plan auth reports tokens, not dollars —
+`HONE_CODEX_MODEL` (default `gpt-5.6-sol`; non-GPT-5.6 values are refused); effort: `HONE_CODEX_JUDGE_EFFORT` (default `high`). ChatGPT-plan auth reports tokens, not dollars —
 `meta.tokens.total` + duration are the cost proxy. Verified against codex-cli 0.142.5.
 
 ## Discrimination test (proof the judges can judge)
 
 ```
-node test-discrimination.mjs [--provider claude|codex] [--case <name>] [--save]
+node test-discrimination.mjs --live [--provider claude|codex] [--case <name>] [--save]
 ```
 
 Fixtures in `fixtures/` derive from REAL history (pdpp-cq-sweep `cdd42d4e6`, a landed T1b
@@ -97,7 +98,7 @@ tuning to these fixtures.
   evidence verification is the engine's job upstream, the judge only reviews).
 - claude `-p` still loads user-level context (~17k input + ~30k cache-creation tokens
   baseline ≈ $0.15–0.26/call on sonnet). `--bare` would cut this but forces API-key auth.
-- codex latency/cost reflect the user config's `xhigh` reasoning effort; no dollar figure
+- codex latency/cost follow `HONE_CODEX_JUDGE_EFFORT`, not the user config; no dollar figure
   under ChatGPT-plan auth.
 - Timeout kill is process-group SIGKILL; a killed codex call may leave an `--ephemeral`
   temp dir behind (harmless, in `$TMPDIR`).
