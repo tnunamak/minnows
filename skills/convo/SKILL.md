@@ -198,9 +198,12 @@ the history, print the plain text form directly.
   `session-log-zstd` in dotfiles). Every command reads it exactly like the `.jsonl`; the session
   id and the ledger's source path stay the `.jsonl` name, and `show <path>` accepts either. Reading
   a compressed log costs a streaming decompress (about 1 GB/s), so it is not slower to read.
-  On Tim's machine logs idle 60+ days are compressed daily. Only a *resume* needs the plain file:
-  `claude --resume` restores it automatically through `tokensmash-launch`/`claude-resumable`; if a
-  resume (or a Codex resume) still says "No conversation found", run `session-log-zstd restore <session-id>`.
+  On Tim's machine a daily job compresses logs that have been idle for weeks.
+- **Going on with a compressed session**: only this needs the plain file. In a terminal, `claude --resume`
+  restores it by itself (`tokensmash-launch`/`claude-resumable`). T3 Code does not: write in such a thread and
+  it goes on in a new session with the thread's messages, but without the old tool results. Run
+  `session-log-zstd restore <session-id>` first, also when a resume says "No conversation found". Pinned and
+  unsettled T3 threads are not compressed.
 - **Gemini project tag**: Gemini chat files don't store the cwd, so their project shows as a
   hash, not a path. Filter Gemini sessions by `--all-projects` + `--since` or by id.
 - **`+msg` count**: in `list`, a count like `133+msg` means the message count was capped
