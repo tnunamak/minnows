@@ -67,7 +67,8 @@ sender_lib = _load_lib("convo_sender")
 LEDGER_POLICY_VERSION = "normalized-user-assistant-v4"
 # v4: Claude logs also give messages sent while the agent worked, and answers on question cards.
 # v5: card answers whose label holds a comma keep the whole label.
-LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v5"
+# v6: a command that the log marks as typed is stored as its words, not as markup.
+LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v6"
 LEDGER_JSONL_PARSER_VERSION = "stream-jsonl-v2"
 # v2: a whole-document source whose parser reported malformed rows is stored as partial, so
 # sources cached as "present" by v1 are re-read.
@@ -219,6 +220,19 @@ def _words_beside_marker(text: str) -> Optional[str]:
     if text.startswith("# AGENTS.md instructions"):
         return None if "<INSTRUCTIONS>" in text else text
     return None if text.startswith(_META_USER_MARKERS) else text or None
+
+
+def _typed_command(text: str, is_meta: Optional[bool]) -> Optional[str]:
+    """The words of a Claude command as the person typed it, never its markup; None for other text.
+
+    A command without words, such as "/clear", counts only where the log says a person sent it.
+    """
+    if not text.lstrip().startswith("<command-"):
+        return None
+    words = _words_beside_marker(text)
+    if words or is_meta is not False:
+        return words
+    return text.partition("<command-name>")[2].partition("</command-name>")[0].strip() or None
 
 
 # --------------------------------------------------------------------------------------
@@ -472,7 +486,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
             content = msg.get("content")
             if isinstance(content, str):
                 txt = clean_text(content)
-                if content.lstrip().startswith("<command-") and (words := _words_beside_marker(content)):
+                if words := _typed_command(content, row.get("isMeta")):
                     # A command with words is something the person asked: show it, so that the answer
                     # is not read as the answer to the message before it.
                     turns.append(Turn("user", words, ts, channel=marks.channel(row, words)))
@@ -487,7 +501,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                     bt = b.get("type")
                     if bt == "text":
                         t = clean_text(b.get("text", ""))
-                        if t.startswith("<command-") and (words := _words_beside_marker(t)):
+                        if words := _typed_command(t, row.get("isMeta")):
                             text_parts.append(words)
                         elif t and (row.get("isMeta") is False or not _looks_like_meta_user(b.get("text", ""))):
                             text_parts.append(t)
@@ -2076,7 +2090,9 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
                     held.append((text, ts))
             if isinstance(content, str):
                 text = clean_text(content)
-                if text and (row.get("isMeta") is False or not left_out(text, content)):
+                if row.get("isMeta") is False and (words := _typed_command(text, False)):
+                    out.append(("user", words, ts))
+                elif text and (row.get("isMeta") is False or not left_out(text, content)):
                     out.append(("user", text, ts))
             elif isinstance(content, list):
                 parts = []
@@ -2085,7 +2101,9 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
                         continue
                     if block.get("type") == "text":
                         text = clean_text(block.get("text", ""))
-                        if text and (row.get("isMeta") is False or not left_out(text, block.get("text", ""))):
+                        if row.get("isMeta") is False and (words := _typed_command(text, False)):
+                            parts.append(words)
+                        elif text and (row.get("isMeta") is False or not left_out(text, block.get("text", ""))):
                             parts.append(text)
                     elif block.get("type") in ("image", "image_url", "input_image") or (
                             "source" in block and block.get("type") != "tool_result"):

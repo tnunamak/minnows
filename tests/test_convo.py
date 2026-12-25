@@ -178,6 +178,26 @@ class ConversationIdentityAndBoundaryTests(unittest.TestCase):
                 self.assertIn("/review check the login page", [turn.text for turn in session.turns])
 
 
+    def test_a_typed_command_is_never_shown_or_stored_as_markup(self):
+        def row(arguments, meta, listed):
+            text = f"<command-name>/review</command-name><command-args>{arguments}</command-args>"
+            return {"type": "user", **meta, "message": {"content": [{"type": "text", "text": text}] if listed else text}}
+        typed, unknown = {"isMeta": False}, {}
+        for arguments, meta, expected in (("check the login page", typed, ["/review check the login page"]),
+                                          ("check the login page", unknown, ["/review check the login page"]),
+                                          ("", typed, ["/review"]), ("", unknown, [])):
+            for listed in (False, True):
+                with self.subTest(arguments=arguments, listed=listed, **meta), tempfile.TemporaryDirectory() as directory:
+                    source, path = row(arguments, meta, listed), Path(directory) / "synthetic-command.jsonl"
+                    write_jsonl(path, [{"type": "user", "isMeta": False, "message": {"content": "First"}}, source])
+                    self.assertEqual([turn.text for turn in convo.load_claude(path).turns][1:], expected)
+                    held = []
+                    stored = convo._normalized_jsonl_row("claude", source, None, held)[1]
+                    # Without the client's mark, only `--from-user` gives the words.
+                    self.assertEqual([text for _, text, _ in stored], expected if meta else [])
+                    self.assertEqual([text for text, _ in held], [] if meta else expected)
+
+
 class MultiRootClaudeDiscoveryTests(unittest.TestCase):
     """Claude Code sessions living under a second/alternate config dir (CLAUDE_CONFIG_DIR,
     or any other ~/.claude*/projects) must be as visible as the default ~/.claude — this
