@@ -150,8 +150,16 @@
   },
   "match": [
     {
+      "pattern": "fable-5.1",
+      "model": "claude-fable-5-1"
+    },
+    {
       "pattern": "fable-5-1",
       "model": "claude-fable-5-1"
+    },
+    {
+      "pattern": "mythos-5.1",
+      "model": "claude-mythos-5-1"
     },
     {
       "pattern": "mythos-5-1",
@@ -216,8 +224,24 @@
       "model": "claude-opus-4-8"
     },
     {
+      "pattern": "opus-4.7",
+      "model": "claude-opus-4-7"
+    },
+    {
+      "pattern": "opus-4-6",
+      "model": "claude-opus-4-6"
+    },
+    {
+      "pattern": "opus-4.6",
+      "model": "claude-opus-4-6"
+    },
+    {
       "pattern": "opus-4-7",
       "model": "claude-opus-4-7"
+    },
+    {
+      "pattern": "sonnet-5.5",
+      "model": "claude-sonnet-5-5"
     },
     {
       "pattern": "sonnet-5-5",
@@ -236,12 +260,24 @@
       "model": "claude-sonnet-5"
     },
     {
+      "pattern": "sonnet-4.6",
+      "model": "claude-sonnet-4-6"
+    },
+    {
       "pattern": "sonnet-4-6",
       "model": "claude-sonnet-4-6"
     },
     {
+      "pattern": "sonnet-4.5",
+      "model": "claude-sonnet-4-5"
+    },
+    {
       "pattern": "sonnet-4-5",
       "model": "claude-sonnet-4-5"
+    },
+    {
+      "pattern": "haiku-5.5",
+      "model": "claude-haiku-5-5"
     },
     {
       "pattern": "haiku-5-5",
@@ -250,6 +286,10 @@
     {
       "pattern": "haiku 5.5",
       "model": "claude-haiku-5-5"
+    },
+    {
+      "pattern": "haiku-4.5",
+      "model": "claude-haiku-4-5"
     },
     {
       "pattern": "haiku-4-5",

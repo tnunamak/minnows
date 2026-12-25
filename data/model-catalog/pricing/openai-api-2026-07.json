@@ -133,7 +133,7 @@
       "cache_write_per_m": 6.25,
       "output_per_m": 30.0,
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-5.6-terra-2026-07": {
       "fresh_input_per_m": 2.5,
@@ -141,7 +141,7 @@
       "cache_write_per_m": 3.125,
       "output_per_m": 15.0,
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-5.6-luna-2026-07": {
       "fresh_input_per_m": 1.0,
@@ -149,7 +149,7 @@
       "cache_write_per_m": 1.25,
       "output_per_m": 6.0,
       "valid_from": "2026-07-09",
-      "valid_until": "2026-09-05"
+      "valid_until": "2026-09-04"
     },
     "gpt-6-astra": {
       "fresh_input_per_m": 10.0,

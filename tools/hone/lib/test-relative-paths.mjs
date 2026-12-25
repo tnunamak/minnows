@@ -328,7 +328,10 @@ const MARKUP_CANARY_FORMS = [
     if (isAbsolute(target)) return 'absolute link target';
     let real;
     try { real = realpathSync(p); } catch { return 'link target does not resolve'; }
-    return real.startsWith(realpathSync(q) + sep) ? null : 'link leaves quality/';
+    const root = realpathSync(q);
+    if (!real.startsWith(root + sep)) return 'link leaves quality/';
+    // The walk skips these two folders, so a link into one would hide its target from every check.
+    return ['.lane', '.locks'].includes(real.slice(root.length + 1).split(sep)[0]) ? 'link points into a skipped folder' : null;
   };
 
   /** every file and link target under <root>/quality except .lane/.locks; returns problems. */
@@ -373,11 +376,17 @@ const MARKUP_CANARY_FORMS = [
     symlinkSync(join(q, 'generation'), join(q, 'absolute'));
     symlinkSync('..', join(q, 'outside'));
     symlinkSync('missing', join(q, 'dangling'));
+    for (const skipped of ['.lane', '.locks']) {
+      mkdirSync(join(q, skipped));
+      writeFileSync(join(q, skipped, 'hidden.txt'), '/home/canary/x');
+      symlinkSync(join(skipped, 'hidden.txt'), join(q, `into${skipped}`));
+    }
     const found = census('links', root);
     const has = (s) => found.some((f) => f.includes(s));
     ok('census: catches an absolute path planted in a file, once', has('generation/planted.txt:') && !has('current/planted.txt:'));
     ok('census: catches an absolute link target', has('absolute: absolute link target'));
     ok('census: catches a link that leaves quality/', has('outside: link leaves quality/'));
+    ok('census: catches a link into a folder that the walk skips', ['.lane', '.locks'].every((d) => has(`into${d}: link points into a skipped folder`)));
     ok('census: catches a link to nothing', has('dangling: link target does not resolve'));
   }
   // S1: emit -> gate(--revision-note) -> land(PASS, reasoning)

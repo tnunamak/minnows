@@ -18,6 +18,13 @@ class PricingMatchTest(unittest.TestCase):
                 self.assertEqual(actual, expected)
                 self.assertIn(actual, doc["models"])
 
+    def test_sonnet_dotted_cache_rate(self):
+        doc = json.loads((ROOT / 'data/model-catalog/pricing/anthropic-api-2026-07.json').read_text())
+        actual = next(rule["model"] for rule in doc["match"]
+                      if rule["pattern"] in "claude-sonnet-5.5")
+        self.assertEqual(actual, "claude-sonnet-5-5")
+        self.assertEqual(doc["models"][actual]["cache_read_per_m"], 0.10)
+
 
 if __name__ == "__main__":
     unittest.main()
