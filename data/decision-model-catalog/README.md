@@ -7,15 +7,16 @@ rules and registries. It differs only where decision models need it.
 
 Not a CLI. Not a skill. Just versioned, **schema-validated** JSON with a **provenance registry**.
 
-> Status: `v0.1.0`, the first release, data as of **2026-10-07 (UTC)**. The research ran the
+> Status: `v0.1.3`. Prices and boards were read again on **2026-11-26**; what changed is in
+> [CHANGELOG.md](CHANGELOG.md). The tables below still show the first release, data as of **2026-10-07 (UTC)**. The research ran the
 > evening of 2026-10-06 US Central. Decision models are weeks old and their prices, limits and
 > boards move weekly: re-check anything you depend on (see [FRESHNESS.md](FRESHNESS.md)).
-> Contents: 132 models, 285 metrics, 25 performance documents (7,964 score rows),
+> Contents of the first release: 132 models, 285 metrics, 25 performance documents (7,964 score rows),
 > 9 pricing documents (38 price rows), 6 capability documents, 56 caveats, 92 sources.
 
 ## At a glance (as of 2026-10-07)
 
-Every cell below is a row in this pack. **VENDOR** marks a number run or published by the model
+Every cell below was a row in the first release (`v0.1.0`); some rows have changed or gone since. **VENDOR** marks a number run or published by the model
 vendor; **BOARD** is a third-party board; **IND** is an independent run. Read the caveat ids before
 you quote a number. The point of this pack is that these numbers do **not** line up in one ranking.
 

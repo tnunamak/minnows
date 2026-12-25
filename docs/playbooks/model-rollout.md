@@ -67,7 +67,7 @@ If no op should change, still bump the pins and write "No routing change" in the
 
 ```bash
 uv run --with jsonschema python scripts/validate_data_pack.py --require-jsonschema
-python3 scripts/check_freshness.py --max-age-days 45
+python3 scripts/check_freshness.py --max-age-days 45 --fail
 uv run --with pytest --with jsonschema python -m pytest tests/test_recommend_ops.py -q
 ```
 
@@ -98,7 +98,7 @@ Merging to `main` publishes any pack whose `pack.json` `tag` has no GitHub Relea
 
 1. Merge the PR. Then `gh run list --repo tnunamak/minnows --limit 3` and `gh release list --repo tnunamak/minnows --limit 4`.
 2. If the Release run fails at "Generated skills are current", run `bash sync.sh`, commit the `skills/` diff, and merge that. Publishing is blocked until it passes.
-3. Confirm both new tags appear in `gh release list`. A green PR check is not enough: `validate` on the PR only checks packs. The Release run also runs the Hone suites, the shell and Python syntax checks, and the skills check, and it skips publishing if any fails. Read `gh run view <id> --json jobs` for the failing step, not just the run status.
+3. Confirm both new tags appear in `gh release list`. A green PR check is not enough: the Release run on `main` runs `validate` again (packs, freshness, the Hone suites, the shell and Python syntax checks, and the skills check), and it skips publishing if any fails. Read `gh run view <id> --json jobs` for the failing step, not just the run status.
 
 ## 7. Downstream (after the release exists)
 

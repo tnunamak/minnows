@@ -47,13 +47,13 @@ MCP is off the table by default for this class of local tool: every tool is a CL
 
 1. `data/<pack>/pack.json`, the files, and a `README.md` with a **Get this pack** table (real links).
 2. A row in `data/README.md` and an entry in `data/index.json`.
-3. `./scripts/release-data-pack.sh <pack> <semver>`, then commit (`--push` when ready).
+3. `./scripts/release-data-pack.sh <pack> <semver>`, then commit. When ready, run it again with `--push`; that needs a clean checkout.
 
 Before you open a PR:
 
 ```bash
 uv run --with jsonschema python scripts/validate_data_pack.py --require-jsonschema
-python3 scripts/check_freshness.py --max-age-days 45
+python3 scripts/check_freshness.py --max-age-days 45 --fail
 python3 scripts/render_model_catalog_charts.py --check   # fails if the charts or README block are stale
 ```
 

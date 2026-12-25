@@ -255,7 +255,7 @@ Public benchmarks measure other people's tasks, so use them to narrow the choice
 
 For the settings that are left:
 
-- Give each role a fixed model and effort level. The [`model-choice-policy`](../model-choice-policy/) pack records these defaults (`waspflow ops list`).
+- Give each role a fixed model and effort level. The [`model-choice-policy`](../model-choice-policy/) pack records these defaults (`model-policy-ops list`).
 - Move up an effort level or a tier when verification fails. A passing check does not prove that the cheaper setting was enough.
 - Every benchmark here is a hard task. For mechanical work, such as renames and lookups, compare token prices instead.
 

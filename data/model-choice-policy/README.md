@@ -131,7 +131,7 @@ uv run --with pytest --with jsonschema pytest tests/test_recommend_ops.py
 read a separately installed pack. Keep expansion explicit in the caller; do
 not silently route by model name.
 
-## Operating points (12)
+## Operating points (14)
 
 | Op | Provider / model / effort |
 |----|---------------------------|
@@ -144,6 +144,7 @@ not silently route by model name.
 | `implement.oracle-bounded` | codex / gpt-6-luna / high |
 | `implement.accuracy-first` | claude / opus-5-6 / high |
 | `review.audit` | codex / gpt-6.2-sol / high |
+| `review.first-pass` | claude / sonnet-5-5 / high |
 | `review.rule-check` | validated typed destination when configured; fallback claude / haiku-5-5 / medium |
 | `advisor.deep` | claude / opus-5-6 / high |
 | `ui.computer-use` | codex / gpt-6.2-sol / medium |
