@@ -160,14 +160,15 @@ class ConversationIdentityAndBoundaryTests(unittest.TestCase):
 
     def test_a_typed_command_is_shown_and_keeps_the_earlier_answer(self):
         marker = "<command-name>/review</command-name><command-args>check the login page</command-args>"
-        for command in (marker, [{"type": "text", "text": marker}]):
-            with self.subTest(command_type=type(command).__name__):
+        listed = [{"type": "text", "text": marker}]
+        for command, meta in ((marker, {}), (listed, {}), (marker, {"isMeta": False}), (listed, {"isMeta": False})):
+            with self.subTest(command_type=type(command).__name__, **meta):
                 with tempfile.TemporaryDirectory() as directory:
                     path = Path(directory) / "synthetic-command.jsonl"
                     write_jsonl(path, [
                         {"type": "user", "isMeta": False, "message": {"content": "First question"}},
                         {"type": "assistant", "message": {"content": [{"type": "text", "text": "First answer"}]}},
-                        {"type": "user", "message": {"content": command}},
+                        {"type": "user", **meta, "message": {"content": command}},
                         {"type": "assistant", "message": {"content": [{"type": "text", "text": "Second answer"}]}},
                     ])
                     session = convo.load_claude(path)

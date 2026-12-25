@@ -63,9 +63,11 @@ sender_lib = _load_lib("convo_sender")
 # Ledger parsing policy is intentionally versioned.  It is part of a source cache key:
 # a normalizer or retention-policy change must re-evaluate old physical files.
 # v3: each user message keeps its channel (see lib/convo_sender.py), so older rows are re-read once.
-LEDGER_POLICY_VERSION = "normalized-user-assistant-v3"
+# v4: Codex logs also give answers on question cards.
+LEDGER_POLICY_VERSION = "normalized-user-assistant-v4"
 # v4: Claude logs also give messages sent while the agent worked, and answers on question cards.
-LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v4"
+# v5: card answers whose label holds a comma keep the whole label.
+LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v5"
 LEDGER_JSONL_PARSER_VERSION = "stream-jsonl-v2"
 # v2: a whole-document source whose parser reported malformed rows is stored as partial, so
 # sources cached as "present" by v1 are re-read.
@@ -470,12 +472,12 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
             content = msg.get("content")
             if isinstance(content, str):
                 txt = clean_text(content)
-                if txt and (row.get("isMeta") is False or not _looks_like_meta_user(content)):
-                    turns.append(Turn("user", txt, ts, channel=marks.channel(row, txt)))
-                elif content.lstrip().startswith("<command-") and (words := _words_beside_marker(content)):
+                if content.lstrip().startswith("<command-") and (words := _words_beside_marker(content)):
                     # A command with words is something the person asked: show it, so that the answer
                     # is not read as the answer to the message before it.
                     turns.append(Turn("user", words, ts, channel=marks.channel(row, words)))
+                elif txt and (row.get("isMeta") is False or not _looks_like_meta_user(content)):
+                    turns.append(Turn("user", txt, ts, channel=marks.channel(row, txt)))
             elif isinstance(content, list):
                 # List form: real user text blocks, OR tool_results masquerading as 'user'.
                 text_parts, events = [], []
@@ -485,10 +487,10 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                     bt = b.get("type")
                     if bt == "text":
                         t = clean_text(b.get("text", ""))
-                        if t and (row.get("isMeta") is False or not _looks_like_meta_user(b.get("text", ""))):
-                            text_parts.append(t)
-                        elif t.startswith("<command-") and (words := _words_beside_marker(t)):
+                        if t.startswith("<command-") and (words := _words_beside_marker(t)):
                             text_parts.append(words)
+                        elif t and (row.get("isMeta") is False or not _looks_like_meta_user(b.get("text", ""))):
+                            text_parts.append(t)
                     elif bt in ("image", "image_url", "input_image") or "source" in b and bt != "tool_result":
                         text_parts.append("[image]")
                     elif bt == "tool_result":
@@ -3270,7 +3272,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if whole:
             matching = whole
         elif len(set(ids)) > 1:
-            names = ", ".join(sid for _, sid in list(dict.fromkeys(ids))[:5])
+            names = ", ".join(sid for _, sid in list(dict.fromkeys(ids)))
             sys.exit(f"convo: {len(set(ids))} conversations match '{target}'; use one full id: {names}")
         if matching:
             h, pth = matching[0]
