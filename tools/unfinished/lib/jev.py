@@ -76,6 +76,7 @@ class _ConnectionPool:
         self.condition = threading.Condition()
         self.idle = []
         self.waiting = 0  # threads that want a connection now
+        self.turns = []  # local waiters in arrival order
         self.coming = 0  # questions of a batch that no thread has started yet
         self.retired = {}
 
@@ -98,22 +99,41 @@ class _ConnectionPool:
 
     def acquire(self, route):
         acquired = None
+        turn = object()
         with self.condition:
             self.waiting += 1
+            self.turns.append(turn)
+            self.condition.notify_all()
         try:
             while True:
                 with self.condition:
+                    # A stream of new requests must not overtake a waiter
+                    # whose route happens to have no idle connection.
+                    if self.turns[0] is not turn:
+                        self.condition.wait(.025)
+                        continue
                     for index, entry in enumerate(self.idle):
                         if entry[0] == route:
                             acquired = self.idle.pop(index)
+                            self.turns.pop(0)
+                            self.condition.notify_all()
                             return acquired, True
-                    # Detach idle sockets before closing; nobody else can
-                    # acquire them, and their slot locks remain held.
-                    closing, self.idle = self.idle, []
-                    slot = None if closing else self._slot()
-                    if not closing and slot is None:
-                        self.condition.wait(.025)
-                        continue
+                    # Keep idle connections of other routes while the global
+                    # limit permits another connection. Under pressure evict
+                    # just the oldest idle socket, releasing its slot only
+                    # after the detached socket has been closed outside the
+                    # condition. Keep this caller's turn across that close.
+                    slot = self._slot()
+                    closing = []
+                    if slot is None:
+                        if self.idle:
+                            closing = [self.idle.pop(0)]
+                        else:
+                            self.condition.wait(.025)
+                            continue
+                    else:
+                        self.turns.pop(0)
+                        self.condition.notify_all()
                 if closing:
                     self._close_entries(closing)
                     continue
@@ -128,6 +148,9 @@ class _ConnectionPool:
         finally:
             with self.condition:
                 self.waiting -= 1
+                if turn in self.turns:
+                    self.turns.remove(turn)
+                self.condition.notify_all()
                 closing = self._drop_unneeded()
             try:
                 self._close_entries(closing)
