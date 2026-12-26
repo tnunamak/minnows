@@ -194,6 +194,115 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(module.ask("retry", {}), {"answer": "retry"})
         self.assertEqual(pauses, [12])
 
+    def test_alternating_routes_keep_both_connections(self):
+        other = Server()
+        thread = threading.Thread(target=other.serve_forever, daemon=True)
+        thread.start()
+        pool = self.module._pool
+        pool.expect(1)
+        try:
+            with patch.object(pool, "close", wraps=pool.close) as close:
+                for i, server in enumerate((self.server, other, self.server, other)):
+                    self.module.URL = f"http://127.0.0.1:{server.server_port}/test"
+                    self.assertEqual(self.module.ask(f"mixed-{i}", {}), {"answer": f"mixed-{i}"})
+                self.assertEqual(self.server.accepted, 1)
+                self.assertEqual(other.accepted, 1)
+                self.assertEqual(close.call_count, 0)
+                self.assertEqual(len(pool.idle), 2)
+        finally:
+            pool.expect(-1)
+            other.shutdown()
+            other.server_close()
+            thread.join()
+        self.assertEqual(pool.idle, [])
+
+    def test_full_pool_evicts_only_one_other_route(self):
+        other = Server()
+        thread = threading.Thread(target=other.serve_forever, daemon=True)
+        thread.start()
+        pool = self.module._pool
+        pool.expect(1)
+        held = []
+        try:
+            route = self.module._route()
+            for i in range(8):
+                entry, reused = pool.acquire(route)
+                held.append(entry)
+                self.assertFalse(reused)
+                entry[1].request("POST", "/test", json.dumps({"state": f"held-{i}"}), {"Content-Type": "application/json"})
+                entry[1].getresponse().read()
+            for entry in held:
+                pool.release(entry, True)
+            held.clear()
+            self.assertEqual(len(pool.idle), 8)
+            self.assertEqual(self.server.accepted, 8)
+            with patch.object(pool, "close", wraps=pool.close) as close:
+                self.module.URL = f"http://127.0.0.1:{other.server_port}/test"
+                self.assertEqual(self.module.ask("other-route", {}), {"answer": "other-route"})
+                self.assertEqual(close.call_count, 1)
+                self.assertEqual(other.accepted, 1)
+                self.assertEqual(len(pool.idle), 8)
+                self.assertEqual(sum(e[0] == route for e in pool.idle), 7)
+        finally:
+            for entry in held:
+                pool.release(entry, False)
+            pool.expect(-1)
+            other.shutdown()
+            other.server_close()
+            thread.join()
+        self.assertEqual(pool.idle, [])
+
+    def test_older_waiter_gets_turn_before_matching_route(self):
+        pool = self.module._pool
+        route = self.module._route()
+        other = (route[0]._replace(path="/other"), route[1])
+        held = []
+        pool.expect(1)
+        order = []
+        first_ready = threading.Event()
+        let_first_finish = threading.Event()
+
+        def want_first():
+            entry, _ = pool.acquire(other)
+            order.append("first")
+            first_ready.set()
+            try:
+                self.assertTrue(let_first_finish.wait(5))
+            finally:
+                pool.release(entry, True)
+
+        def want_second():
+            entry, _ = pool.acquire(route)
+            order.append("second")
+            pool.release(entry, True)
+
+        try:
+            for _ in range(8):
+                entry, _ = pool.acquire(route)
+                held.append(entry)
+            with ThreadPoolExecutor(2) as ex:
+                first = ex.submit(want_first)
+                with pool.condition:
+                    self.assertTrue(pool.condition.wait_for(lambda: pool.waiting == 1, 5))
+                second = ex.submit(want_second)
+                try:
+                    with pool.condition:
+                        self.assertTrue(pool.condition.wait_for(lambda: pool.waiting == 2, 5))
+                    pool.release(held.pop(), True)
+                    self.assertTrue(first_ready.wait(5))
+                    self.assertEqual(order, ["first"])
+                finally:
+                    let_first_finish.set()
+                first.result(5)
+                second.result(5)
+            self.assertEqual(order, ["first", "second"])
+        finally:
+            for entry in held:
+                pool.release(entry, False)
+            pool.expect(-1)
+        self.assertEqual(pool.idle, [])
+        self.assertEqual(pool.turns, [])
+
     def test_slow_idle_close_does_not_hold_condition(self):
         pool = self.module._pool
         closing, finish, checked = threading.Event(), threading.Event(), threading.Event()
