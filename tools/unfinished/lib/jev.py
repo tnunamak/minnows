@@ -4,10 +4,11 @@ The key comes from $TYPESAFE_API_KEY or the configured secret command, and is
 never printed.
 Cache: sqlite keyed by sha256(state + questions), so reruns are free and idempotent.
 """
-import hashlib, json, re, sqlite3, threading, time, urllib.request, urllib.error
+import base64, fcntl, hashlib, http.client, json, re, socket, sqlite3, threading, time, urllib.request, urllib.error
+from urllib.parse import urlsplit, unquote
 from concurrent.futures import ThreadPoolExecutor
 
-from uf_config import JEV_CACHE, secret
+from uf_config import JEV_CACHE, STATE, secret
 
 CACHE = str(JEV_CACHE)
 URL = "https://api.typesafe.ai/v1/systemone"
@@ -64,6 +65,168 @@ def redact(obj):
     return obj
 
 
+class _ConnectionPool:
+    """At most 8 open connections for the whole computer: each one holds a file lock.
+
+    A connection stays open only while this process has another question for it, so
+    an idle process never keeps a place from another one.
+    """
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.idle = []
+        self.waiting = 0  # threads that want a connection now
+        self.coming = 0  # questions of a batch that no thread has started yet
+        self.retired = {}
+
+    def _slot(self):
+        directory = STATE / "jev-connections"
+        directory.mkdir(parents=True, exist_ok=True)
+        for n in range(8):
+            if self.retired.get(str(n), 0) > time.monotonic():
+                continue
+            slot = open(directory / str(n), "a+b")
+            try:
+                fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return slot
+            except BlockingIOError:
+                slot.close()
+            except BaseException:
+                slot.close()
+                raise
+        return None
+
+    def acquire(self, route):
+        with self.condition:
+            self.waiting += 1
+            try:
+                while True:
+                    for index, entry in enumerate(self.idle):
+                        if entry[0] == route:
+                            return self.idle.pop(index), True
+                    # An idle socket for another route cannot serve this request.
+                    while self.idle:
+                        self.close(self.idle.pop())
+                    slot = self._slot()
+                    if slot is not None:
+                        try:
+                            return [route, _connect(route), slot, 0], False
+                        except BaseException:
+                            slot.close()
+                            raise
+                    self.condition.wait(.025)
+            finally:
+                self.waiting -= 1
+                self._drop_unneeded()
+
+    def expect(self, count):
+        """Say how many more (or, negative, fewer) questions a batch still has to start."""
+        with self.condition:
+            self.coming += count
+            self._drop_unneeded()
+
+    def _drop_unneeded(self):
+        if not self.waiting and not self.coming:
+            while self.idle:
+                self.close(self.idle.pop())
+
+    @staticmethod
+    def close(entry):
+        try:
+            sock = entry[1].sock
+            if sock is not None:
+                try:
+                    # Let an HTTP/1.1 peer observe the EOF before a slot is reused.
+                    sock.settimeout(.2)
+                    sock.shutdown(socket.SHUT_WR)
+                    sock.recv(1)
+                except OSError:
+                    pass
+            entry[1].close()
+        finally:
+            entry[2].close()  # the kernel also releases this lock on process death
+
+    def release(self, entry, reuse):
+        with self.condition:
+            if reuse and (self.waiting or self.coming) and entry[3] < 100:
+                self.idle.append(entry)
+            else:
+                if entry[3] >= 100:
+                    # Let other processes polling this slot get a turn.
+                    self.retired[entry[2].name.rsplit("/", 1)[-1]] = time.monotonic() + .05
+                self.close(entry)
+            self.condition.notify_all()
+
+
+def _route():
+    url = urlsplit(URL)
+    proxy = None
+    if not urllib.request.proxy_bypass(url.hostname):
+        address = urllib.request.getproxies().get(url.scheme)
+        if address:
+            proxy = urlsplit(address if "://" in address else "http://" + address)
+    return url, proxy
+
+
+def _proxy_auth(proxy):
+    if proxy is not None and proxy.username is not None:
+        value = f"{unquote(proxy.username)}:{unquote(proxy.password or '')}"
+        return {"Proxy-Authorization": "Basic " + base64.b64encode(value.encode()).decode()}
+    return {}
+
+
+def _connect(route):
+    url, proxy = route
+    cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+    if proxy is None:
+        return cls(url.hostname, url.port, timeout=120)
+    # urllib also uses an HTTP CONNECT tunnel for HTTPS targets.
+    conn = cls(proxy.hostname, proxy.port or 80, timeout=120)
+    if url.scheme == "https":
+        conn.set_tunnel(url.hostname, url.port or 443, headers=_proxy_auth(proxy))
+    return conn
+
+
+_pool = _ConnectionPool()
+
+
+def _post(data):
+    route = _route()
+    url, proxy = route
+    path = url.path or "/"
+    if url.query:
+        path += "?" + url.query
+    headers = {"Authorization": f"Bearer {_get_key()}", "Content-Type": "application/json",
+               "User-Agent": f"Python-urllib/{urllib.request.__version__}"}
+    if proxy is not None and url.scheme == "http":
+        path = URL
+        headers.update(_proxy_auth(proxy))
+    for immediate in range(2):
+        entry, reused = _pool.acquire(route)
+        conn = entry[1]
+        reuse = False
+        try:
+            try:
+                conn.request("POST", path, body=data, headers=headers)
+                response = conn.getresponse()
+            except (http.client.RemoteDisconnected, http.client.BadStatusLine,
+                    ConnectionResetError, BrokenPipeError):
+                if reused and immediate == 0:
+                    continue
+                raise
+            with response:
+                payload = response.read()
+                code = response.status
+                retry_after = response.getheader("Retry-After")
+                reuse = not response.will_close and conn.sock is not None
+            entry[3] += 1
+            # Never hold a slot during the retry pause, even with local demand.
+            if code >= 400:
+                reuse = False
+            return code, payload, retry_after
+        finally:
+            _pool.release(entry, reuse)
+
+
 def ask(state, questions):
     """Return {qid: answer} for one state. Cached."""
     body = {"state": state, "model": MODEL, "questions": questions}
@@ -76,24 +239,30 @@ def ask(state, questions):
     # cache key stays on the raw body (stable ids); only the redacted state leaves the machine
     data = json.dumps(dict(body, state=redact(state))).encode()
     for attempt in range(8):
-        req = urllib.request.Request(URL, data=data, headers={
-            "Authorization": f"Bearer {_get_key()}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=120) as r:
-                resp = json.loads(r.read())
+            code, payload, retry_after = _post(data)
+            if code >= 400:
+                if code in (429, 500, 502, 503, 529) and attempt < 7:
+                    delay = min(30, 1.5 * 2 ** attempt)
+                    if retry_after:
+                        try:
+                            delay = min(60, max(0, int(retry_after)))
+                        except ValueError:
+                            pass
+                    time.sleep(delay)
+                    continue
+                with _lock:
+                    usage["errors"] += 1
+                raise RuntimeError(f"jev http {code}: {payload[:300]!r}")
+            resp = json.loads(payload)
             break
-        except urllib.error.HTTPError as e:
-            if e.code in (429, 500, 502, 503, 529) and attempt < 7:
-                time.sleep(min(30, 1.5 * 2 ** attempt))
-                continue
-            with _lock:
-                usage["errors"] += 1
-            raise RuntimeError(f"jev http {e.code}: {e.read()[:300]!r}")
-        except (urllib.error.URLError, TimeoutError):
+        except (OSError, http.client.HTTPException) as error:
             if attempt < 7:
                 time.sleep(min(30, 1.5 * 2 ** attempt))
                 continue
-            raise
+            if isinstance(error, TimeoutError):
+                raise
+            raise urllib.error.URLError(error) from error
     ans = resp["answers"]
     with _lock:
         usage["input_tokens"] += resp.get("usage", {}).get("input_tokens", 0)
@@ -108,17 +277,25 @@ def ask_many(items, questions_for, workers=24):
     """items: list of (id, state). questions_for(id, state) -> questions dict.
     Returns {id: answers or {'_error': str}}."""
     out = {}
+    items = list(items)
+    started = []
 
     def one(it):
+        started.append(1)
+        _pool.expect(-1)
         i, st = it
         try:
             return i, ask(st, questions_for(i, st))
         except Exception as e:  # keep going; report errors
             return i, {"_error": str(e)[:300]}
 
-    with ThreadPoolExecutor(workers) as ex:
-        for i, a in ex.map(one, items):
-            out[i] = a
+    _pool.expect(len(items))
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            for i, a in ex.map(one, items):
+                out[i] = a
+    finally:  # a batch that was broken off has questions that no thread will start
+        _pool.expect(len(started) - len(items))
     return out
 
 
