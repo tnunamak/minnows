@@ -115,6 +115,16 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(self.module._pool.idle, [])
         self.assertEqual(self.module._pool.coming, 0)
 
+    def test_broken_off_batch_keeps_nothing(self):
+        def stop(item, _):
+            if item == 3:
+                raise KeyboardInterrupt
+            return {}
+        with self.assertRaises(KeyboardInterrupt):
+            self.module.ask_many([(n, f"stop-{n}") for n in range(200)], stop, workers=2)
+        self.assertEqual(self.module._pool.coming, 0)
+        self.assertEqual(self.module._pool.idle, [])
+
     def test_two_processes_share_slots(self):
         args = [sys.executable, __file__, "child", self.temp.name, self.url]
         a = subprocess.Popen([*args, "a"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)

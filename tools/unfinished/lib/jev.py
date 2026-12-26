@@ -278,9 +278,10 @@ def ask_many(items, questions_for, workers=24):
     Returns {id: answers or {'_error': str}}."""
     out = {}
     items = list(items)
-    _pool.expect(len(items))
+    started = []
 
     def one(it):
+        started.append(1)
         _pool.expect(-1)
         i, st = it
         try:
@@ -288,9 +289,13 @@ def ask_many(items, questions_for, workers=24):
         except Exception as e:  # keep going; report errors
             return i, {"_error": str(e)[:300]}
 
-    with ThreadPoolExecutor(workers) as ex:
-        for i, a in ex.map(one, items):
-            out[i] = a
+    _pool.expect(len(items))
+    try:
+        with ThreadPoolExecutor(workers) as ex:
+            for i, a in ex.map(one, items):
+                out[i] = a
+    finally:  # a batch that was broken off has questions that no thread will start
+        _pool.expect(len(started) - len(items))
     return out
 
 
