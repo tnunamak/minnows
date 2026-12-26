@@ -4,8 +4,9 @@ The key comes from $TYPESAFE_API_KEY or the configured secret command, and is
 never printed.
 Cache: sqlite keyed by sha256(state + questions), so reruns are free and idempotent.
 """
-import base64, fcntl, hashlib, http.client, json, re, socket, sqlite3, threading, time, urllib.request, urllib.error
+import base64, email.utils, fcntl, hashlib, http.client, json, re, socket, sqlite3, threading, time, urllib.request, urllib.error
 from urllib.parse import urlsplit, unquote
+from datetime import timezone
 from concurrent.futures import ThreadPoolExecutor
 
 from uf_config import JEV_CACHE, STATE, secret
@@ -96,52 +97,89 @@ class _ConnectionPool:
         return None
 
     def acquire(self, route):
+        acquired = None
         with self.condition:
             self.waiting += 1
-            try:
-                while True:
+        try:
+            while True:
+                with self.condition:
                     for index, entry in enumerate(self.idle):
                         if entry[0] == route:
-                            return self.idle.pop(index), True
-                    # An idle socket for another route cannot serve this request.
-                    while self.idle:
-                        self.close(self.idle.pop())
-                    slot = self._slot()
-                    if slot is not None:
-                        try:
-                            return [route, _connect(route), slot, 0], False
-                        except BaseException:
-                            slot.close()
-                            raise
-                    self.condition.wait(.025)
-            finally:
+                            acquired = self.idle.pop(index)
+                            return acquired, True
+                    # Detach idle sockets before closing; nobody else can
+                    # acquire them, and their slot locks remain held.
+                    closing, self.idle = self.idle, []
+                    slot = None if closing else self._slot()
+                    if not closing and slot is None:
+                        self.condition.wait(.025)
+                        continue
+                if closing:
+                    self._close_entries(closing)
+                    continue
+                try:
+                    acquired = [route, _connect(route), slot, 0]
+                    return acquired, False
+                except BaseException:
+                    slot.close()
+                    with self.condition:
+                        self.condition.notify_all()
+                    raise
+        finally:
+            with self.condition:
                 self.waiting -= 1
-                self._drop_unneeded()
+                closing = self._drop_unneeded()
+            try:
+                self._close_entries(closing)
+            except BaseException:
+                # A return interrupted by cleanup must not strand its slot.
+                if acquired is not None:
+                    self._close_entries([acquired])
+                raise
 
     def expect(self, count):
         """Say how many more (or, negative, fewer) questions a batch still has to start."""
         with self.condition:
             self.coming += count
-            self._drop_unneeded()
+            closing = self._drop_unneeded()
+        self._close_entries(closing)
 
     def _drop_unneeded(self):
+        """Detach idle sockets while the condition is held; close afterwards."""
         if not self.waiting and not self.coming:
-            while self.idle:
-                self.close(self.idle.pop())
+            closing, self.idle = self.idle, []
+            return closing
+        return []
+
+    def _close_entries(self, entries):
+        error = None
+        for entry in entries:
+            try:
+                self.close(entry)
+            except BaseException as exc:
+                if error is None:
+                    error = exc
+            finally:
+                with self.condition:
+                    self.condition.notify_all()
+        if error is not None:
+            raise error
 
     @staticmethod
     def close(entry):
         try:
-            sock = entry[1].sock
-            if sock is not None:
-                try:
-                    # Let an HTTP/1.1 peer observe the EOF before a slot is reused.
-                    sock.settimeout(.2)
-                    sock.shutdown(socket.SHUT_WR)
-                    sock.recv(1)
-                except OSError:
-                    pass
-            entry[1].close()
+            try:
+                sock = entry[1].sock
+                if sock is not None:
+                    try:
+                        # Let an HTTP/1.1 peer observe EOF before slot reuse.
+                        sock.settimeout(.2)
+                        sock.shutdown(socket.SHUT_WR)
+                        sock.recv(1)
+                    except OSError:
+                        pass
+            finally:
+                entry[1].close()
         finally:
             entry[2].close()  # the kernel also releases this lock on process death
 
@@ -149,12 +187,12 @@ class _ConnectionPool:
         with self.condition:
             if reuse and (self.waiting or self.coming) and entry[3] < 100:
                 self.idle.append(entry)
-            else:
-                if entry[3] >= 100:
-                    # Let other processes polling this slot get a turn.
-                    self.retired[entry[2].name.rsplit("/", 1)[-1]] = time.monotonic() + .05
-                self.close(entry)
-            self.condition.notify_all()
+                self.condition.notify_all()
+                return
+            if entry[3] >= 100:
+                # Let other processes polling this slot get a turn.
+                self.retired[entry[2].name.rsplit("/", 1)[-1]] = time.monotonic() + .05
+        self._close_entries([entry])
 
 
 def _route():
@@ -220,7 +258,7 @@ def _post(data):
                 reuse = not response.will_close and conn.sock is not None
             entry[3] += 1
             # Never hold a slot during the retry pause, even with local demand.
-            if code >= 400:
+            if not 200 <= code < 300:
                 reuse = False
             return code, payload, retry_after
         finally:
@@ -241,14 +279,20 @@ def ask(state, questions):
     for attempt in range(8):
         try:
             code, payload, retry_after = _post(data)
-            if code >= 400:
+            if not 200 <= code < 300:
                 if code in (429, 500, 502, 503, 529) and attempt < 7:
                     delay = min(30, 1.5 * 2 ** attempt)
                     if retry_after:
                         try:
                             delay = min(60, max(0, int(retry_after)))
                         except ValueError:
-                            pass
+                            try:
+                                date = email.utils.parsedate_to_datetime(retry_after)
+                                if date.tzinfo is None:
+                                    date = date.replace(tzinfo=timezone.utc)
+                                delay = min(60, max(0, date.timestamp() - time.time()))
+                            except (ValueError, TypeError, OverflowError, OSError):
+                                pass
                     time.sleep(delay)
                     continue
                 with _lock:

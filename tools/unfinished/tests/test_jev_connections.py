@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import email.utils
+import time
 from pathlib import Path
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +40,8 @@ class Server(ThreadingHTTPServer):
         self.lock = threading.Lock()
         self.accepted = self.open = self.peak = 0
         self.retry = self.close_once = False
+        self.retry_after = "1"
+        self.requests = 0
 
     def get_request(self):
         sock, addr = super().get_request()
@@ -63,17 +67,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         item = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         with self.server.lock:
+            self.server.requests += 1
             retry = item["state"] == "retry" and not self.server.retry
             if retry:
                 self.server.retry = True
             close = item["state"] == "close" and not self.server.close_once
             if close:
                 self.server.close_once = True
-        body = json.dumps({"answers": {"answer": item["state"]}}).encode()
-        self.send_response(503 if retry else 200)
+        redirect = int(item["state"].split("-")[1]) if item["state"].startswith("redirect-") else None
+        body = b"redirect" if redirect else json.dumps({"answers": {"answer": item["state"]}}).encode()
+        self.send_response(redirect or (503 if retry else 200))
+        if redirect:
+            self.send_header("Location", "/different")
         self.send_header("Content-Length", str(len(body)))
         if retry:
-            self.send_header("Retry-After", "1")
+            self.send_header("Retry-After", self.server.retry_after)
         self.end_headers()
         self.wfile.write(body)
         if close:
@@ -156,6 +164,89 @@ class ConnectionTests(unittest.TestCase):
             resumed.set()
             self.assertEqual(failed.result(4), {"answer": "retry"})
         self.assertEqual(pauses, [1])
+
+    def test_redirects_are_terminal_http_errors(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status=status):
+                before = self.server.requests
+                with self.assertRaisesRegex(RuntimeError, f"jev http {status}:"):
+                    self.module.ask(f"redirect-{status}", {})
+                self.assertEqual(self.server.requests, before + 1)
+        self.assertEqual(self.module.usage["errors"], 5)
+        self.assertEqual(self.module.usage["calls"], 0)
+
+    def test_retry_after_http_date(self):
+        now = 1_800_000_000
+        for offset, expected in ((17, 17), (90, 60), (-15, 0)):
+            self.server.retry = False
+            self.server.retry_after = email.utils.formatdate(now + offset, usegmt=True)
+            module = client(self.temp.name, self.url, f"date-{offset}.sqlite")
+            pauses = []
+            with patch.object(module.time, "time", return_value=now), patch.object(module.time, "sleep", pauses.append):
+                self.assertEqual(module.ask("retry", {}), {"answer": "retry"})
+            self.assertEqual(pauses, [expected])
+        self.server.retry = False
+        self.server.retry_after = time.asctime(time.gmtime(now + 12))
+        module = client(self.temp.name, self.url, "date-asctime.sqlite")
+        pauses = []
+        with patch.object(module.time, "time", return_value=now), patch.object(module.time, "sleep", pauses.append):
+            self.assertEqual(module.ask("retry", {}), {"answer": "retry"})
+        self.assertEqual(pauses, [12])
+
+    def test_slow_idle_close_does_not_hold_condition(self):
+        pool = self.module._pool
+        closing, finish, checked = threading.Event(), threading.Event(), threading.Event()
+        class SlowConnection:
+            sock = None
+            def close(self):
+                closing.set()
+                if not finish.wait(.5):
+                    raise AssertionError("test did not release close")
+        route = self.module._route()
+        with pool.condition:
+            slot = pool._slot()
+        self.assertIsNotNone(slot)
+        pool.expect(1)
+        pool.release([route, SlowConnection(), slot, 0], True)
+        with ThreadPoolExecutor(2) as ex:
+            closer = ex.submit(pool.expect, -1)
+            self.assertTrue(closing.wait(.5))
+            def check():
+                pool.expect(1)
+                checked.set()
+            observer = ex.submit(check)
+            try:
+                self.assertTrue(checked.wait(.15), "another thread must acquire the condition during socket close")
+                self.assertFalse(slot.closed, "slot lock survives until socket close")
+            finally:
+                finish.set()
+            closer.result(.5)
+            observer.result(.5)
+        self.assertTrue(slot.closed)
+        pool.expect(-1)
+
+    def test_failed_idle_close_still_frees_other_slots(self):
+        pool = self.module._pool
+        closed = []
+        class Connection:
+            sock = None
+            def __init__(self, fail):
+                self.fail = fail
+            def close(self):
+                closed.append(self.fail)
+                if self.fail:
+                    raise OSError("synthetic close failure")
+        route = self.module._route()
+        with pool.condition:
+            slots = [pool._slot(), pool._slot()]
+        pool.expect(1)
+        pool.release([route, Connection(True), slots[0], 0], True)
+        pool.release([route, Connection(False), slots[1], 0], True)
+        with self.assertRaisesRegex(OSError, "synthetic close failure"):
+            pool.expect(-1)
+        self.assertEqual(closed, [True, False])
+        self.assertTrue(all(slot.closed for slot in slots))
+        self.assertEqual(pool.idle, [])
 
     def test_closed_kept_connection(self):
         with ThreadPoolExecutor(16) as ex:
