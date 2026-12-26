@@ -156,6 +156,10 @@ class _ConnectionPool:
         for entry in entries:
             try:
                 self.close(entry)
+            except Exception:
+                # Closing an already detached connection cannot invalidate a
+                # reply or prevent the next question from starting.
+                pass
             except BaseException as exc:
                 if error is None:
                     error = exc
@@ -212,15 +216,29 @@ def _proxy_auth(proxy):
     return {}
 
 
+class _Response(http.client.HTTPResponse):
+    def _read_status(self):
+        # http.client handles 100 Continue, but not 103 Early Hints.
+        # Hints have headers, no body, and are not the final answer.
+        for _ in range(16):
+            status = super()._read_status()
+            if status[1] != 103:
+                return status
+            http.client.parse_headers(self.fp)
+        raise http.client.HTTPException("too many early hints")
+
+
 def _connect(route):
     url, proxy = route
     cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     if proxy is None:
-        return cls(url.hostname, url.port, timeout=120)
-    # urllib also uses an HTTP CONNECT tunnel for HTTPS targets.
-    conn = cls(proxy.hostname, proxy.port or 80, timeout=120)
-    if url.scheme == "https":
-        conn.set_tunnel(url.hostname, url.port or 443, headers=_proxy_auth(proxy))
+        conn = cls(url.hostname, url.port, timeout=120)
+    else:
+        # urllib also uses an HTTP CONNECT tunnel for HTTPS targets.
+        conn = cls(proxy.hostname, proxy.port or 80, timeout=120)
+        if url.scheme == "https":
+            conn.set_tunnel(url.hostname, url.port or 443, headers=_proxy_auth(proxy))
+    conn.response_class = _Response
     return conn
 
 
@@ -298,7 +316,16 @@ def ask(state, questions):
                 with _lock:
                     usage["errors"] += 1
                 raise RuntimeError(f"jev http {code}: {payload[:300]!r}")
-            resp = json.loads(payload)
+            try:
+                resp = json.loads(payload)
+            except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                if attempt < 7:
+                    time.sleep(min(30, 1.5 * 2 ** attempt))
+                    continue
+                with _lock:
+                    usage["errors"] += 1
+                sample = redact(payload[:300].decode("utf-8", errors="replace"))
+                raise RuntimeError(f"jev http {code}: unreadable answer {sample!r}") from error
             break
         except (OSError, http.client.HTTPException) as error:
             if attempt < 7:

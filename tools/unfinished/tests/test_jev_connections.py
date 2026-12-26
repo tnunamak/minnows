@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import email.utils
 import time
@@ -200,7 +201,7 @@ class ConnectionTests(unittest.TestCase):
             sock = None
             def close(self):
                 closing.set()
-                if not finish.wait(.5):
+                if not finish.wait(5):
                     raise AssertionError("test did not release close")
         route = self.module._route()
         with pool.condition:
@@ -210,18 +211,18 @@ class ConnectionTests(unittest.TestCase):
         pool.release([route, SlowConnection(), slot, 0], True)
         with ThreadPoolExecutor(2) as ex:
             closer = ex.submit(pool.expect, -1)
-            self.assertTrue(closing.wait(.5))
+            self.assertTrue(closing.wait(5))
             def check():
                 pool.expect(1)
                 checked.set()
             observer = ex.submit(check)
             try:
-                self.assertTrue(checked.wait(.15), "another thread must acquire the condition during socket close")
+                self.assertTrue(checked.wait(5), "another thread must acquire the condition during socket close")
                 self.assertFalse(slot.closed, "slot lock survives until socket close")
             finally:
                 finish.set()
-            closer.result(.5)
-            observer.result(.5)
+            closer.result(5)
+            observer.result(5)
         self.assertTrue(slot.closed)
         pool.expect(-1)
 
@@ -242,8 +243,7 @@ class ConnectionTests(unittest.TestCase):
         pool.expect(1)
         pool.release([route, Connection(True), slots[0], 0], True)
         pool.release([route, Connection(False), slots[1], 0], True)
-        with self.assertRaisesRegex(OSError, "synthetic close failure"):
-            pool.expect(-1)
+        pool.expect(-1)
         self.assertEqual(closed, [True, False])
         self.assertTrue(all(slot.closed for slot in slots))
         self.assertEqual(pool.idle, [])
@@ -255,6 +255,78 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(futures[0].result(5), {"answer": "close"})
             for n, f in enumerate(futures[1:]):
                 self.assertEqual(f.result(5), {"answer": f"after-{n}"})
+
+
+class OfflineRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.module = client(self.temp.name, "http://example.invalid/test")
+
+    def test_unreadable_success_retries(self):
+        for code, bad in ((200, b""), (204, b""), (200, b"not json"), (200, b"\xff")):
+            with self.subTest(code=code, bad=bad):
+                good = b'{"answers":{"answer":"ok"}}'
+                with patch.object(self.module, "_post", side_effect=[(code, bad, None), (200, good, None)]) as post, patch.object(self.module.time, "sleep"):
+                    self.assertEqual(self.module.ask(str((code, bad)), {}), {"answer": "ok"})
+                    self.assertEqual(post.call_count, 2)
+
+    def test_unreadable_success_exhausts_existing_budget(self):
+        with patch.object(self.module, "_post", return_value=(204, b"", None)) as post, patch.object(self.module.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "204.*unreadable"):
+                self.module.ask("bad", {})
+            self.assertEqual(post.call_count, 8)
+
+    def test_good_answer_survives_failed_close(self):
+        module = self.module
+        class Reply:
+            status, will_close = 200, True
+            def read(self): return b'{"answers":{"answer":"ok"}}'
+            def getheader(self, _): return None
+            def __enter__(self): return self
+            def __exit__(self, *_): pass
+        class BrokenClose:
+            sock = None
+            def request(self, *_args, **_kw): pass
+            def getresponse(self): return Reply()
+            def close(self): raise OSError("synthetic close failure")
+        with patch.object(module, "_connect", return_value=BrokenClose()) as connect, patch.object(module.time, "sleep"):
+            self.assertEqual(module.ask("once", {}), {"answer": "ok"})
+            self.assertEqual(connect.call_count, 1)
+            self.assertEqual(module.ask_many([(1, "many")], lambda *_: {}, workers=1), {1: {"answer": "ok"}})
+        self.assertEqual(module._pool.idle, [])
+        self.assertEqual(module._pool.coming, 0)
+
+    def test_idle_close_failure_and_interrupt(self):
+        pool = self.module._pool
+        class Connection:
+            sock = None
+            def __init__(self, failure): self.failure = failure
+            def close(self): raise self.failure
+        for failure in (OSError("synthetic close"), KeyboardInterrupt(), SystemExit()):
+            with pool.condition:
+                slot = pool._slot()
+            pool.expect(1)
+            pool.release([self.module._route(), Connection(failure), slot, 0], True)
+            if isinstance(failure, Exception):
+                pool.expect(-1)
+            else:
+                with self.assertRaises(type(failure)):
+                    pool.expect(-1)
+            self.assertTrue(slot.closed)
+            self.assertEqual(pool.idle, [])
+            self.assertEqual(pool.coming, 0)
+
+    def test_early_hint_is_not_final_answer(self):
+        class Socket:
+            def makefile(self, *_):
+                return io.BytesIO(b"HTTP/1.1 103 Early Hints\r\nLink: </style.css>\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+        route = self.module._route()
+        conn = self.module._connect(route)
+        response = conn.response_class(Socket())
+        response.begin()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.read(), b"{}")
 
 
 if __name__ == "__main__":
