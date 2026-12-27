@@ -9,7 +9,7 @@
 | `convo list`, `grep`, `show` | covered by find-an-old-conversation/list, unique-search, pairs-HARNESS |
 | `convo sync`, `find` | covered by find-an-old-conversation/index, question |
 | `uncompact ID --list`, `uncompact ID` | covered by recover-a-conversation/list, new-session, exact-prefix, including Unicode line separators |
-| `hone validate --all` | covered by validate-a-packet/reject-and-count, two malformed packets; positive full-schema packet not covered |
+| `hone validate --all` | covered by validate-a-packet/reject-and-count, two malformed packets; a valid packet is in hone-options/valid |
 | `hone agenda`, `plan-orders`, `work`, `review-batch`, `run`, `calibrate` | not covered; may invoke models or require substantial additional local fixtures |
 | `unfinished list PROJECT`, `done ID NOTE`, ledger/decision files | covered by manage-unfinished/list, decision |
 | `slopgate check --fast --json` | covered by check-a-draft/planted-faults, clean |
@@ -35,10 +35,10 @@ Original detailed paths: [install](install-it.md), [conversation search](find-an
 | `uncompact --find`, `--list`, default, `--go-back` 2/overlarge/zero, bad ID, compressed | recovery-options/find, list, last, middle, clamped, invalid-depth, wrong-id, compressed |
 | `unfinished show`, paths, drop, snooze, render and reopen, ledger ticks, load-resolved, invalid ID | unfinished-options/show, paths, drop, snooze, render-snoozed, reopen, tick, load-resolved, wrong-id |
 | `unfinished list`, done | manage-unfinished/list, decision (existing) |
-| `unfinished run`: conversations, T3 threads, pull requests, notes, unpushed work, checks, the next night, ticks, two runs at once, without T3 and GitHub | a-nightly-ledger (all claims), with stand-ins for `claude`, `gh`, T3 and the judging service |
+| `unfinished run`: conversations, T3 threads, pull requests, notes, unpushed work, checks, the next night, ticks, two runs at once, without T3 and GitHub | a-nightly-ledger (all claims), with stand-ins for `claude`, `gh`, T3 and the judging service; `without-t3-and-github` shows that the list is written, not that neither was asked |
 | `unfinished run` with the real models; `misses_files`, `open_section_files`, waspflow lanes; `self-test` | not covered: paid models give no fixed answer; the other sources need invented files; self-test checks itself |
 | shipped timer, service (meaning, not activation) | docs-options/timer, service |
-| `hone validate valid packet / malformed field`, reset blocked/pending, report, lane emit dry-run | hone-options/valid, invalid-proof, invalid-gain, invalid-state, pending-reset, reset, report, lane-dry |
+| `hone validate valid packet / malformed field`, reset blocked/pending, report, lane emit dry-run | hone-options/valid, invalid-proof, invalid-gain, invalid-state, pending-reset, reset, report, lane-dry (that the packet stays unchanged; not that no other program was started) |
 | `hone inventory --repo --cog --window`, plan `--top 1`, validate generated packet | inventory-options/inventory, file, plan, planned-validate; requires preinstalled local Biome 2.6.9 and TypeScript, blocked without them; no npm fallback |
 | `hone lane gate/land`, --batch, reset --force/--to, report --out | not covered; need more fixture evidence and do not run here |
 | `hone agenda`, plan-orders, work, review-batch, run, calibrate | not covered: can run external models or require further fixtures |
@@ -48,9 +48,10 @@ Original detailed paths: [install](install-it.md), [conversation search](find-an
 | `directive list`, allowance status, close, followup, audit and report with explicit local files | policy-options/empty-directives, allowance, close, followup, audit, report |
 | `route --record`, `--relaunch-of`, `--escalate-from`, `--why`, `--destinations`, `directive add/end`, `audit --db`, `observe`, `close --supersedes` | a-day-of-launches (all claims), with an invented T3 database |
 | `route --accounts --quota --maker --now`: a full account, two full accounts, a new week, an account that is switched off, review by another maker | accounts-run-low (all claims) |
-| `allowance limit/clear`, free routes, quota substitution, draining an account, `--task-link`, `--choice`, `model-policy-ops calibrate`, `audit --export` and `--report-dir` | not covered: no invented scenario yet |
+| `allowance limit/clear`, free routes, quota substitution, draining an account, `--task-link`, `--choice`, `model-policy-ops calibrate` | not covered: no invented scenario yet |
+| `route`/`resolve` with `--brief`, `--override`, `--no-op`, `--urgent`, `--account`, `--pool`, `--sensitive`, `--maker-model`, `--independence`; `unfinished run --since`, `--check` | not covered: no invented scenario yet |
 | Price source boundary, promo expiry | pricing-options/validity-boundary: actual catalog consumer chooses expected input/output/cache rates at fixed dates; no token-to-cost estimator in this CLI located, no cost claim |
 | `slopgate check --file/--stdin --fast --json --kind doc/web/pr/commit --quiet --semantic-only` (always combined with fast) | draft-options/file-rules, human-output, clean-human, clean-quiet, rhythm, bland, semantic-only-fast, short |
 | `slopgate check` with the paid judge, without a key, with the service down; `slopgate calibrate` on own examples | judge-to-my-taste (all claims), with a stand-in for the judge's library |
 | `slopgate mine`, names that need a corpus, the optional outside word list | not covered: needs the internet or a corpus |
-| Root/tool/data README relative links and images (light/dark), installed skill contents in Claude/Codex/Gemini | docs-options/links, installed-skills; README command examples beyond these explicit journeys not comprehensively covered |
+| Root/tool/data README relative links and images (light/dark), installed skill contents in Claude/Codex/Gemini | docs-options/links, installed-skills (links in Markdown brackets only, and a link that leaves the repository isn't noticed); README command examples beyond these explicit journeys not comprehensively covered |
