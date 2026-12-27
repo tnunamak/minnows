@@ -169,3 +169,32 @@ def test_live_jsonl_beats_a_compressed_copy_in_an_earlier_directory(tmp_path, mo
     project_dir, path = uncompact.find_session_file(SID)
 
     assert (project_dir, path) == (live_dir, live_dir / f"{SID}.jsonl")
+
+
+@pytest.mark.parametrize("go_back,expected", [(1, "third"), (3, "first")])
+def test_three_compactions_recover_counting_back_from_newest(
+    tmp_path, monkeypatch, capsys, go_back, expected
+):
+    uncompact = load_cli(SCRIPT, "uncompact_three_boundaries")
+    root = tmp_path / "projects"
+    project = root / "-fixture"
+    project.mkdir(parents=True)
+    rows = []
+    for name in ("first", "second", "third"):
+        rows.extend(
+            [
+                {"sessionId": SID, "type": "user", "message": {"content": f"request {name}"}},
+                {"sessionId": SID, "type": "assistant", "message": {"content": f"answer {name}"}},
+                {
+                    "sessionId": SID,
+                    "type": "user",
+                    "message": {"content": f"{uncompact.cs.COMPACTION_MARKER} summary"},
+                },
+            ]
+        )
+    write_log(project / f"{SID}.jsonl", rows)
+    run_main(uncompact, monkeypatch, [root], SID, "--go-back", str(go_back))
+    out = capsys.readouterr().out
+    recovered = out.split("Recovered session created: ")[1].split()[0]
+    lines = [json.loads(line) for line in (project / f"{recovered}.jsonl").read_text().splitlines()]
+    assert lines[-1]["message"]["content"] == f"answer {expected}"

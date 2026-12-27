@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,11 @@ class Fixture(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name)
         shutil.copy(REPO / "sync.sh", self.repo / "sync.sh")
+        shutil.copy(REPO / "install.sh", self.repo / "install.sh")
+        helper = REPO / "scripts/checkout-lock.py"
+        if helper.exists():
+            (self.repo / "scripts").mkdir()
+            shutil.copy(helper, self.repo / "scripts/checkout-lock.py")
         (self.repo / "lib").mkdir()
         (self.repo / "lib/shared.py").write_text("X = 1\n")
         tool = self.repo / "tools/foo"
@@ -141,6 +147,90 @@ class Fixture(unittest.TestCase):
         self.script.write_text("drifted\n")
         self.check()
         self.assertEqual(self.script.read_text(), "drifted\n")
+
+
+class ConcurrentFixture(unittest.TestCase):
+    setUp = Fixture.setUp
+    tearDown = Fixture.tearDown
+
+    def test_sync_and_install_wait_for_one_checkout(self):
+        # Only an invented tool and a disposable home: no actual agent or config is touched.
+        home = self.repo / "home"
+        home.mkdir()
+        (self.repo / "tools/foo/references").mkdir()
+        (self.repo / "tools/foo/references/example.md").write_text("fixture\n")
+        bin_dir = self.repo / "fake-bin"
+        bin_dir.mkdir()
+        marker = self.repo / "first-copy"
+        second = self.repo / "second-copy"
+        release = self.repo / "release"
+        real_cp = shutil.which("cp")
+        wrapper = bin_dir / "cp"
+        wrapper.write_text("""#!/usr/bin/env bash
+if [[ "$1" == "tools/foo/SKILL.md" ]]; then
+  if mkdir "$FIRST" 2>/dev/null; then
+    while [[ ! -e "$RELEASE" ]]; do sleep 0.02; done
+  else
+    touch "$SECOND"
+  fi
+fi
+exec "$REAL_CP" "$@"
+""")
+        wrapper.chmod(0o755)
+        env = {**os.environ, "HOME": str(home), "XDG_DATA_HOME": str(home / "share"),
+               "PATH": str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
+               "FIRST": str(marker), "SECOND": str(second), "RELEASE": str(release), "REAL_CP": real_cp}
+        processes = []
+        def launch(script):
+            p = subprocess.Popen(["bash", str(self.repo / script)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            processes.append(p)
+        def wait_for(predicate, seconds):
+            deadline = time.monotonic() + seconds
+            while time.monotonic() < deadline and not predicate():
+                time.sleep(.02)
+            return predicate()
+        launch("install.sh")
+        try:
+            self.assertTrue(wait_for(marker.exists, 5), "first copy reached its barrier")
+            launch("sync.sh")
+            for _ in range(4):
+                launch("install.sh")
+            self.assertFalse(wait_for(second.exists, .6), "another writer entered the copy while the first was held")
+        finally:
+            release.touch()
+            results = [p.communicate(timeout=20) for p in processes]
+        for p, (out, err) in zip(processes, results):
+            self.assertEqual(p.returncode, 0, out + err)
+        self.assertEqual(sync(self.repo, "--check").returncode, 0)
+        self.assertFalse((self.repo / "skills/foo/references/references").exists())
+        self.assertTrue((home / ".local/bin/foo").is_symlink())
+        self.assertTrue((home / ".claude/skills/foo").is_symlink())
+
+    def test_lock_wait_has_a_bound_and_released_on_process_exit(self):
+        import runpy
+        import sys
+
+        helper = self.repo / "scripts/checkout-lock.py"
+        acquire = runpy.run_path(str(helper))["acquire"]
+        target = self.repo / "sync.sh"
+        child = subprocess.Popen(
+            [sys.executable, "-c",
+             "import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); "
+             "fcntl.flock(fd,fcntl.LOCK_EX); print('held',flush=True); sys.stdin.read(); os._exit(0)",
+             str(target)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        fd = os.open(target, os.O_RDONLY)
+        try:
+            self.assertEqual(child.stdout.readline().strip(), "held")
+            self.assertFalse(acquire(fd, timeout=.05))
+            child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0)
+            self.assertTrue(acquire(fd, timeout=.05))
+        finally:
+            os.close(fd)
+            if child.poll() is None:
+                child.communicate(timeout=5)
 
 
 if __name__ == "__main__":

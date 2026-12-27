@@ -13,15 +13,17 @@
 #                    CI runs this through tests/test_skill_parity.py.
 set -euo pipefail
 
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$REPO"
+
+# Called under the checkout lock by either public entry point.
+sync_locked() (
 mode=sync
 case "${1:-}" in
   "") ;;
   --check) mode=check ;;
   *) echo "usage: sync.sh [--check]" >&2; exit 2 ;;
 esac
-
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$REPO"
 
 out="skills"
 if [[ $mode == check ]]; then
@@ -118,3 +120,8 @@ if [[ $mode == check ]]; then
 fi
 
 echo "Done. skills/ now holds shippable, self-contained skill folders."
+)
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  exec python3 "$REPO/scripts/checkout-lock.py" "$REPO" sync.sh "$@"
+fi
