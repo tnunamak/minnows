@@ -27,3 +27,31 @@
 | Direct skill invocation, real agent accounts, actual user history, model services | not covered; only disposable homes and local fixtures are used |
 
 Original detailed paths: [install](install-it.md), [conversation search](find-an-old-conversation.md), [model choice](choose-a-model.md), [draft check](check-a-draft.md).
+
+## Extended offline journeys
+
+| Command or option | Coverage |
+| --- | --- |
+| `convo list --harness`, aliases, `--all-projects`, `--project`, `--since`, `--limit`, `--json` | conversation-options/harnesses, list-filters, date-filter; existing list covers ordering |
+| `convo show ID --harness --all-projects --json --mode full -n` | conversation-options/pairs-qwen, pairs-pi, pairs-dsh, show-tail, damaged-line, compressed; existing pairs cover Claude/Codex/Gemini |
+| `convo grep --case-sensitive -i --limit --harness --all-projects --json` | conversation-options/grep-sensitive, grep-ignore-case, grep-insensitive |
+| `convo sync`, status, search, context, since, limit, non-UTC human output | conversation-options/index, status, search, search-since, local-time, append |
+| `convo --from-user`, `--include-subagents`, direct path/default show, `--mode text`, `--no-color`, `sync --verbose`, `status` human, `find --before/--since/--limit` | not covered by a dedicated oracle; need more identity, output, and time-window fixtures |
+| `uncompact --find`, `--list`, default, `--go-back` 2/overlarge/zero, bad ID, compressed | recovery-options/find, list, last, middle, clamped, invalid-depth, wrong-id, compressed |
+| `unfinished show`, paths, drop, snooze, render and reopen, ledger ticks, load-resolved, invalid ID | unfinished-options/show, paths, drop, snooze, render-snoozed, reopen, tick, load-resolved, wrong-id |
+| `unfinished list`, done | manage-unfinished/list, decision (existing) |
+| `unfinished run`, self-test | not covered by these new journeys; run may use external models, self-test has its own built-in fixture |
+| shipped timer, service (meaning, not activation) | docs-options/timer, service |
+| `hone validate valid packet / malformed field`, reset blocked/pending, report, lane emit dry-run | hone-options/valid, invalid-proof, invalid-gain, invalid-state, pending-reset, reset, report, lane-dry |
+| `hone inventory --repo --cog --window`, plan `--top 1`, validate generated packet | inventory-options/inventory, file, plan, planned-validate; requires preinstalled local Biome 2.6.9 and TypeScript, blocked without them; no npm fallback |
+| `hone lane gate/land`, --batch, reset --force/--to, report --out | not covered; need more fixture evidence and do not run here |
+| `hone agenda`, plan-orders, work, review-batch, run, calibrate | not covered: can run external models or require further fixtures |
+| `model-policy-ops check/list/show/resolve --policy`, user policy, unknown ID | policy-options/check, list, show, resolve, user-policy, unknown; values come from changed local policy |
+| `route --available FILE --quota FILE --proof-class --purpose --now --no-user-policy` | policy-options/route-empty; empty local catalog simulation, no target/no dispatch |
+| `resolve --record --decision-id --parent-model --parent-provider-instance --parent-thread --receipts --available FILE --quota FILE --json` | policy-options/receipt, fixture only |
+| `directive list`, allowance status, close, followup, audit and report with explicit local files | policy-options/empty-directives, allowance, close, followup, audit, report |
+| Model-policy other route/resolve control flags, quota-nonempty, directive add/end, allowance limit/clear, audit DB, observe/calibrate, advanced evidence and output flags | not covered: need meaningful independent quota/destination/receipt scenarios, no real accounts, policy changes, or dispatch |
+| Price source boundary, promo expiry | pricing-options/validity-boundary: actual catalog consumer chooses expected input/output/cache rates at fixed dates; no token-to-cost estimator in this CLI located, no cost claim |
+| `slopgate check --file/--stdin --fast --json --kind doc/web/pr/commit --quiet --semantic-only` (always combined with fast) | draft-options/file-rules, human-output, clean-human, clean-quiet, rhythm, bland, semantic-only-fast, short |
+| Slopgate corpus-relative names, unavailable optional external word-list, model checks, calibrate, mine | not covered: corpus or external model dependency, do not invoke |
+| Root/tool/data README relative links and images (light/dark), installed skill contents in Claude/Codex/Gemini | docs-options/links, installed-skills; README command examples beyond these explicit journeys not comprehensively covered |

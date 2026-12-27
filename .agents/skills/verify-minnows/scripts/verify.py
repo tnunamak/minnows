@@ -375,7 +375,14 @@ JOURNEYS={"install-it":install_it,"choose-a-model":choose_a_model,"check-a-draft
           "validate-a-packet":validate_a_packet,"published-packs":published_packs}
 
 
+from extra_journeys import JOURNEYS as EXTRA_JOURNEYS, CLAIMS as EXTRA_CLAIMS
+from functools import partial
+JOURNEYS.update({name:partial(journey, claim=claim, **({"blocked":Blocked} if name=="inventory-options" else {})) for name,journey in EXTRA_JOURNEYS.items()})
+
+
 def expected_claims(name, original):
+    if name in EXTRA_CLAIMS:
+        return [name+"/"+item for item in EXTRA_CLAIMS[name]]
     claims={
         "install-it":["source-unchanged",*("help-"+tool for tool in TOOLS),*("pack-"+pack for pack in PACKS),"idempotent","keep-user-file"],
         "choose-a-model":["source-unchanged","current-pack","changed-pack","unknown"],
@@ -395,6 +402,7 @@ def main():
     p.add_argument("journey",choices=["all",*JOURNEYS])
     p.add_argument("--evidence-dir",type=Path,required=True)
     args=p.parse_args()
+    os.umask(0o022)  # the tools refuse a private folder that a group may write to
     args.evidence_dir.mkdir(parents=True,exist_ok=True)
     original=pack_snapshot()
     failed=False

@@ -13,7 +13,7 @@ From the checkout root:
 python3 .agents/skills/verify-minnows/scripts/verify.py all --evidence-dir artifacts/verify-minnows
 ```
 
-Python 3, Node and bash are needed. Published-pack journeys also need jq and curl; all their URLs use local files. No real accounts, history, model calls, remote downloads or publication. The environment is fresh, with a refusing proxy for ordinary HTTP traffic; it is not a network namespace.
+Python 3, Node and bash are needed. Published-pack journeys also need jq and curl; all their URLs use local files. The inventory journey needs Biome and TypeScript in the checkout's node_modules (`npm install --no-save @biomejs/biome@2.6.9 typescript@5.8.3`, in the disposable checkout only); without them its claims are BLOCKED and the run exits 2. Compressed-history fixtures need zstd. No real accounts, history, model calls, remote downloads or publication. The environment is fresh, with a refusing proxy for ordinary HTTP traffic; it is not a network namespace.
 
 ## Read results
 
