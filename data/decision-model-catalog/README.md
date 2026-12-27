@@ -7,7 +7,7 @@ rules and registries. It differs only where decision models need it.
 
 Not a CLI. Not a skill. Just versioned, **schema-validated** JSON with a **provenance registry**.
 
-> Status: `v0.1.3`. Prices and boards were read again on **2026-11-26**; what changed is in
+> Status: `v0.1.4`. Prices and boards were read again on **2026-11-26**; what changed is in
 > [CHANGELOG.md](CHANGELOG.md). The tables below still show the first release, data as of **2026-10-07 (UTC)**. The research ran the
 > evening of 2026-10-06 US Central. Decision models are weeks old and their prices, limits and
 > boards move weekly: re-check anything you depend on (see [FRESHNESS.md](FRESHNESS.md)).
@@ -107,7 +107,7 @@ items for Clef and $0.023 for the Perplexity decider; Bonn et al. paid $9.15 for
 | | |
 |---|---|
 | **Latest release** | [data-decision-model-catalog releases](https://github.com/tnunamak/minnows/releases?q=data-decision-model-catalog&expanded=true) — open the newest, hit **Assets → Download** |
-| **This version** | [data-decision-model-catalog-v0.1.3](https://github.com/tnunamak/minnows/releases/tag/data-decision-model-catalog-v0.1.3) — published by CI after this is merged to main |
+| **This version** | [data-decision-model-catalog-v0.1.4](https://github.com/tnunamak/minnows/releases/tag/data-decision-model-catalog-v0.1.4) — published by CI after this is merged to main |
 | **All data packs** | [data/README.md](../README.md) |
 | **Machine index** | [data/index.json](../index.json) on `main` |
 | **Schemas** | [SCHEMA.md](SCHEMA.md) · [schemas/](schemas/) |
@@ -117,14 +117,14 @@ items for Clef and $0.023 for the Perplexity decider; Bonn et al. paid $9.15 for
 ### Full pack
 
 ```bash
-TAG=data-decision-model-catalog-v0.1.3
+TAG=data-decision-model-catalog-v0.1.4
 curl -fsSL -L \
   "https://github.com/tnunamak/minnows/releases/download/${TAG}/${TAG}.tar.gz" \
   | tar -xz
 
 # or
 ./scripts/fetch-data-pack.sh decision-model-catalog
-./scripts/fetch-data-pack.sh decision-model-catalog v0.1.3
+./scripts/fetch-data-pack.sh decision-model-catalog v0.1.4
 ```
 
 ### Local

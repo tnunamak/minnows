@@ -2,6 +2,10 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.23 — 2026-12-26
+
+- Documentation only; no model, price or score changed. SCHEMA lists all source kinds and agents that the files use and links to the pack schemas, FRESHNESS gives the command that fails on old data, and the chart instructions run as written.
+
 ## v0.5.22 — 2026-12-25
 
 - A model name written with a dot, such as `claude-sonnet-5.5`, now gets the price of that model. Before, some of these names got the price of an older model, and Sonnet 5.5 cache reads counted twice as dear.
