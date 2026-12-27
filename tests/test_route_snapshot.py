@@ -80,3 +80,20 @@ def test_close_deletes_the_snapshot_branch(world, tmp_path, work):
                           '--judged-by', 'parent', '--check', 'none')
     assert result.returncode == 0, result.stderr
     assert 'delete --decision-id snaptest-0001' in calls(log)
+
+
+def test_a_repeated_launch_gets_its_first_answer_though_the_tree_moved_on(world, tmp_path, work):
+    repo, log = work
+    (repo / 'new.txt').write_text('unpushed\n')
+    first = build(world, tmp_path, repo)
+    for change in (None, 'more.txt'):
+        if change:
+            (repo / change).write_text('later\n')
+        again = build(world, tmp_path, repo)
+        assert again['replayed'] is True
+        assert again['launch_facts'] == first['launch_facts'] and again['destination'] == first['destination']
+    assert len([c for c in calls(log) if c.startswith('push')]) == 1
+    result, _ = world.cli('route', OPERATION, *world.args(), '--record', '--decision-id', 'snaptest-0001', '--parent-model', 'pm',
+                          '--parent-provider-instance', 'pp', '--parent-thread', 'pt', '--destinations', config(tmp_path, build_entry(tmp_path)),
+                          '--purpose', 'execution', '--proof-class', 'oracle', '--work-dir', repo, '--inputs', 'local')
+    assert result.returncode != 0 and 'changed inputs' in result.stderr

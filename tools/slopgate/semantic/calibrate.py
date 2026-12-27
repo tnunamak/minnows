@@ -24,6 +24,7 @@ Usage:
 --emit prints numeric threshold suggestions for independent review; it changes no rules.
 """
 import argparse
+import hashlib
 import json
 import pathlib
 import statistics
@@ -33,18 +34,34 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from jevgate import KIND_STATE, load_rules  # noqa: E402
 
 
-def score_dir(d, state_kind, checks):
-    from typesafe_sdk import Noul, TypeSafeClient
-    qs = {k: Noul(instructions=v["question"]) for k, v in checks.items()}
-    out = {}
+def read_examples(d):
+    examples = []
     for f in sorted(pathlib.Path(d).glob("*.*")):
         t = f.read_text(encoding="utf-8", errors="replace").strip()
         if len(t) < 80:
             continue
+        examples.append((f.stem, t))
+    return examples
+
+
+def input_identity(groups, state_kind, checks):
+    # Bind the exact texts sent for scoring (including multiplicity and labels
+    # human/ai), question wording and state shape, not paths or timestamps.
+    payload = {"state_kind": state_kind,
+               "questions": {k: v["question"] for k, v in checks.items()},
+               "texts": {k: sorted(t for _, t in rows) for k, rows in groups.items()}}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def score_examples(examples, state_kind, checks):
+    from typesafe_sdk import Noul, TypeSafeClient
+    qs = {k: Noul(instructions=v["question"]) for k, v in checks.items()}
+    out = {}
+    for index, (name, t) in enumerate(examples):
         with TypeSafeClient() as client:
             r = client.system_one(state={state_kind: t}, questions=qs)
-        out[f.stem] = {k: r.nouls[k].noul for k in checks}
-        print(f"  scored {f.stem}", file=sys.stderr, flush=True)
+        out[str(index)] = {k: r.nouls[k].noul for k in checks}
+        print(f"  scored {name}", file=sys.stderr, flush=True)
     return out
 
 
@@ -75,17 +92,28 @@ def main():
         ap.error("--human and --ai must name existing directories")
 
     cache = pathlib.Path(__file__).parent / a.cache
-    if cache.exists():
+    groups = {"human": read_examples(human), "ai": read_examples(ai)}
+    if not all(groups.values()):
+        ap.error("calibration needs at least one scored document in each group")
+    identity = input_identity(groups, state_kind, checks)
+    try:
         data = json.loads(cache.read_text())
+    except (FileNotFoundError, ValueError):
+        data = None
+    if (isinstance(data, dict) and data.get("input_identity") == identity
+            and all(isinstance(data.get(group), dict)
+                    and len(data[group]) == len(rows)
+                    and all(isinstance(row, dict) and set(row) == set(checks)
+                            for row in data[group].values())
+                    for group, rows in groups.items())):
         print("using cached scores; input documents are not rescored in this run", file=sys.stderr)
-        if not all(isinstance(data.get(group), dict) for group in ("human", "ai")):
-            ap.error("cached calibration has missing score groups")
-        if any(set(row) != set(checks) for group in ("human", "ai")
-               for row in data.get(group, {}).values()):
-            ap.error("cached rule set differs; select a new cache for this calibration")
     else:
-        data = {"human": score_dir(human, state_kind, checks),
-                "ai": score_dir(ai, state_kind, checks)}
+        try:
+            data = {"input_identity": identity,
+                    **{group: score_examples(rows, state_kind, checks)
+                       for group, rows in groups.items()}}
+        except ImportError:
+            ap.error("typesafe_sdk not installed")
         cache.write_text(json.dumps(data, indent=2))
 
     nh, na = len(data["human"]), len(data["ai"])
