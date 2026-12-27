@@ -14,9 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Reject changes to published pack versions
+        run: python3 scripts/check_pack_versions.py
       - name: Install jsonschema
         run: pip install "jsonschema>=4.0"
       - name: Validate data packs (require jsonschema)
