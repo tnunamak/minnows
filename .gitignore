@@ -4,3 +4,5 @@ __pycache__/
 dist/
 tmp/
 node_modules/
+# Transcripts of the verification recipe
+/artifacts/
