@@ -11,6 +11,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO"
 
+install_locked() (
 replace_with_link() {
   local source="$1" destination="$2"
   if [[ -L "$destination" ]]; then
@@ -29,7 +30,8 @@ replace_with_link() {
 }
 
 # 1. Build shipped skill folders from tools/.
-bash "$REPO/sync.sh"
+source "$REPO/sync.sh"
+sync_locked
 
 # 2. Symlink shipped skills into each agent's skills dir.
 echo "Symlinking skills into agents..."
@@ -85,3 +87,8 @@ echo "  Tools:  on PATH (~/.local/bin)"
 echo "  Skills: ~/.claude|codex|gemini/skills"
 echo "  Data:   $DATA_HOME  (export DATA_PACKS_HOME=$DATA_HOME)"
 echo "Note: ~/.local/bin must be on \$PATH (dotfiles shell config handles this)."
+)
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  exec python3 "$REPO/scripts/checkout-lock.py" "$REPO" install.sh "$@"
+fi
