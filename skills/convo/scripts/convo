@@ -64,11 +64,13 @@ sender_lib = _load_lib("convo_sender")
 # a normalizer or retention-policy change must re-evaluate old physical files.
 # v3: each user message keeps its channel (see lib/convo_sender.py), so older rows are re-read once.
 # v4: Codex logs also give answers on question cards.
-LEDGER_POLICY_VERSION = "normalized-user-assistant-v4"
+# v5: a message that is only a client's own block is no longer stored as the person's.
+LEDGER_POLICY_VERSION = "normalized-user-assistant-v5"
 # v4: Claude logs also give messages sent while the agent worked, and answers on question cards.
 # v5: card answers whose label holds a comma keep the whole label.
 # v6: a command that the log marks as typed is stored as its words, not as markup.
-LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v6"
+# v7: a message that is only a client's own block is no longer stored as the person's.
+LEDGER_CLAUDE_POLICY_VERSION = "normalized-user-assistant-v7"
 LEDGER_JSONL_PARSER_VERSION = "stream-jsonl-v2"
 # v2: a whole-document source whose parser reported malformed rows is stored as partial, so
 # sources cached as "present" by v1 are re-read.
@@ -193,6 +195,25 @@ _META_USER_MARKERS = (
 )
 
 
+# Blocks that a client writes under the role "user".  They count only when nothing else is in the message:
+# a person may quote one, or write below one.
+_CLIENT_BLOCK_RE = re.compile(
+    r"<(environment_context|user_instructions|turn_aborted|task-notification|bash-stdout|bash-stderr)>")
+_INTERRUPTED_RE = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
+
+
+def _only_client_blocks(text: str) -> bool:
+    rest = text.strip()
+    if _INTERRUPTED_RE.fullmatch(rest):
+        return True
+    while opening := _CLIENT_BLOCK_RE.match(rest):
+        _, closing, rest = rest[opening.end():].partition(f"</{opening.group(1)}>")
+        rest = rest.lstrip()
+        if closing and not rest:
+            return True
+    return False
+
+
 def _looks_like_meta_user(text: str) -> bool:
     """Heuristic: is this 'user' content actually a system/command/env injection?"""
     s = text.lstrip()
@@ -204,7 +225,7 @@ def _looks_like_meta_user(text: str) -> bool:
     # Shell-status injections like "   \n~ > updates --apply" (kitty status line refresh)
     if s.startswith("~ >"):
         return True
-    return False
+    return _only_client_blocks(s)
 
 
 def _words_beside_marker(text: str) -> Optional[str]:
@@ -554,16 +575,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                     text_parts.append(t)
             # Merge consecutive assistant rows into one logical turn (Claude streams many),
             # but keep each text block separate so "final" mode can pick the true last one.
-            if turns and turns[-1].role == "assistant":
-                prev = turns[-1]
-                for tp in text_parts:
-                    prev.add_text(tp)
-                prev.events.extend(events)
-            else:
-                turn = Turn("assistant", "", ts, events=events)
-                for tp in text_parts:
-                    turn.add_text(tp)
-                turns.append(turn)
+            _append_assistant(turns, ts, text_parts, events)
 
     return cwd, turns
 
@@ -654,12 +666,7 @@ def load_codex(path: Path) -> Optional[Session]:
                 seen_first_user = True
             elif role == "assistant":
                 t = clean_text(text)
-                if turns and turns[-1].role == "assistant":
-                    turns[-1].add_text(t)
-                else:
-                    turn = Turn("assistant", "", ts)
-                    turn.add_text(t)
-                    turns.append(turn)
+                _append_assistant(turns, ts, [t] if t else [], [])
             # role == "developer"/"system" → ignore
         elif ptype in ("function_call", "custom_tool_call"):
             ev = {"kind": "tool_use", "name": p.get("name", ""),
@@ -722,12 +729,7 @@ def _read_gemini(path: Path) -> Session:
                 held.append((len(turns), Turn("user", words, ts)))
         elif mtype in ("gemini", "assistant", "model"):
             t = clean_text(text)
-            if turns and turns[-1].role == "assistant":
-                turns[-1].add_text(t)
-            else:
-                turn = Turn("assistant", "", ts)
-                turn.add_text(t)
-                turns.append(turn)
+            _append_assistant(turns, ts, [t] if t else [], [])
 
     # project hash dir is the parent-of-parent (chats/ -> <hash>/)
     project = obj.get("projectHash")
@@ -780,16 +782,7 @@ def load_qwen(path: Path) -> Optional[Session]:
                         "name": call.get("name", ""),
                         "text": _stringify_tool_input(call.get("args", {})),
                     })
-            if turns and turns[-1].role == "assistant":
-                previous = turns[-1]
-                for text in text_parts:
-                    previous.add_text(text)
-                previous.events.extend(events)
-            else:
-                turn = Turn("assistant", "", ts, events=events)
-                for text in text_parts:
-                    turn.add_text(text)
-                turns.append(turn)
+            _append_assistant(turns, ts, text_parts, events)
 
         elif rtype == "tool_result":
             events = []
@@ -1179,10 +1172,15 @@ def peek_claude(path: Path) -> Optional[Peek]:
             break
         if cwd is None and row.get("cwd"):
             cwd = row["cwd"]
-        if row.get("type") == "user" and not row.get("isMeta") and not row.get("isSidechain"):
+        if row.get("type") == "attachment" and not row.get("isSidechain") and (queued := _queued_prompt(row)):
+            user_msgs += 1
+            first_user = first_user or queued
+        elif row.get("type") == "user" and not row.get("isMeta") and not row.get("isSidechain"):
             c = row.get("message", {}).get("content")
             texts = [c] if isinstance(c, str) else [b.get("text", "") if b.get("type") == "text" else "[image]" for b in c if isinstance(b, dict) and b.get("type") in ("text", "image", "image_url", "input_image")] if isinstance(c, list) else []
-            real = [t for t in texts if t.strip() and (row.get("isMeta") is False or not _looks_like_meta_user(t))]
+            real = [_typed_command(t, row.get("isMeta")) or t for t in texts
+                    if _typed_command(t, row.get("isMeta"))
+                    or t.strip() and (row.get("isMeta") is False or not _looks_like_meta_user(t))]
             if real:
                 user_msgs += 1
                 if not first_user:
@@ -1486,27 +1484,44 @@ def _slug_for_project(p: Path, harness: str) -> str:
     return ""  # codex: cwd comes from session_meta, resolved after load
 
 
+def _encoded_folder(cwd: str) -> str:
+    """The folder name that Claude Code and Qwen Code give a project: each sign but a letter or digit is a dash."""
+    return re.sub(r"[^A-Za-z0-9]", "-", cwd)
+
+
+def _folder_may_match(folder: Path, name: str) -> bool:
+    return any(part.lower() in folder.name.lower() for part in (name, _encoded_folder(name)))
+
+
+def _claude_project_dirs(cwd: str) -> list[Path]:
+    """Every folder that may hold sessions of ``cwd``.  Two projects can share one; the cwd in the log decides."""
+    if not cs:
+        return []
+    encoded = [root / _encoded_folder(cwd) for root in cs.claude_project_roots()]
+    return list(dict.fromkeys([*cs.cwd_to_project_dirs(cwd), *(folder for folder in encoded if folder.is_dir())]))
+
+
 def _candidate_may_match_project(harness: str, path: Path, flt: Optional[str]) -> bool:
     """Cheap prefilter so corrupt unrelated histories do not poison scoped commands."""
     if not flt:
         return True
     if harness == "claude":
         if "/" in flt:
-            expected = cs.cwd_to_project_dirs(flt) if cs else []
+            expected = _claude_project_dirs(flt)
             return path.parent in expected
-        return flt.lower() in path.parent.name.lower()
+        return _folder_may_match(path.parent, flt)
     if harness == "claude-agent":
         project_dir = path.parent.parent.parent  # subagents/agent-x.jsonl -> session -> slug
         if "/" in flt:
-            expected = cs.cwd_to_project_dirs(flt) if cs else []
+            expected = _claude_project_dirs(flt)
             return project_dir in expected
-        return flt.lower() in project_dir.name.lower()
+        return _folder_may_match(project_dir, flt)
     if harness == "qwen":
         project_dir = path.parent.parent
         if "/" in flt:
-            expected_slug = str(Path(flt).expanduser().resolve()).replace("/", "-")
-            return project_dir.name == expected_slug
-        return flt.lower() in project_dir.name.lower()
+            cwd = str(Path(flt).expanduser().resolve())
+            return project_dir.name in (cwd.replace("/", "-"), _encoded_folder(cwd))
+        return _folder_may_match(project_dir, flt)
     if harness == "pi":
         # The header row (first line) carries the authoritative cwd; reading just that
         # keeps a project-scoped command from decoding every huge unrelated session.
@@ -1571,7 +1586,7 @@ def discover(harnesses: list[str], project_filter: Optional[str],
         harness_found: list[tuple[float, str, Path]] = []
         cfg = HARNESSES[h]
         if h == "claude" and project_filter and "/" in project_filter and cs:
-            exact_dirs = cs.cwd_to_project_dirs(project_filter)
+            exact_dirs = _claude_project_dirs(project_filter)
             paths = [p for d in exact_dirs for p in _glob_logs(d, "*.jsonl")]
         else:
             paths = []
@@ -3274,6 +3289,31 @@ def _load_or_exit(harness: str, path: Path, load=None) -> Optional[Session]:
         sys.exit(f"convo: {exc}")
 
 
+def _path_id(harness: str, path: Path, target: str) -> str:
+    """The session id that a path carries, in the form in which ``target`` names it."""
+    if harness == "dsh":    # the file is always session.jsonl[.zstd]; its id is the parent directory name
+        return path.parent.name
+    if harness == "claude-agent" and "/" in target:      # <parent session>/agent-<id>
+        return f"{path.parent.parent.name}/{_stem(path)}"
+    return _session_id(harness, path)
+
+
+def _gemini_ids(candidates: list[tuple[str, Path]], target: str) -> list[tuple[tuple[str, Path], str]]:
+    """Gemini files whose id holds ``target``.  The name of a file has only the first part of its id."""
+    found = []
+    for harness, path in candidates:
+        if harness != "gemini":
+            continue
+        try:
+            session_id = _read_gemini(path).session_id
+        except (OSError, ValueError) as exc:
+            print(f"convo: corrupt/unreadable session skipped: {path}: {exc}", file=sys.stderr)
+            continue
+        if target in str(session_id):
+            found.append(((harness, path), str(session_id)))
+    return found
+
+
 def _pick_session(args, require: bool = True) -> Optional[Session]:
     """Resolve a single session from --session id/path, or the most recent match."""
     target = args.session
@@ -3288,7 +3328,9 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
                     return s
                 sys.exit(f"convo: no readable {sniffed} messages in {p}")
             for h, cfg in HARNESSES.items():
-                # crude harness detection by location
+                # crude harness detection by location; a subagent's file lies under the root of "claude" too
+                if h == "claude" and cfg["skip"](p):
+                    continue
                 if any(str(root) in str(p.resolve()) for root in _harness_roots(h, cfg)):
                     return _load_or_exit(h, p, load)
             # fall back: try each loader, remembering why each one declined
@@ -3305,15 +3347,19 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
             sys.exit(f"convo: could not parse session file {p}" + (f" ({detail})" if detail else ""))
         # treat as session-id substring
         harnesses = resolve_harnesses(args.harness)
+        if "/agent-" in target and not args.harness:
+            harnesses.append("claude-agent")
         candidates = discover(harnesses, None, None, 9999, force_full=frozenset(harnesses))   # an id can name the oldest session
         matching = []
         for h, pth in candidates:
-            # dsh's file is always session.jsonl[.zstd]; its id is the parent directory name.
-            if target in pth.name or (h == "dsh" and target in pth.parent.name):
+            if target in pth.name or target in _path_id(h, pth, target):
                 if (h, pth) not in matching:
                     matching.append((h, pth))
         # The same conversation can be stored under two accounts: same id, newest copy first.
-        ids = [(h, pth.parent.name if h == "dsh" else _session_id(h, pth)) for h, pth in matching]
+        ids = [(h, _path_id(h, pth, target)) for h, pth in matching]
+        if not matching:
+            by_content = _gemini_ids(candidates, target)
+            matching, ids = [item for item, _ in by_content], [(h, sid) for (h, _), sid in by_content]
         whole = [item for item, (_, sid) in zip(matching, ids) if sid == target]
         if whole:
             matching, ids = whole, [item for item in ids if item[1] == target]
