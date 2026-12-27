@@ -62,4 +62,9 @@ class RenderTest(unittest.TestCase):
         self.assertIn('checked: unclear', rows['s:unclear'])
         self.assertNotIn('checked: unclear', rows['s:unchecked'])
 
+    def test_a_ledger_without_t3_is_still_written(self):
+        self.db.execute('drop table t3threads')
+        self.item('s:checked', resolution='open')
+        self.assertIn('s:checked', self.publish())
+
 if __name__ == '__main__': unittest.main()

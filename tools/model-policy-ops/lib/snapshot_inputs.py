@@ -50,6 +50,14 @@ def delete(decision_id):
         subprocess.run([exe, 'delete', '--decision-id', decision_id], capture_output=True, text=True)
 
 
+def as_recorded(facts, recorded):
+    """The launch facts of a repeated call without --inputs, with what `resolve` found out the first time.
+
+    The answer belongs to the first call: the tree may have changed since, and asking git again could push a second branch."""
+    found = {key: recorded[key] for key in ('inputs', 'snapshot') if key in (recorded or {})}
+    return (facts or {'schema_version': 1}) | found if found else facts
+
+
 def resolve(args, decision_id, facts, dest_entries, eligible):
     """The launch facts with `inputs` filled from git state when the caller gave none.
 

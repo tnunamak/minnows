@@ -65,21 +65,23 @@ def run_deterministic(text, kind):
         return [], "deterministic layer returned unparseable output"
 
 
+def semantic_command(script):
+    # The SDK is a third-party dependency and this repo is otherwise
+    # stdlib-only, so do not require it to be installed into the ambient
+    # interpreter. Prefer `uv run --with`, which fetches it into an ephemeral
+    # env, and fall back to the current interpreter when uv is absent.
+    if shutil.which("uv"):
+        return ["uv", "run", "--quiet", "--with", "typesafe-sdk",
+               "python", str(script)]
+    return [sys.executable, str(script)]
+
 def run_semantic(text, kind):
     """Layer 2. Returns (findings, note). Never raises."""
     if not SEMANTIC.exists():
         return [], None
     if not os.environ.get("TYPESAFE_API_KEY"):
         return [], "semantic layer skipped (TYPESAFE_API_KEY not set)"
-    # The SDK is a third-party dependency and this repo is otherwise
-    # stdlib-only, so do not require it to be installed into the ambient
-    # interpreter. Prefer `uv run --with`, which fetches it into an ephemeral
-    # env, and fall back to the current interpreter when uv is absent.
-    if shutil.which("uv"):
-        cmd = ["uv", "run", "--quiet", "--with", "typesafe-sdk",
-               "python", str(SEMANTIC)]
-    else:
-        cmd = [sys.executable, str(SEMANTIC)]
+    cmd = semantic_command(SEMANTIC)
     try:
         r = subprocess.run(
             cmd + ["--stdin", "--kind", kind, "--json"],
@@ -196,7 +198,7 @@ def cmd_calibrate(a):
     human = str(pathlib.Path(a.human).expanduser().resolve())
     ai = str(pathlib.Path(a.ai).expanduser().resolve())
     return subprocess.call(
-        [sys.executable, str(script), "--human", human, "--ai", ai]
+        semantic_command(script) + ["--human", human, "--ai", ai]
         + (["--emit"] if a.emit else []), cwd=str(HERE / "semantic"))
 
 

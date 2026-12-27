@@ -25,17 +25,47 @@ def main() -> int:
     for pack in sorted(path for path in (root / "data").iterdir() if path.is_dir() and path.name != "schemas"):
         folder = pack.relative_to(root).as_posix()
         manifest = pack / "pack.json"
+        pattern = rf"data-{re.escape(pack.name)}-v(\d+)\.(\d+)\.(\d+)"
+        published = [(tuple(map(int, match.groups())), tag)
+                     for tag in tags if (match := re.fullmatch(pattern, tag))]
         if not manifest.is_file():
-            print(f"{folder} is missing pack.json: restore the pack version.")
+            if published:
+                print(f"{folder} is missing pack.json: restore the pack version.")
+            else:
+                print(f"{folder} is not a data pack yet: add a pack.json or move it somewhere else.")
             failed = True
             continue
-        tag = json.loads(manifest.read_text())["tag"]
-        if not isinstance(tag, str) or not re.fullmatch(
-            rf"data-{re.escape(manifest.parent.name)}-v\d+\.\d+\.\d+", tag
-        ):
+        try:
+            contents = json.loads(manifest.read_text(encoding="utf-8"))
+        except UnicodeDecodeError:
+            print(f"{folder}/pack.json is not valid UTF-8.")
+            failed = True
+            continue
+        except json.JSONDecodeError as error:
+            print(f"{folder}/pack.json is not valid JSON (line {error.lineno}, column {error.colno}).")
+            failed = True
+            continue
+        if not isinstance(contents, dict):
+            print(f"{folder}/pack.json must contain a JSON object.")
+            failed = True
+            continue
+        if "tag" not in contents:
+            print(f"{folder}/pack.json is missing the tag field.")
+            failed = True
+            continue
+        tag = contents["tag"]
+        match = re.fullmatch(pattern, tag) if isinstance(tag, str) else None
+        if match is None:
             print(f"{folder}/pack.json has an invalid data-pack tag.")
             failed = True
             continue
+        version = tuple(map(int, match.groups()))
+        if published:
+            latest, latest_tag = max(published)
+            if version < latest:
+                print(f"{folder}/pack.json names {tag}, lower than published {latest_tag}: "
+                      "give it a higher version.")
+                failed = True
         if tag not in tags:
             continue
         # Compare the checked-out files (including local tracked/staged edits)

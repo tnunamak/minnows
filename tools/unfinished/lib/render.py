@@ -86,8 +86,9 @@ def main():
     ticked = import_ticks()
     dec = load_decisions()
     db = sqlite3.connect(str(WORK_DB), timeout=600)
-    t3_by_session = {sk: url for sk, url in db.execute(
-        "select session_key, url from t3threads where session_key is not null")}
+    t3_by_session = {}  # with T3 switched off in config.json, no step makes the table
+    if db.execute("select 1 from sqlite_master where name='t3threads'").fetchone():
+        t3_by_session = dict(db.execute("select session_key, url from t3threads where session_key is not null"))
     rows = db.execute("""select i.item_id, i.source_type, i.kind, i.project, i.title, i.detail, i.owner, i.ts, i.last_ts,
                          i.status_reason, i.links, i.quote, i.session_key, i.seg_id, p.score, p.bundle, a.out
                          from items i join prerank p using(item_id) left join adj a using(item_id)""").fetchall()
