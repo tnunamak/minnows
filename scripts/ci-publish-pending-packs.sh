@@ -16,8 +16,9 @@ python3 scripts/validate_data_pack.py --require-jsonschema
 OWNER_REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo tnunamak/minnows)"
 DIST="$REPO_ROOT/dist"
 mkdir -p "$DIST"
-git config user.name "github-actions[bot]"
-git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+# For this run only: `git config` would leave the robot as the author of every later commit in a person's checkout.
+export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 
 published=0
 

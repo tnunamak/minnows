@@ -668,6 +668,8 @@ def execute_locked(args, policy, stack):
             # Prior preferred resolves stored an empty list, not an explicit skip.
             # Keep exact legacy replay without emitting that key on fresh resolves.
             replay_request = request | {'skip_destination': []}
+        if route and args.inputs is None and not args.relaunch_of:
+            facts = snapshot_inputs.as_recorded(facts, old.get('launch_facts'))
         replayed = replay_receipt(old, replay_request, facts, extensions)
         stale = stale_replay(args, policy, replayed, at)
         if stale:
