@@ -1,33 +1,24 @@
 ---
 name: verify-minnows
-description: Verify the actual installed Minnows CLI tools with disposable homes, synthetic conversation histories, local data packs, and the free slopgate detector. Use when changing installation, conversation reading, policy expansion or deterministic draft checks.
+description: Verify the installed Minnows command line with disposable homes, invented histories, local data packs, and deterministic offline fixtures.
 ---
 
-## Launch and doctor
+## Launch
 
-From the repository root, with Python 3, Node, and bash on PATH:
+Use a disposable writable checkout: install.sh runs sync.sh and rebuilds its generated skills. Do not run in someone else's working copy.
+
+From the checkout root:
 
 ```sh
 python3 .agents/skills/verify-minnows/scripts/verify.py all --evidence-dir artifacts/verify-minnows
 ```
 
-The harness runs the checked-out install.sh in a newly created HOME, sets HOME/XDG and DATA_PACKS_HOME, and builds a narrow PATH: the fresh install, links to Node, Python and bash, and the system folders. Every tool must come from the fresh install; a copy in a system folder doesn't count. No current conversation, credentials, remote model, or live file is used. If prerequisites are absent, the script refuses rather than falling back to a real installation.
+Python 3, Node and bash are needed. Published-pack journeys also need jq and curl; all their URLs use local files. No real accounts, history, model calls, remote downloads or publication. The environment is fresh, with a refusing proxy for ordinary HTTP traffic; it is not a network namespace.
 
-## Drive
+## Read results
 
-See [features](features/README.md). Run individual journeys with the literal commands below:
+See [features](features/README.md) for the coverage map. Run one journey by replacing `all` with its name. Each action has a 40-second timeout; the complete run normally takes less than eight minutes.
 
-```sh
-python3 .agents/skills/verify-minnows/scripts/verify.py install-it --evidence-dir artifacts/verify-minnows
-python3 .agents/skills/verify-minnows/scripts/verify.py find-an-old-conversation --evidence-dir artifacts/verify-minnows
-python3 .agents/skills/verify-minnows/scripts/verify.py choose-a-model --evidence-dir artifacts/verify-minnows
-python3 .agents/skills/verify-minnows/scripts/verify.py check-a-draft --evidence-dir artifacts/verify-minnows
-```
+PASS means that the claim held. FAIL means that it did not, and the line says what was expected and what was seen; the claims after it still run. BLOCKED means that a claim could not be judged, because a program is missing or the journey was stopped before it. Exit 1 takes precedence over 2 (only blocked). The evidence folder records declared claim names, process identity and exit status, not arbitrary stdout/stderr or command arguments. Both streams are checked for the invented private marker. If an owned process group remains, the fixture is retained rather than silently deleted.
 
-Allow about 0.5 minute for all four; every CLI call has a 40-second deadline. PASS asserts specific result values. FAIL or BLOCKED returns nonzero.
-
-## Evidence and cleanup
-
-Every CLI action records argv, exit, stdout, and stderr in a unique directory below the selected evidence path. Save the emitted claim lines and checkout commit next to the transcripts. Only the harness's temporary homes are removed; the evidence survives. install.sh invokes sync.sh and may refresh generated skill files in this checkout. Run from an owned working copy, not someone else's workspace.
-
-When a user journey changes, change its feature file and its claims in the same commit, and break the journey once to see the claim fail.
+When adding a claim, declare its expected name before launch, derive its expectation from independently invented input or pre-install bytes, and prove it turns red for a deliberately broken disposable fixture. Do not use product output as the expected result.
