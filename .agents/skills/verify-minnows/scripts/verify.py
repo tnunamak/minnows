@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -41,6 +42,8 @@ class Run:
         toolchain.mkdir()
         for program in ("node", "python3", "uv", "bash"):
             binary = shutil.which(program)
+            if not binary and program == "uv":
+                continue  # only slopgate's paid layer uses it, and no journey does
             if not binary:
                 raise Blocked(f"{program} is not on PATH")
             (toolchain / program).symlink_to(binary)
@@ -52,12 +55,24 @@ class Run:
 
     def call(self, *args, input=None):
         self.n += 1
-        if not shutil.which(args[0], path=self.env["PATH"]):
-            return subprocess.CompletedProcess(args, 127, "", f"{args[0]} is not on the PATH of the fresh install")
-        p = subprocess.run(args, cwd=ROOT, env=self.env, capture_output=True, text=True, input=input, timeout=40)
+        found = shutil.which(args[0], path=self.env["PATH"])
+        # A copy in a system folder must not answer for a tool that this install lost.
+        if not found or args[0] in TOOLS and Path(found).parent != self.home / ".local/bin":
+            return subprocess.CompletedProcess(args, 127, "", f"{args[0]} is not in the fresh install; found {found}")
+        p = subprocess.Popen(args, cwd=ROOT, env=self.env, text=True, start_new_session=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        late = None
+        try:
+            out, err = p.communicate(input, timeout=40)
+        except subprocess.TimeoutExpired as error:
+            late = error
+            os.killpg(p.pid, signal.SIGKILL)  # the tool and what it started
+            out, err = p.communicate()
         (self.evidence / f"{self.n:02d}.txt").write_text(
-            f"argv={args}\nexit={p.returncode}\nstdout:\n{p.stdout}\nstderr:\n{p.stderr}")
-        return p
+            f"argv={args}\nexit={'stopped after 40 seconds' if late else p.returncode}\nstdout:\n{out}\nstderr:\n{err}")
+        if late:
+            raise late
+        return subprocess.CompletedProcess(args, p.returncode, out, err)
 
     def setup(self):
         p = self.call("bash","./install.sh")
@@ -66,6 +81,11 @@ class Run:
 
     def pack(self, name):
         return self.home / "data/minnows-data" / name
+
+
+def files(folder):
+    folder = folder.resolve()
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
 
 
 def install_it(run):
@@ -79,7 +99,9 @@ def install_it(run):
         actual = json.loads((run.pack(pack)/"pack.json").read_text())
         expected = json.loads((ROOT/"data"/pack/"pack.json").read_text())
         versions[pack] = actual
-        claim("install-it/pack-"+pack, actual==expected, expected.get("tag"), actual.get("tag"))
+        different = files(ROOT/"data"/pack).items() ^ files(run.pack(pack)).items()
+        claim("install-it/pack-"+pack, actual==expected and not different,
+              f"{expected.get('tag')}, the same files as in this checkout", f"{actual.get('tag')}, different: {sorted({n for n,_ in different})}")
     def snapshot():
         return {str(p.relative_to(run.home)):os.readlink(p) for p in run.home.rglob("*") if p.is_symlink()}
     before = snapshot()
@@ -100,27 +122,28 @@ def install_it(run):
 
 def choose_a_model(run):
     run.setup()
-    path=run.pack("model-choice-policy")/"operating-points.json"
+    path=ROOT/"data/model-choice-policy/operating-points.json"
     pack=json.loads(path.read_text())
     op="implement.standard"
     def expected(data):
         return next(x for x in data["operating_points"] if x["id"]==op)["expands_to"]
     def exercise(source, data, name):
-        p=run.call("model-policy-ops","resolve",op,"--policy",str(source),"--json")
+        p=run.call("model-policy-ops","resolve",op,*(["--policy",str(source)] if source else []),"--json")
         if p.returncode:
             raise Failed(f"{name}: resolve returned {p.returncode}")
         record=json.loads(p.stdout)
         # No account is configured: this is the selected arm, not a launched model.
         actual=record["selection"]["arm"]
         claim(name,actual==expected(data),expected(data),actual)
-    exercise(path,pack,"choose-a-model/current-pack")
+    # As the person runs it: the tool finds the installed pack by itself, and that must say what this checkout says.
+    exercise(None,pack,"choose-a-model/current-pack")
     changed=copy.deepcopy(pack)
     row=next(x for x in changed["operating_points"] if x["id"]==op)
     row["expands_to"]["effort"]="high" if row["expands_to"]["effort"]!="high" else "medium"
     scratch=run.home/"changed-policy.json"
     scratch.write_text(json.dumps(changed))
     exercise(scratch,changed,"choose-a-model/changed-pack")
-    p=run.call("model-policy-ops","resolve","missing.fixture.task","--policy",str(path),"--json")
+    p=run.call("model-policy-ops","resolve","missing.fixture.task","--json")
     claim("choose-a-model/unknown",p.returncode!=0 and "missing.fixture.task" in p.stderr,
           "unknown task error",p.stderr[:300])
 
@@ -165,7 +188,7 @@ def find_an_old_conversation(run):
             rows={"sessionId":id,"projectHash":"fixture-project","messages":[{"type":role,"content":text,"timestamp":ts} for role,text in messages]}
         path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text(json.dumps(rows) if harness=="gemini" else "\n".join(json.dumps(row) for row in rows)+"\n")
-        stamp=time.time()+i*10
+        stamp=int(time.time())+i*10
         os.utime(path,(stamp,stamp))
         cases.append((harness,id,questions,answers,ts,stamp))
     p=run.call("convo","list","--all-projects","--harness","claude,codex,gemini","--json")

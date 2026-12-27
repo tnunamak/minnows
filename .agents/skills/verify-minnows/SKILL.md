@@ -5,13 +5,13 @@ description: Verify the actual installed Minnows CLI tools with disposable homes
 
 ## Launch and doctor
 
-From the repository root, with Python 3, Node, uv, and bash on PATH:
+From the repository root, with Python 3, Node, and bash on PATH:
 
 ```sh
 python3 .agents/skills/verify-minnows/scripts/verify.py all --evidence-dir artifacts/verify-minnows
 ```
 
-The harness runs the checked-out install.sh in a newly created HOME, sets HOME/XDG and DATA_PACKS_HOME, and builds a narrow PATH: the fresh install, links to Node, Python, uv and bash, and the system folders. Every tool is invoked through the installed PATH. No current conversation, credentials, remote model, or live file is used. If prerequisites are absent, the script refuses rather than falling back to a real installation.
+The harness runs the checked-out install.sh in a newly created HOME, sets HOME/XDG and DATA_PACKS_HOME, and builds a narrow PATH: the fresh install, links to Node, Python and bash, and the system folders. Every tool must come from the fresh install; a copy in a system folder doesn't count. No current conversation, credentials, remote model, or live file is used. If prerequisites are absent, the script refuses rather than falling back to a real installation.
 
 ## Drive
 
