@@ -5,6 +5,8 @@ on:
     paths:
       - "data/**"
       - "scripts/**"
+      - ".gitattributes"
+      - ".gitignore"
       - ".github/workflows/data-packs.yml"
   workflow_dispatch:
 permissions:
