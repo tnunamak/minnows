@@ -376,8 +376,11 @@ JOURNEYS={"install-it":install_it,"choose-a-model":choose_a_model,"check-a-draft
 
 
 from extra_journeys import JOURNEYS as EXTRA_JOURNEYS, CLAIMS as EXTRA_CLAIMS
+from whole_journeys import JOURNEYS as WHOLE_JOURNEYS, CLAIMS as WHOLE_CLAIMS
 from functools import partial
-JOURNEYS.update({name:partial(journey, claim=claim, **({"blocked":Blocked} if name=="inventory-options" else {})) for name,journey in EXTRA_JOURNEYS.items()})
+EXTRA_JOURNEYS.update(WHOLE_JOURNEYS)
+EXTRA_CLAIMS.update(WHOLE_CLAIMS)
+JOURNEYS.update({name:partial(journey, claim=claim, **({"blocked":Blocked} if name in ("inventory-options", "a-nightly-ledger") else {})) for name,journey in EXTRA_JOURNEYS.items()})
 
 
 def expected_claims(name, original):
