@@ -85,7 +85,7 @@ echo
 echo "minnows installed."
 echo "  Tools:  ~/.local/bin"
 echo "  Skills: ~/.claude|codex|gemini/skills"
-echo "  Data:   $DATA_HOME  (export DATA_PACKS_HOME=$DATA_HOME)"
+printf '  Data:   %s  (export DATA_PACKS_HOME=%q)\n' "$DATA_HOME" "$DATA_HOME"
 # BEGIN PATH notice
 case ":${PATH-}:" in
   *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
