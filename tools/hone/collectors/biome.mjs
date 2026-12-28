@@ -4,7 +4,7 @@
 // lint; hone runs it ONCE per inventory and shares the flagged universe. maxAllowedComplexity=1
 // so EVERY function is reported with its real score; consumers filter cc > profile cog_threshold.
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -72,30 +72,39 @@ export function resolveOwnedDirs(ctx) {
 }
 
 /**
- * Run biome's noExcessiveCognitiveComplexity over the owned dirs, JSON reporter, and return
- * raw diagnostics as [{ absFile, line, col, cc }] (unfiltered — every function's real score).
+ * Read a Biome report: every measured function as { absFile, line, col, cc }. A report that cannot be
+ * read stops the run, so it never looks like "nothing found". A file that Biome could not read is
+ * named on stderr and left out.
  */
-export function biomeFlaggedUniverse(ctx, ownedDirs) {
-  if (!ownedDirs.length) return [];
-  const { text: raw, cwd } = runBiome(ctx, ownedDirs.map((dir) => join(ctx.repoRoot, dir)));
-  let diags = [];
-  try { diags = JSON.parse(raw).diagnostics || []; }
-  catch {
-    throw new Error(
-      `biome produced unparseable output while analyzing ${ctx.repoRoot}. ` +
-      `First 200 chars: ${raw.slice(0, 200)}`,
-    );
-  }
-  const out = [];
-  for (const d of diags) {
-    const m = (d.message || '').match(/complexity of (\d+)/);
-    if (!m) continue;
-    const p = d.location?.path?.file || d.location?.path;
-    const line = d.location?.start?.line, col = d.location?.start?.column;
-    if (!p || !line) continue;
-    // Resolve relative paths against the directory where Biome actually ran.
-    const absFile = resolve(cwd, String(p));
-    out.push({ absFile, line, col, cc: Number(m[1]) });
+export function parseBiomeReport(raw, cwd) {
+  let report;
+  try { report = JSON.parse(raw); }
+  catch { throw new Error('Biome gave no readable JSON report'); }
+  if (!Array.isArray(report?.diagnostics)) throw new Error('Biome gave a report without a list of diagnostics');
+  const sources = new Map(), out = [];
+  for (const d of report.diagnostics) {
+    const path = d?.location?.path?.file || d?.location?.path;
+    const cc = /complexity of (\d+)/.exec(d?.message || '')?.[1];
+    if (!cc) {
+      if (d?.severity === 'error' || d?.severity === 'fatal') {
+        console.error(`hone: Biome could not read ${typeof path === 'string' ? path : 'a file'}; it is left out`);
+      }
+      continue;
+    }
+    const { line, column } = d.location?.start || {};
+    if (typeof path !== 'string' || !(line > 0) || !(column >= 0)) throw new Error('Biome gave a complexity without its place in the source');
+    const absFile = resolve(cwd, path);
+    if (!sources.has(absFile)) sources.set(absFile, readFileSync(absFile, 'utf8').split(/\r\n|\n|\r/));
+    // Biome counts an emoji as one column, JavaScript and TypeScript as two.
+    const before = [...(sources.get(absFile)[line - 1] || '')].slice(0, Math.max(0, column - 1)).join('');
+    out.push({ absFile, line, col: before.length + 1, cc: Number(cc) });
   }
   return out;
+}
+
+/** Run Biome's single rule over owned dirs and return all measured functions. */
+export function biomeFlaggedUniverse(ctx, ownedDirs) {
+  if (!ownedDirs.length) return [];
+  const {text, cwd} = runBiome(ctx, ownedDirs.map(dir => join(ctx.repoRoot, dir)));
+  return parseBiomeReport(text, cwd);
 }

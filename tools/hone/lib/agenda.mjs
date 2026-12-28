@@ -36,7 +36,7 @@ import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { artifactPath, buildContext } from './profile.mjs';
-import { CLAUDE_NO_MCP_ARGS, codexNoMcpArgs, extractFencedJson, noMcpEnv, requireGpt56, runCli } from '../providers/provider.mjs';
+import { CLAUDE_NO_MCP_ARGS, codexNoMcpArgs, extractFencedJson, noMcpEnv, requireKnownCodexModel, runCli } from '../providers/provider.mjs';
 import { slug } from './util.mjs';
 import { hostScrubber, scrubDeep } from './portable.mjs';
 import { readPacketPool } from './report.mjs';
@@ -797,7 +797,7 @@ async function claudeExec(prompt, { timeoutMs = AGENDA_TIMEOUT_MS } = {}) {
 }
 
 async function codexExec(prompt, { timeoutMs = AGENDA_TIMEOUT_MS } = {}) {
-  const model = requireGpt56(process.env.HONE_AGENDA_CODEX_MODEL || process.env.HONE_CODEX_MODEL || 'gpt-5.6-sol');
+  const model = requireKnownCodexModel(process.env.HONE_AGENDA_CODEX_MODEL || process.env.HONE_CODEX_MODEL || 'gpt-5.6-sol');
   const dir = mkdtempSync(join(tmpdir(), 'hone-agenda-'));
   try {
     const outFile = join(dir, 'last-message.txt');

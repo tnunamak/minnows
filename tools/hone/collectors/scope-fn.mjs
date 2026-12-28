@@ -15,18 +15,12 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { countWordInFiles, markerHits, walkSourceFiles } from '../lib/util.mjs';
-import { runBiome } from './biome.mjs';
+import { runBiome, parseBiomeReport } from './biome.mjs';
 
 /** per-file biome run, maxAllowedComplexity=1 so EVERY function reports its real score. */
 function biomeFnScores(ctx, absFile) {
-  const { text: out } = runBiome(ctx, [absFile]);
-  let diags = [];
-  try { diags = JSON.parse(out).diagnostics || []; } catch {}
-  return diags.map((d) => {
-    const m = (d.message || '').match(/complexity of (\d+)/);
-    const line = d.location?.start?.line, col = d.location?.start?.column;
-    return m && line ? { line, col, cc: Number(m[1]) } : null;
-  }).filter(Boolean);
+  const {text, cwd} = runBiome(ctx, [absFile]);
+  return parseBiomeReport(text, cwd).map(({line,col,cc}) => ({line,col,cc}));
 }
 
 /** map a biome (line,col) name-anchor to the identifier at that exact token. */

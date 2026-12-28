@@ -55,7 +55,7 @@ judge). The JSON envelope supplies real `costUsd` and token usage. Model:
 **`codex.mjs`** — `codex exec --ephemeral --skip-git-repo-check -s read-only --color never
 -m <m> -o <file> -`, prompt on stdin, fresh temp cwd. `-o` captures the final message
 robustly; `-s read-only` because a judge reviews evidence, it never mutates. Model:
-`HONE_CODEX_MODEL` (default `gpt-5.6-sol`; non-GPT-5.6 values are refused); effort: `HONE_CODEX_JUDGE_EFFORT` (default `high`). ChatGPT-plan auth reports tokens, not dollars —
+`HONE_CODEX_MODEL` (default `gpt-5.6-sol`; it must be a Codex model that `models.json` lists as active, or a GPT-5.6 one. A model you name here is used even when it has no calibration yet); effort: `HONE_CODEX_JUDGE_EFFORT` (default `high`). ChatGPT-plan auth reports tokens, not dollars —
 `meta.tokens.total` + duration are the cost proxy. Verified against codex-cli 0.142.5.
 
 ## Discrimination test (proof the judges can judge)

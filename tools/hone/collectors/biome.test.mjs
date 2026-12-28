@@ -86,3 +86,35 @@ process.stdout.write(${JSON.stringify(JSON.stringify(diagnostic(source)))});
   assert.deepEqual(args.slice(0, 6), ['exec', '--yes', '--ignore-scripts', '--', '@biomejs/biome@2.6.9', 'lint']);
   assert.equal(args.at(-1), join(repoRoot, 'src'));
 });
+
+test('a report that cannot be read is not an empty inventory', (t) => {
+  const { repoRoot, env } = fixture(t); env('HONE_TRUST_REPO_BIOME', '1');
+  const profile = { commands: { biome: 'fixture-biome' } };
+  for (const raw of ['not json', '{}', '{"diagnostics":{}}', '{"diagnostics":[{"message":"complexity of 9"}]}']) {
+    assert.throws(() => biomeFlaggedUniverse({ repoRoot, profile, sh: () => raw }, ['src']), /Biome gave/);
+  }
+  assert.deepEqual(biomeFlaggedUniverse({ repoRoot, profile, sh: () => '{"diagnostics":[]}' }, ['src']), []);
+});
+
+test('a file that Biome cannot read is named and does not hide the others', (t) => {
+  const { repoRoot, source, diagnostic, env } = fixture(t); env('HONE_TRUST_REPO_BIOME', '1');
+  const said = t.mock.method(console, 'error', () => {});
+  const report = diagnostic(source);
+  report.summary = { errors: 1 };
+  report.diagnostics.unshift({ severity: 'error', category: 'internalError/fs', message: 'not UTF-8', location: { path: 'src/latin1.js' } });
+  const found = biomeFlaggedUniverse({ repoRoot, profile: { commands: { biome: 'fixture-biome' } }, sh: () => JSON.stringify(report) }, ['src']);
+  assert.deepEqual(found.map((f) => f.cc), [9]);
+  assert.match(said.mock.calls[0].arguments[0], /src\/latin1\.js/);
+});
+
+test('a column behind an emoji reaches the same name in JavaScript, whatever the line ends', (t) => {
+  const { repoRoot, source, env } = fixture(t); env('HONE_TRUST_REPO_BIOME', '1');
+  for (const end of ['\n', '\r\n', '\r']) {
+    const text = 'const emoji = "🐟"; function work(x) {}';
+    writeFileSync(source, `// first${end}${text}${end}`);
+    const before = text.slice(0, text.indexOf('work'));
+    const report = { diagnostics: [{ severity: 'warning', message: 'complexity of 3', location: { path: source, start: { line: 2, column: [...before].length + 1 } } }] };
+    assert.deepEqual(biomeFlaggedUniverse({ repoRoot, profile: { commands: { biome: 'fixture-biome' } }, sh: () => JSON.stringify(report) }, ['src']),
+      [{ absFile: source, line: 2, col: before.length + 1, cc: 3 }]);
+  }
+});
