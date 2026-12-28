@@ -56,6 +56,19 @@ def _step(label, script, *args, env=None):
     subprocess.run([sys.executable, str(LIB / script), *args], check=True, env=env or os.environ)
 
 
+def _group(uf):
+    """One model call over the checked items. A failed or late answer keeps the last grouping; the run goes on."""
+    gap = uf.STATE / "gap-cluster.txt"
+    try:
+        _step("cluster checked items", "cluster_top.py")
+    except subprocess.CalledProcessError:
+        gap.write_text("The grouping of checked items failed in the last run, so the grouping is from an "
+                       "earlier run.\n")
+        print("unfinished run: grouping failed; going on with the last one", file=sys.stderr)
+    else:
+        gap.unlink(missing_ok=True)
+
+
 def _sync(uf):
     """`convo sync`, going on when some sources could not be read; LEDGER.md then says so."""
     print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
@@ -113,7 +126,7 @@ def cmd_run(args):
     _step("dedup", "dedup.py")
     _step("render (before checks)", "render.py")
     _step("check top items", "resolve_agentic.py", check_n)
-    _step("cluster checked items", "cluster_top.py")
+    _group(uf)
     _step("render", "render.py")
     print(f"done: {uf.DATA / 'LEDGER.md'}", file=sys.stderr)
     return 0

@@ -64,6 +64,19 @@ def test_an_unreadable_session_does_not_stop_the_nightly_run(tmp_path, monkeypat
         run_nightly(tmp_path, monkeypatch, 1, "")
 
 
+def test_a_failed_grouping_call_still_ends_with_the_last_render(tmp_path, monkeypatch, render):
+    put_item(tmp_path, "s:one")
+
+    code, ran = run_nightly(tmp_path, monkeypatch, 0, "", failing_scripts=("cluster_top.py",))
+
+    assert code == 0 and ran[-2:] == ["cluster_top.py", "render.py"]
+    assert "**Incomplete:** The grouping of checked items failed" in publish(tmp_path, render)
+    run_nightly(tmp_path, monkeypatch, 0, "")
+    assert "Incomplete" not in publish(tmp_path, render)
+    with pytest.raises(subprocess.CalledProcessError):  # only the grouping may be skipped
+        run_nightly(tmp_path, monkeypatch, 0, "", failing_scripts=("materialize.py",))
+
+
 @pytest.fixture
 def render(tmp_path):
     cfg = config(tmp_path)
