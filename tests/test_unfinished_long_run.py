@@ -168,7 +168,10 @@ GOOD = {"thread": {}, "messages": [{"role": "assistant", "text": "done", "create
 @pytest.mark.parametrize("answer", [
     {"renamed": {}, "messages": []},                                       # no `thread`: the read fails
     {"thread": {}, "messages": [{"author": "assistant", "body": "done"}]},  # messages in another shape
-], ids=["wrapper", "messages"])
+    {"thread": {}, "messages": ["role: assistant, text: done"]},
+    {"thread": {}, "messages": [7]},
+    {"thread": {}, "messages": 7},
+], ids=["wrapper", "messages", "strings", "numbers", "not-a-list"])
 def test_t3_threads_that_cannot_be_read_are_counted_in_the_ledger(tmp_path, monkeypatch, answer):
     threads = [thread("one"), thread("two")]
 
