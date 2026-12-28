@@ -1142,7 +1142,9 @@ Rule, after `route` ranks the models as usual, for a purpose that a destination 
    `--reason`; `other` is the catch-all. `route` only.
 
 For `resolve`, reviews, fan-out exploration, docs lookup, research, test design and
-implementation with pushed GitHub inputs prefer the eligible free worker. To pick
+implementation prefer the eligible free worker when the caller confirms `--inputs github`.
+Without input provenance, resolve keeps the model. It records `destination_inputs_unknown` if nothing
+else already declined the worker (such as `--urgent`), except for implementation. To pick
 the model instead, give `--skip-destination` one of `local-inputs`, `credential`,
 `interactive`, `synchronous`, or `unavailable`. An optional `--reason` is only a
 note; the named skip and automatic input/capacity declines are retained in the
@@ -1281,16 +1283,16 @@ disagreements. `cost` is a dated, measured, all-candidates sample mean (`scope` 
 a bound on any decision or on the selected rules. `selected_rule_set_per_decision` and `baseline_selected_rule_set_per_decision`
 must be present and `null` (unknown) and are echoed as `null`; an adapter claiming a number there is `cost_unproven`. A price
 must be a finite positive number; a JSON integer too large for a float (`1` followed by 400 zeros) is `cost_unproven`, not a
-crash. The selected request itself is unmeasured and no precise task cost is claimed. A simulation, `resolve` and replay never probe.
+crash. The selected request itself is unmeasured and no precise task cost is claimed. A simulation and replay never probe. A preferred destination in `resolve` can have a capacity probe when inputs are confirmed; an advisory alternative is unprobed.
 
 **Every receipt says why a destination was not used (revision 26).** `routing.destination.not_eligible` lists each
 destination whose `purposes` or `op_scope` exclude the request: `{name, reason: purpose_not_listed|purpose_unknown|op_not_in_scope, purpose}`. It is
 present even when another destination is chosen. When an earlier destination is chosen, each later eligible one is in
 `considered` with state `not_probed_earlier_chosen` (it is not probed). When no config was read, `routing.destination`
-is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. `resolve` never consults a destination;
-its receipt always has `destination_skip` `{reason: "explicit_resolution", destinations: [{name, listed_for_purpose}]}`,
-or `{reason, destinations_state: missing|unreadable}` when no config was read. A bad or unreadable file never blocks
-resolve. `choice.considered` repeats each of these as a `destination` row with the reason code.
+is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. For `resolve` requests that prefer a worker,
+`resolve_destination` records the choice or fallback. `destination_skip` lists purpose eligibility or missing/unreadable
+configuration. A bad or unreadable file leaves model resolution available. An unknown input flag or an unaccepted
+root decision ID is distinguished from a missing catalog target.
 
 Judgment when a destination is chosen. The model-pair reasons (pace, unvalidated candidate,
 quota, auth_config, model independence, model freshness) stay in `judgment_reasons`, tagged
@@ -1313,11 +1315,11 @@ audits, closes and follows it up, but replaying it with the base flags fails bec
 `request` has the new keys.
 
 
-`resolve` is an explicit model choice and never consults a destination, but it tells the caller
-when one would also fit. If a destination with a `target` is listed for the purpose and op and
-the launch facts (`--inputs local`, `--urgent`, `--sensitive`) do not decline it, the result has
+When `resolve` keeps the model and the caller confirms `--inputs github`, it can show an advisory destination
+listed for the purpose and op, if no other launch fact and no `--skip-destination` declines it. The result has
 `destination_alternative`: `{name, target, brief_first_line, clientRequestId, capacity, how}`.
-`target` is present only when the live catalog lists it; `capacity` is always `not_probed`. The
+`target` is included when the live catalog lists it or the caller omitted the catalog (then marked unchecked);
+`capacity` is always `not_probed`. The
 default one-line output carries it as `alternative`, for example "the dot also fits this job at no
 cost: delegate_task target=... clientRequestId=... mode=async first line of task: ...". It is
 advice only: the resolved model, the receipt's `destination_skip` and every ranking stay as they are.

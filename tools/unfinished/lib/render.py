@@ -9,6 +9,7 @@ stale copy cannot overwrite newer state.
 import datetime as dt, json, os, re, sqlite3, sys, uuid
 from collections import defaultdict
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
+from snooze import snooze_active
 
 OUT = str(DATA)
 EV = str(EVIDENCE)
@@ -53,7 +54,7 @@ def import_ticks():
     with open(DEC, "a") as f:
         for iid in dict.fromkeys(ticked):
             d = dec.get(iid)
-            if d and d.get("decision") == "snooze" and (d.get("until") or "") > NOW.isoformat():
+            if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
                 # The CLI can append a snooze without changing the ledger generation.
                 # Preserve it if the checkbox file predates that owner decision.
                 if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:
@@ -139,7 +140,7 @@ def main():
     visible_bundles = {b: [i for i in xs if not (
         (i.get("owner_decision") or {}).get("decision") in ("done", "drop") or
         ((i.get("owner_decision") or {}).get("decision") == "snooze" and
-         (i["owner_decision"].get("until") or "") > NOW.isoformat()))] for b, xs in bundles.items()}
+         snooze_active(i["owner_decision"].get("until"), NOW)))] for b, xs in bundles.items()}
     by_id = {i["id"]: i for i in items}
     # Duplicate links, lowest precedence first: same-batch marks from the adjudicator, Jev pair check,
     # the resolver's "same as" notes, then the Sonnet clustering of checked items (whose survivors are roots).
@@ -186,7 +187,7 @@ def main():
     def effective_decision(i):
         # A snooze that has ended stays in the machine ledger, but no longer hides its item.
         d = i.get("owner_decision")
-        if d and d.get("decision") == "snooze" and (d.get("until") or "") <= NOW.isoformat():
+        if d and d.get("decision") == "snooze" and not snooze_active(d.get("until"), NOW):
             return None
         return d
 

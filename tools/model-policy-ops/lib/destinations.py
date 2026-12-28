@@ -216,7 +216,7 @@ def dispatch_for(entry, root):
 def resolve_alternative(entries, meta, purpose, op, facts, decision_id, available, available_state=None, root_decision_id=None):
     """Advisory only: the first dispatchable destination `resolve` did not consult that is listed for this purpose and op and that
     the launch facts do not decline, as `route` would dispatch it. It reads no capacity, so `capacity` says `not_probed`."""
-    if meta['state'] != 'loaded':
+    if meta['state'] != 'loaded' or (facts or {}).get('inputs') != 'github':
         return None
     for entry in entries:
         if 'target' not in entry or eligibility(entry, purpose, op) is not None or fact_reasons(facts, entry):
