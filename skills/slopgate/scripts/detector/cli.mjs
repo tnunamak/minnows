@@ -40,8 +40,9 @@
 // nonzero for I/O errors (missing file, empty input) — those exit 0 with no
 // findings, so a broken caller never blocks a real workflow.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { stripNonProse } from './strip.mjs';
 import { scanFrames } from './frames.mjs';
 import { checkUnearnedNames } from './unearned-name.mjs';
@@ -241,6 +242,9 @@ async function main() {
   process.exit(findings.length ? 1 : 0);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Compare real paths: a URL escapes spaces and accents, and a link names another folder.
+let isMain = false;
+try { isMain = !!process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch {}
+if (isMain) {
   main();
 }
