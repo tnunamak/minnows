@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from test_route import NOW, REPO, world  # noqa: F401  (fixture)
-from test_route_destinations import capacity, config, entry, failing, nonnull_targets, route, simulate
+from test_route_destinations import capacity, config, entry, failing, nonnull_targets, ran, route, simulate
 
 TARGET = {'providerInstanceId': 'pool', 'driverKind': 'acpRegistry', 'model': 'pool'}
 TOKEN = '[pool-decision:<root_decision_id>]'
@@ -210,6 +210,25 @@ def test_resolve_prefers_the_destination_instead_of_the_model(pool):
     assert 'destination_alternative' not in absent and absent['target'] != TARGET
 
 
+def test_resolve_unknown_inputs_keeps_model_without_probing(pool):
+    out = resolve(pool)
+    assert out["target"] and out["target"] != TARGET
+    assert "destination_offer" not in out and "destination_alternative" not in out
+    assert out["resolve_destination"]["fallback"] == {
+        "destination": "pool", "reasons": ["destination_inputs_unknown"], "source": "facts"}
+    compact = compact_resolve(pool)
+    assert compact["destination"] == "model" and "--inputs github" in compact["reason"]
+    assert not ran(pool.tmp, "cap")
+
+
+def test_resolve_unaccepted_request_id_names_lineage_not_catalog(pool, tmp_path):
+    cfg = config(tmp_path, pool_entry(tmp_path, request_id_pattern=r"worker-[a-z]+"))
+    out = resolve(pool, "--inputs", "github", cfg=cfg)
+    assert out["target"] != TARGET and "dispatch" not in out
+    assert out["resolve_destination"]["fallback"]["reasons"] == ["decision_id_not_accepted"]
+    assert out["resolve_destination"]["fallback"]["source"] == "lineage"
+
+
 def test_eligible_resolve_skip_is_recorded_without_reason_note(pool):
     out = resolve(pool, '--inputs', 'github', '--skip-destination', 'interactive')
     assert out['target'] and out['target'] != TARGET
@@ -295,3 +314,6 @@ def test_a_named_model_resolve_with_no_catalog_still_offers_the_destination_comm
     assert alt['target'] == TARGET and alt['catalog'] == 'unchecked'
     # Without a catalog resolve emits no model target (as before); the explicit resolution itself is unchanged.
     assert out['destination_skip']['reason'] == 'explicit_resolution' and out['selection']['arm']['model'] == 'gpt-6-luna'
+    result, unknown = pool.cli('resolve', 'review.audit', *args, *(flag for flag in flags if flag not in ('--inputs', 'github')))
+    assert result.returncode == 0, result.stderr
+    assert 'destination_alternative' not in unknown
