@@ -1,6 +1,7 @@
 """Regression tests for the stdlib-only convo CLI."""
 
 import contextlib
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -1334,6 +1335,31 @@ class LedgerTests(unittest.TestCase):
         self.run_convo("sync")
         stdout, _, _ = self.run_convo("status", "--json")
         self.assertFalse(json.loads(stdout)["stale"])
+
+    def test_a_full_disk_or_memory_error_is_tried_again_and_a_damaged_file_is_not(self):
+        self.write_claude(self.claude_path(), "read me later", "answer")
+        for error in (OSError(errno.ENOSPC, "No space left on device"), MemoryError()):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(convo, "_stream_jsonl_source", side_effect=error):
+                    stdout, _, code = self.run_convo("sync", "--json")
+                self.assertEqual((code, json.loads(stdout)["failed"]), (2, 1))
+                stdout, _, code = self.run_convo("sync", "--json")
+                self.assertEqual((code, json.loads(stdout)["failed"]), (0, 0))
+                self.ledger().close()
+                self._ledger = None
+                os.utime(self.claude_path())
+        with mock.patch.object(convo, "_stream_jsonl_source", side_effect=ValueError("damaged")):
+            self.run_convo("sync")
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["unchanged"]), (2, 1))
+
+    def test_a_full_disk_error_that_an_older_convo_cached_is_tried_again(self):
+        self.write_claude(self.claude_path(), "read me later", "answer")
+        cached = ValueError("[Errno 28] No space left on device")
+        with mock.patch.object(convo, "_stream_jsonl_source", side_effect=cached):
+            self.run_convo("sync")
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["imported"]), (0, 1))
 
     def test_status_reports_fresh_when_every_disk_source_is_indexed(self):
         self.write_claude(self.claude_path(), "everything synced", "answer")

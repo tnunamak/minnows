@@ -56,6 +56,25 @@ def _step(label, script, *args, env=None):
     subprocess.run([sys.executable, str(LIB / script), *args], check=True, env=env or os.environ)
 
 
+def _sync(uf):
+    """`convo sync`, going on when some sources could not be read; LEDGER.md then says so."""
+    print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
+    result = subprocess.run(["convo", "sync", "--json"], stdout=subprocess.PIPE, text=True)
+    gap = uf.STATE / "gap-sync.txt"
+    if result.returncode == 0:
+        gap.unlink(missing_ok=True)
+        return
+    if result.returncode != 2:
+        raise subprocess.CalledProcessError(result.returncode, result.args)
+    try:
+        text = (f"{int(json.loads(result.stdout)['failed'])} session source(s) could not be read, "
+                "so what they hold may be missing here. `convo sync --verbose` names them.")
+    except (ValueError, KeyError, TypeError):
+        text = "`convo sync` did not finish, so recent sessions may be missing here."
+    print(f"unfinished: {text}", file=sys.stderr)
+    gap.write_text(text + "\n")
+
+
 def cmd_run(args):
     uf = _cfg()
     uf.ensure_dirs()
@@ -75,8 +94,7 @@ def cmd_run(args):
     except BlockingIOError:
         print("unfinished run: another run is in progress", file=sys.stderr)
         return 0
-    print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
-    subprocess.run(["convo", "sync"], check=True, stdout=subprocess.DEVNULL)
+    _sync(uf)
     _step("segment sessions", "extract_sessions.py", since)
     _step("ingest T3", "ingest_t3.py", since)
     _step("ingest structured sources", "ingest_structured.py")

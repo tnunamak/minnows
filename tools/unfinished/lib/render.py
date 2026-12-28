@@ -211,6 +211,8 @@ def main():
     w(f"<!-- generation: {gen} -->")
     w(f"Generated {NOW:%Y-%m-%d %H:%M %Z} from the last 30 days of agent sessions (Claude, Codex), T3 threads, "
       f"open PRs, waspflow lanes and inbox notes.\n")
+    for gap in sorted(STATE.glob("gap-*.txt")):  # written by the steps that could not read a source
+        w(f"> **Not everything was read:** {gap.read_text().strip()}\n")
     checked_open = [i for i in live if i.get("checked") and not i.get("unclear")]
     n_checked = len(checked_open)
     w(f"- **{n_checked} items were checked against git, GitHub and later sessions and are still open.** The Top 25 come from these.")

@@ -22,6 +22,7 @@ Run `convo --help` for usage. No third-party dependencies (stdlib only).
 """
 
 import argparse
+import errno
 import hashlib
 import io
 import json
@@ -2335,6 +2336,22 @@ def _policy_version(harness: str) -> str:
     return LEDGER_CLAUDE_POLICY_VERSION if harness == "claude" else LEDGER_POLICY_VERSION
 
 
+# What a later run may not meet again. Anything else is taken to be about the file itself.
+_ERRNOS_OF_THE_MOMENT = frozenset({errno.ENOSPC, errno.EDQUOT, errno.ENOMEM, errno.EMFILE, errno.ENFILE,
+                                  errno.EAGAIN, errno.EINTR, errno.EIO, errno.EBUSY, errno.ESTALE, errno.ETIMEDOUT})
+
+
+def _of_the_moment(error: Exception) -> bool:
+    return isinstance(error, MemoryError) or isinstance(error, OSError) and error.errno in _ERRNOS_OF_THE_MOMENT
+
+
+def _cached_of_the_moment(outcome: dict) -> bool:
+    """An older convo cached these like a damaged file; the text of the error is what it kept."""
+    detail = outcome["parser_error"] or ""
+    return outcome["source_status"] == "corrupt" and detail.startswith(
+        tuple(f"[Errno {number}]" for number in _ERRNOS_OF_THE_MOMENT))
+
+
 def _cmd_sync_with_ledger(ledger, args):
     """Incrementally capture every current source; retained rows survive disappearance."""
     max_source_bytes = ledger_lib.max_source_bytes_from_environment()
@@ -2417,7 +2434,7 @@ def _cmd_sync_with_ledger(ledger, args):
         source_cap = max_source_bytes if harness in WHOLE_DOCUMENT_HARNESSES else None
         current_outcome = ledger.current_source_outcome(
             harness, path, stat_result, parser_version, policy_version, source_cap)
-        if current_outcome is not None:
+        if current_outcome is not None and not _cached_of_the_moment(current_outcome):
             current_status = current_outcome["source_status"]
             unchanged += 1
             if current_status == "skipped":
@@ -2570,8 +2587,10 @@ def _cmd_sync_with_ledger(ledger, args):
         except SyncWriteError:
             raise
         except Exception as exc:  # Preserve the last successful snapshot on every failure.
+            # A record without a parser version is never current, so the next run reads the file again.
             stage(lambda harness=harness, path=path, stat_result=stat_result, exc=exc,
-                         parser_version=parser_version, policy_version=policy_version, source_cap=source_cap:
+                         parser_version="" if _of_the_moment(exc) else parser_version,
+                         policy_version=policy_version, source_cap=source_cap:
                   ledger.record_parse_failure(harness, path, stat_result, exc, parser_version,
                                               policy_version, source_cap))
             failed += 1

@@ -518,7 +518,7 @@ class Ledger:
                              parser_version: str = "", policy_version: str = "",
                              source_cap: Optional[int] = None) -> None:
         """Record failure metadata without touching the last known-good message rows."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             conn.execute("""
                 INSERT INTO source_files(harness, path, size, mtime_ns, device, inode, ctime_ns,
@@ -590,7 +590,7 @@ class Ledger:
 
     def record_access_failure(self, harness: str, path: Path, error: Exception) -> None:
         """Keep an inaccessible discovered path from being mislabeled as disappeared."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             existing = conn.execute("SELECT id FROM source_files WHERE path = ?", (str(path),)).fetchone()
             if existing:

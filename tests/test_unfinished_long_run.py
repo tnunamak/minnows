@@ -1,0 +1,115 @@
+"""What months of nightly use do to `unfinished`: the run goes on, and nothing a person typed is lost."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import types
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+LIB = ROOT / "tools" / "unfinished" / "lib"
+sys.path.insert(0, str(LIB))
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(module)
+    return module
+
+
+def config(tmp_path, **extra):
+    cfg = types.ModuleType("uf_config")
+    cfg.DATA = cfg.STATE = tmp_path
+    cfg.EVIDENCE = tmp_path / "evidence"
+    cfg.WORK_DB = tmp_path / "work.db"
+    cfg.ensure_dirs = lambda: None
+    cfg.since_default = lambda *a: "2026-10-01"
+    cfg.__dict__.update(extra)
+    return cfg
+
+
+def run_nightly(tmp_path, monkeypatch, sync_exit, sync_stdout, failing_scripts=()):
+    cli = load("unfinished_cli", ROOT / "tools" / "unfinished" / "unfinished")
+    cfg = config(tmp_path)
+    monkeypatch.setattr(cli, "_cfg", lambda: cfg)
+    ran = []
+
+    def fake_run(argv, check=False, **kwargs):
+        name = Path(argv[1]).name if argv[0] == sys.executable else argv[0]
+        ran.append(name)
+        code = sync_exit if name == "convo" else int(name in failing_scripts)
+        if check and code:
+            raise subprocess.CalledProcessError(code, argv)
+        return subprocess.CompletedProcess(argv, code, sync_stdout if name == "convo" else "", "")
+
+    monkeypatch.setattr(cli.subprocess, "run", fake_run)
+    return cli.cmd_run([]), ran
+
+
+def test_an_unreadable_session_does_not_stop_the_nightly_run(tmp_path, monkeypatch):
+    code, ran = run_nightly(tmp_path, monkeypatch, 2, json.dumps({"failed": 3}))
+    assert code == 0 and ran[-1] == "render.py"
+    assert "3 session source(s) could not be read" in (tmp_path / "gap-sync.txt").read_text()
+    run_nightly(tmp_path, monkeypatch, 0, json.dumps({"failed": 0}))
+    assert not (tmp_path / "gap-sync.txt").exists()
+    with pytest.raises(subprocess.CalledProcessError):
+        run_nightly(tmp_path, monkeypatch, 1, "")
+
+
+@pytest.fixture
+def render(tmp_path):
+    cfg = config(tmp_path)
+    with patch.dict(sys.modules, {"uf_config": cfg}):
+        module = load("render_long_run", LIB / "render.py")
+    with sqlite3.connect(cfg.WORK_DB) as db:
+        db.executescript("""
+            create table items(item_id text primary key, source_type text, kind text, project text, title text,
+                detail text, owner text, ts text, last_ts text, status_reason text, links text, quote text,
+                session_key text, seg_id text);
+            create table prerank(item_id text, score int, bundle text);
+            create table adj(item_id text, out text);
+            create table evidence(item_id text, prs text, snippets text);
+            create table dups(item_id text, survivor text);
+        """)
+    module.write_evidence = lambda db, item: None
+    return module
+
+
+def put_item(tmp_path, ident, title="rotate the password", quote="we must rotate the password", seg="t3-a"):
+    with sqlite3.connect(tmp_path / "work.db") as db:
+        db.execute("insert into items values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (ident, "session", "task", "fixture", title, "{}", "owner", "2026-01-01", "2026-01-01", "", "[]",
+                    quote, "", seg))
+        db.execute("insert into prerank values(?,?,?)", (ident, 1, None))
+        db.execute("insert into adj values(?,?)", (ident, json.dumps(
+            {"verdict": "open", "next_action": title, "why": "fixture", "priority": 3, "effort": "minutes",
+             "needs_owner": True})))
+
+
+def drop_items(tmp_path):
+    with sqlite3.connect(tmp_path / "work.db") as db:
+        for table in ("items", "prerank", "adj"):
+            db.execute(f"delete from {table}")
+
+
+def publish(tmp_path, render):
+    render.main()
+    return (tmp_path / "LEDGER.md").read_text()
+
+
+def decisions(tmp_path):
+    path = tmp_path / "decisions.jsonl"
+    return {e["id"]: e for e in map(json.loads, path.read_text().splitlines())} if path.exists() else {}
+
+
+def test_the_ledger_says_what_could_not_be_read(tmp_path, render):
+    (tmp_path / "gap-sync.txt").write_text("3 session source(s) could not be read.\n")
+    assert "3 session source(s) could not be read." in publish(tmp_path, render)
