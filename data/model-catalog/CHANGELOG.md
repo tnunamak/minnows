@@ -2,6 +2,11 @@
 
 Newest first. The README links here; this file is the single record.
 
+## v0.5.24 — 2026-12-28
+
+- Mistral Medium 3.5 gets its price when the name is written with a dot (`mistral-medium-3.5`). It had none before.
+- The Anthropic price card says that the Opus 5.6 price was added on 2026-12-21. The date of the last full reading stays 2026-11-26. No price changed.
+
 ## v0.5.23 — 2026-12-26
 
 - Documentation only; no model, price or score changed. SCHEMA lists all source kinds and agents that the files use and links to the pack schemas, FRESHNESS gives the command that fails on old data, and the chart instructions run as written.

@@ -37,7 +37,8 @@ class PriceRowsDoNotOverlapTest(unittest.TestCase):
 
     def test_dotted_model_names(self):
         for name in ("anthropic-api-2026-07.json", "openai-api-2026-07.json",
-                     "codex-credits-2026-07.json", "google-api-2026-07.json"):
+                     "codex-credits-2026-07.json", "google-api-2026-07.json",
+                     "mistral-api-2026-09.json"):
             doc = json.loads((ROOT / "pricing" / name).read_text())
             for model in doc["models"]:
                 if re.search(r"-\d{4}-\d{2}$", model):

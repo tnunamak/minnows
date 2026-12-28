@@ -57,6 +57,10 @@
       "model": "mistral-large-3"
     },
     {
+      "pattern": "mistral-medium-3.5",
+      "model": "mistral-medium-3-5"
+    },
+    {
       "pattern": "mistral-medium-3-5",
       "model": "mistral-medium-3-5"
     },
