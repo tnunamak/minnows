@@ -20,7 +20,8 @@ export function stripNonProse(text) {
   // still needs checking (e.g. a hero heading's actual sentence). Attribute
   // VALUES (href, aria-label, svg path data) are markup payload, not prose,
   // so the whole tag — not just the brackets — is blanked.
-  out = out.replace(/<[^>]+>/g, (m) => blank(m));
+  // A tag starts with a name right after "<", so "< 5 ms" and "-> done" stay prose.
+  out = out.replace(/<\/?[A-Za-z][A-Za-z0-9:_.-]*(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>/g, (m) => blank(m));
 
   // Common HTML entities in the now-tag-free text: decode to their literal
   // character so downstream rules see real words, not markup escapes

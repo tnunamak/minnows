@@ -29,3 +29,14 @@ def test_a_folder_with_spaces_accents_or_a_link_still_checks_the_draft(tmp_path)
         code, found = check(tmp_path, WEAK, folder)
         assert code == 1
         assert ("game-changer", 1) in found
+
+
+def test_a_comparison_does_not_hide_the_text_after_it(tmp_path):
+    _, found = check(tmp_path, "Latency stays < 5 ms.\n" + WEAK + "\nThe queue -> empty.")
+    assert ("game-changer", 2) in found
+
+
+def test_html_tags_and_placeholders_are_still_left_out(tmp_path):
+    markup = ('<a href="x" title="a game changer">ok</a> <br/> <session_id>\n'
+              '<img\n  alt="a game changer">\n')
+    assert check(tmp_path, markup) == (0, [])
