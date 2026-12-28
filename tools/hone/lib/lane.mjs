@@ -299,6 +299,10 @@ export async function executeLaneEmit({ id, repoRoot, makerProvider, judgeProvid
   catch (e) { return refuse(id, 'emit', `cannot acquire packet lock: ${e.message}`); }
   if (!lock.ok) return refuse(id, 'emit', lock.reason);
   try {
+    // Another launch may have taken the packet between our read and the lock.
+    if (readFileSync(packetPath, 'utf8') !== rawText) {
+      return refuse(id, 'emit', 'packet changed while this launch was starting — another launch may already work on it; look at its status and launch again only if it is still pending');
+    }
     const startedAt = Date.now();
     const head = g.git(['rev-parse', 'HEAD']);
     if (/^[0-9a-f]{7,40}$/i.test(packet.repo_sha) && !head.startsWith(packet.repo_sha) && !packet.repo_sha.startsWith(head)) {
