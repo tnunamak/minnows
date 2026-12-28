@@ -427,6 +427,15 @@ print(json.dumps([{k:cat.price_at('gemini-3.8-flash',dt.date.fromisoformat(d)).g
     expected=[{k:raw.get(k) for k in keys} for raw in [row,row["post_valid_until"]]]
     claim(name+"validity-boundary",decoded(p,[])==expected,expected,p.stdout[:200]+p.stderr[:160])
 
+    # Read the installed rate card using its documented ordered match contract.
+    card=json.loads((run.pack("model-catalog")/"pricing/anthropic-api-2026-07.json").read_text())
+    prices={"claude-sonnet-5-5":13,"claude-sonnet-5":47}  # invented distinct rates
+    def selected_price(identifier):
+        model=next((rule["model"] for rule in card["match"] if rule["pattern"] in identifier),None)
+        return (model,prices.get(model) if model in card["models"] else None)
+    got=[selected_price(identifier) for identifier in ("fixture/claude-sonnet-5.5","fixture/claude-sonnet-5-5","fixture/claude-sonnet-5")]
+    expected=[("claude-sonnet-5-5",13),("claude-sonnet-5-5",13),("claude-sonnet-5",47)]
+    claim(name+"dotted-model",got==expected,expected,got)
 
 
 def inventory(run, claim, blocked):
@@ -472,7 +481,7 @@ def inventory(run, claim, blocked):
 
 CLAIMS={
     "inventory-options":["inventory","file","plan","planned-validate"],
-    "pricing-options":["validity-boundary"],
+    "pricing-options":["validity-boundary","dotted-model"],
     "hone-options":["valid","invalid-proof","invalid-gain","invalid-state","pending-reset","reset","report","lane-dry"],
     "policy-options":["check","list","show","unknown","resolve","user-policy","route-empty","receipt","empty-directives","allowance","close","followup","audit","report"],
     "docs-options":["links","installed-skills","timer","service"],

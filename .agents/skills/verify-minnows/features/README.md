@@ -2,7 +2,7 @@
 
 | User journey or entry point | Coverage |
 | --- | --- |
-| `install.sh`, `~/.local/bin` | covered by install-it/help-TOOL, exact installed link target checked before tool invocation |
+| `install.sh`, `~/.local/bin` | covered by install-it/help-TOOL, exact installed link target checked before tool invocation; install-it/parallel-installs checks concurrent install and sync in an invented checkout |
 | Shipped source packs and installed data folders | covered by install-it/source-unchanged, pack-PACK, idempotent; source bytes captured before install |
 | Existing real file at an installed command name | covered by install-it/keep-user-file (synthetic file only) |
 | Agent skill symlinks | covered by install-it/idempotent; individual skill content behavior not covered |
@@ -15,6 +15,7 @@
 | `slopgate check --fast --json` | covered by check-a-draft/planted-faults, clean |
 | `model-policy-ops resolve` | covered by choose-a-model/current-pack, changed-pack, unknown; published-packs/installed-policy |
 | `release-data-pack` without `--push`, `fetch-data-pack` with local index | covered by published-packs/build-PACK-VERSION, install-PACK, older-index, broken-archive, unreachable; verified four packs' bytes |
+| `scripts/check_pack_versions.py` | published-packs/next-version, lower-version, damaged-description, against an invented local tag history |
 | Released pricing files | covered as exact downloaded bytes by published-packs/install-model-catalog and install-decision-model-catalog; price calculation not covered |
 | `release-data-pack --push`, remote index and explicit remote version | not covered; publishing and internet downloads excluded |
 | Direct skill invocation, real agent accounts, actual user history, model services | not covered; only disposable homes and local fixtures are used |
@@ -35,7 +36,7 @@ Original detailed paths: [install](install-it.md), [conversation search](find-an
 | `uncompact --find`, `--list`, default, `--go-back` 2/overlarge/zero, bad ID, compressed | recovery-options/find, list, last, middle, clamped, invalid-depth, wrong-id, compressed |
 | `unfinished show`, paths, drop, snooze, render and reopen, ledger ticks, load-resolved, invalid ID | unfinished-options/show, paths, drop, snooze, render-snoozed, reopen, tick, load-resolved, wrong-id |
 | `unfinished list`, done | manage-unfinished/list, decision (existing) |
-| `unfinished run`: conversations, T3 threads, pull requests, notes, unpushed work, checks, the next night, ticks, two runs at once, without T3 and GitHub | a-nightly-ledger (all claims), with stand-ins for `claude`, `gh`, T3 and the judging service; `without-t3-and-github` shows that the list is written, not that neither was asked |
+| `unfinished run`: conversations, T3 threads, pull requests, notes, unpushed work, checks, the next night, ticks, two runs at once, without T3 and GitHub | a-nightly-ledger (all claims), with stand-ins for `claude`, `gh`, T3 and the judging service; unreadable-asked-again checks a malformed successful reply is retried in the same night; `without-t3-and-github` shows that the list is written, not that neither was asked |
 | `unfinished run` with the real models; `misses_files`, `open_section_files`, waspflow lanes; `self-test` | not covered: paid models give no fixed answer; the other sources need invented files; self-test checks itself |
 | shipped timer, service (meaning, not activation) | docs-options/timer, service |
 | `hone validate valid packet / malformed field`, reset blocked/pending, report, lane emit dry-run | hone-options/valid, invalid-proof, invalid-gain, invalid-state, pending-reset, reset, report, lane-dry (that the packet stays unchanged; not that no other program was started) |
@@ -50,7 +51,7 @@ Original detailed paths: [install](install-it.md), [conversation search](find-an
 | `route --accounts --quota --maker --now`: a full account, two full accounts, a new week, an account that is switched off, review by another maker | accounts-run-low (all claims) |
 | `allowance limit/clear`, free routes, quota substitution, draining an account, `--task-link`, `--choice`, `model-policy-ops calibrate` | not covered: no invented scenario yet |
 | `route`/`resolve` with `--brief`, `--override`, `--no-op`, `--urgent`, `--account`, `--pool`, `--sensitive`, `--maker-model`, `--independence`; `unfinished run --since`, `--check` | not covered: no invented scenario yet |
-| Price source boundary, promo expiry | pricing-options/validity-boundary: actual catalog consumer chooses expected input/output/cache rates at fixed dates; no token-to-cost estimator in this CLI located, no cost claim |
+| Price source boundary, promo expiry | pricing-options/validity-boundary: actual catalog consumer chooses expected input/output/cache rates at fixed dates; installed-card dotted-model claim checks the documented alias mapping with invented rates; no token-to-cost estimator or cost claim |
 | `slopgate check --file/--stdin --fast --json --kind doc/web/pr/commit --quiet --semantic-only` (always combined with fast) | draft-options/file-rules, human-output, clean-human, clean-quiet, rhythm, bland, semantic-only-fast, short |
 | `slopgate check` with the paid judge, without a key, with the service down; `slopgate calibrate` on own examples | judge-to-my-taste (all claims), with a stand-in for the judge's library |
 | `slopgate mine`, names that need a corpus, the optional outside word list | not covered: needs the internet or a corpus |

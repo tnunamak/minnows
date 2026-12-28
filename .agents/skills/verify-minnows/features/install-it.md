@@ -5,6 +5,7 @@
 - All six README tools expose help through PATH.
 - Four installed pack identities match this checkout.
 - Reinstall preserves links; a conflicting user file is refused and unchanged.
+- Concurrent installs and a sync from one invented checkout finish with complete, nonnested skills and installed links.
 
 ## How to get to it (user POV)
 
