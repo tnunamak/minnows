@@ -83,10 +83,16 @@ done
 
 echo
 echo "minnows installed."
-echo "  Tools:  on PATH (~/.local/bin)"
+echo "  Tools:  ~/.local/bin"
 echo "  Skills: ~/.claude|codex|gemini/skills"
 echo "  Data:   $DATA_HOME  (export DATA_PACKS_HOME=$DATA_HOME)"
-echo "Note: ~/.local/bin must be on \$PATH (dotfiles shell config handles this)."
+# BEGIN PATH notice
+case ":${PATH-}:" in
+  *":$HOME/.local/bin:"*|*":$HOME/.local/bin/:"*) ;;
+  *) printf '%s\n' "Add this line to your shell's start file:" \
+       'export PATH="$HOME/.local/bin:$PATH"' ;;
+esac
+# END PATH notice
 )
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
