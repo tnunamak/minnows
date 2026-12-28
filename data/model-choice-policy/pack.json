@@ -15,7 +15,7 @@
     "evidence/allowance-owner-decision-2026-11-05.json"
   ],
   "related": {
-    "catalog": "data-model-catalog-v0.5.23",
+    "catalog": "data-model-catalog-v0.5.24",
     "doctrine": "Operating Point Resolver \u2014 task-shaped ops, not cheap/default/max, not silent auto-routing"
   }
 }
