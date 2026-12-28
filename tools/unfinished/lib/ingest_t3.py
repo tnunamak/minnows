@@ -8,6 +8,7 @@ import json, os, re, sqlite3, subprocess, sys
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from uf_config import CFG, CONVO_LEDGER, STATE, WORK_DB, since_default
+from gaps import note_gap
 
 CONVO = str(CONVO_LEDGER)
 SINCE = sys.argv[1] if len(sys.argv) > 1 else since_default()
@@ -48,7 +49,7 @@ def read(tid):
 def main():
     gap = STATE / "gap-t3.txt"  # what render.py tells the reader of LEDGER.md
     if not CFG["t3"]:
-        gap.unlink(missing_ok=True)
+        note_gap(gap, "")
         return
     # The shell snapshot is the data the old `threads list --status all` printed: every thread (archived ones in
     # their own list), plus the projects. It has no environment id; `inspect` reports it.
@@ -133,10 +134,7 @@ def main():
     # T3 sends both times for every thread (null when there is none): a key that no thread has was renamed.
     if not all(any(key in t for t in lst["threads"]) for key in ("latestUserMessageAt", "latestRunCompletedAt")):
         gaps.append("T3 no longer reports when threads were last active, so new replies in T3 threads may be missed.")
-    if gaps:
-        gap.write_text(" ".join(gaps) + "\n")
-    else:
-        gap.unlink(missing_ok=True)
+    note_gap(gap, " ".join(gaps))
 
 
 if __name__ == "__main__":

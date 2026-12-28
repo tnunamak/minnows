@@ -36,7 +36,7 @@ def config(tmp_path, **extra):
     return cfg
 
 
-def run_nightly(tmp_path, monkeypatch, sync_exit, sync_stdout, failing_scripts=()):
+def run_nightly(tmp_path, monkeypatch, sync_exit, sync_stdout, failing_scripts=(), unstartable=()):
     cli = load("unfinished_cli", ROOT / "tools" / "unfinished" / "unfinished")
     cfg = config(tmp_path)
     monkeypatch.setattr(cli, "_cfg", lambda: cfg)
@@ -45,6 +45,8 @@ def run_nightly(tmp_path, monkeypatch, sync_exit, sync_stdout, failing_scripts=(
     def fake_run(argv, check=False, **kwargs):
         name = Path(argv[1]).name if argv[0] == sys.executable else argv[0]
         ran.append(name)
+        if name in unstartable:
+            raise OSError(12, "Cannot allocate memory")
         code = sync_exit if name == "convo" else int(name in failing_scripts)
         if check and code:
             raise subprocess.CalledProcessError(code, argv, sync_stdout)
@@ -75,6 +77,36 @@ def test_a_failed_grouping_call_still_ends_with_the_last_render(tmp_path, monkey
     assert "Incomplete" not in publish(tmp_path, render)
     with pytest.raises(subprocess.CalledProcessError):  # only the grouping may be skipped
         run_nightly(tmp_path, monkeypatch, 0, "", failing_scripts=("materialize.py",))
+
+
+def refuse_gap_files(monkeypatch):
+    """A full or read-only disk: no gap note can be written or removed."""
+    for name in ("write_text", "unlink"):
+        real = getattr(Path, name)
+
+        def refuse(path, *args, real=real, **kwargs):
+            if path.name.startswith("gap-"):
+                raise OSError(28, "No space left on device")
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, name, refuse)
+
+
+@pytest.mark.parametrize("sync_exit,failing", [(0, ()), (0, ("cluster_top.py",)), (2, ())],
+                         ids=["clean-run", "grouping-failed", "sync-incomplete"])
+def test_a_gap_note_that_cannot_be_saved_does_not_stop_the_last_render(tmp_path, monkeypatch, sync_exit, failing):
+    refuse_gap_files(monkeypatch)
+
+    code, ran = run_nightly(tmp_path, monkeypatch, sync_exit, json.dumps({"failed": 1}), failing_scripts=failing)
+
+    assert code == 0 and ran[-2:] == ["cluster_top.py", "render.py"]
+
+
+def test_a_grouping_that_cannot_start_does_not_stop_the_last_render(tmp_path, monkeypatch):
+    code, ran = run_nightly(tmp_path, monkeypatch, 0, "", unstartable=("cluster_top.py",))
+
+    assert code == 0 and ran[-1] == "render.py"
+    assert "grouping of checked items failed" in (tmp_path / "gap-cluster.txt").read_text()
 
 
 @pytest.fixture
@@ -178,6 +210,13 @@ def test_t3_threads_that_cannot_be_read_are_counted_in_the_ledger(tmp_path, monk
     assert "1 of 2 recent T3 threads could not be read" in t3_ingest(
         tmp_path, monkeypatch, threads, {"one": GOOD, "two": answer})
     assert t3_ingest(tmp_path, monkeypatch, threads, {"one": GOOD, "two": GOOD}) == ""
+
+
+@pytest.mark.parametrize("enabled", [True, False], ids=["read", "switched-off"])
+def test_a_gap_note_that_cannot_be_saved_does_not_stop_the_t3_step(tmp_path, monkeypatch, enabled):
+    refuse_gap_files(monkeypatch)
+
+    t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": {"renamed": {}}}, enabled=enabled)
 
 
 def test_renamed_t3_activity_times_are_reported(tmp_path, monkeypatch):
