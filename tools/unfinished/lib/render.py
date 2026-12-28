@@ -54,7 +54,7 @@ def import_ticks():
     with open(DEC, "a") as f:
         for iid in dict.fromkeys(ticked):
             d = dec.get(iid)
-            if d and d.get("decision") == "snooze" and (d.get("until") or "") > NOW.isoformat():
+            if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
                 # The CLI can append a snooze without changing the ledger generation.
                 # Preserve it if the checkbox file predates that owner decision.
                 if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:

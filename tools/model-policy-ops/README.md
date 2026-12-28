@@ -1143,7 +1143,8 @@ Rule, after `route` ranks the models as usual, for a purpose that a destination 
 
 For `resolve`, reviews, fan-out exploration, docs lookup, research, test design and
 implementation prefer the eligible free worker when the caller confirms `--inputs github`.
-Without input provenance, resolve keeps the model and records `destination_inputs_unknown`. To pick
+Without input provenance, resolve keeps the model. It records `destination_inputs_unknown` if nothing
+else already declined the worker (such as `--urgent`), except for implementation. To pick
 the model instead, give `--skip-destination` one of `local-inputs`, `credential`,
 `interactive`, `synchronous`, or `unavailable`. An optional `--reason` is only a
 note; the named skip and automatic input/capacity declines are retained in the
@@ -1288,7 +1289,7 @@ crash. The selected request itself is unmeasured and no precise task cost is cla
 destination whose `purposes` or `op_scope` exclude the request: `{name, reason: purpose_not_listed|purpose_unknown|op_not_in_scope, purpose}`. It is
 present even when another destination is chosen. When an earlier destination is chosen, each later eligible one is in
 `considered` with state `not_probed_earlier_chosen` (it is not probed). When no config was read, `routing.destination`
-is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. For eligible `resolve` requests,
+is `{chosen: "model", considered: [], not_considered: "destinations_missing"}`. For `resolve` requests that prefer a worker,
 `resolve_destination` records the choice or fallback. `destination_skip` lists purpose eligibility or missing/unreadable
 configuration. A bad or unreadable file leaves model resolution available. An unknown input flag or an unaccepted
 root decision ID is distinguished from a missing catalog target.
@@ -1315,7 +1316,7 @@ audits, closes and follows it up, but replaying it with the base flags fails bec
 
 
 When `resolve` keeps the model and the caller confirms `--inputs github`, it can show an advisory destination
-listed for the purpose and op if the other launch facts do not decline it. The result has
+listed for the purpose and op, if no other launch fact and no `--skip-destination` declines it. The result has
 `destination_alternative`: `{name, target, brief_first_line, clientRequestId, capacity, how}`.
 `target` is included when the live catalog lists it or the caller omitted the catalog (then marked unchecked);
 `capacity` is always `not_probed`. The

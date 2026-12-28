@@ -263,6 +263,18 @@ def test_resolve_alternative_is_declined_by_launch_facts(pool):
     assert 'destination_alternative' not in resolve(pool, '--inputs', 'github', '--sensitive')
 
 
+def test_resolve_alternative_is_declined_by_a_skip_for_an_op_that_keeps_its_model(pool, tmp_path):
+    cfg = config(tmp_path, pool_entry(tmp_path, purposes=['exploration']), name='execution.json')
+    flags = ['resolve', 'fanout.dollar-tight', *pool.args(), '--destinations', cfg, '--purpose', 'exploration', '--inputs', 'github',
+             '--decision-id', 'res-alt-0001']
+    result, out = pool.cli(*flags)
+    assert result.returncode == 0, result.stderr
+    assert out['destination_alternative']['name'] == 'pool'
+    result, out = pool.cli(*flags, '--skip-destination', 'interactive', '--reason', 'needs answers here')
+    assert result.returncode == 0, result.stderr
+    assert 'destination_alternative' not in out
+
+
 def test_resolve_alternative_needs_the_op_in_scope(pool, tmp_path):
     cfg = config(tmp_path, pool_entry(tmp_path, op_scope={'review': ['review.other']}), name='scoped.json')
     out = resolve(pool, '--inputs', 'github', cfg=cfg)

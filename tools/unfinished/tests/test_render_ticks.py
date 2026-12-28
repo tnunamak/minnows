@@ -76,4 +76,18 @@ class RenderTest(unittest.TestCase):
         self.assertEqual(self.render.load_decisions()[ident]['decision'], 'done')
         self.assertEqual(self.render.import_ticks(), 0)
 
+    def test_tick_reads_the_end_of_a_snooze_as_a_moment_not_as_text(self):
+        # Both ends sort the wrong way round as text, because their zones differ.
+        now = dt.datetime.fromisoformat('2026-12-30T08:00:00-06:00')
+        for until, imported in (('2026-12-30T06:00:00-10:00', 0), ('2026-12-30T12:00:00+09:00', 1), (123, 1)):
+            with self.subTest(until=until):
+                ledger = self.data / 'LEDGER.md'
+                (self.data / '.generation').write_text('current')
+                ledger.write_text('<!-- generation: current -->\n- [x] task `s:fixture`\n')
+                os.utime(ledger, (now.timestamp() - 60, now.timestamp() - 60))
+                decision = {'id': 's:fixture', 'decision': 'snooze', 'at': now.isoformat(), 'until': until}
+                (self.data / 'decisions.jsonl').write_text(json.dumps(decision) + '\n')
+                with patch.object(self.render, 'NOW', now):
+                    self.assertEqual(self.render.import_ticks(), imported)
+
 if __name__ == '__main__': unittest.main()

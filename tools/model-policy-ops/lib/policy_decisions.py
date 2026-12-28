@@ -850,7 +850,7 @@ def execute_locked(args, policy, stack):
         root_decision_id = lineage(dest_entries[0]['name'])[0] if args.relaunch_of and dest_entries else None
         alternative = (destinations.resolve_alternative(alternatives, dest_meta, args.purpose, args.op, facts, decision_id,
                                                          available, available_meta['state'], root_decision_id=root_decision_id)
-                       if args.inputs == 'github' and (not prefer_destination or (not skip and available_meta['state'] == 'missing')) else None)
+                       if args.inputs == 'github' and not skip and (not prefer_destination or available_meta['state'] == 'missing') else None)
         if alternative:
             return_value['destination_alternative'] = alternative  # advisory: no target, ranking or judgment reads it
     if routing_block:
