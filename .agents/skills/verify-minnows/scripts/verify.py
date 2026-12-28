@@ -145,6 +145,12 @@ def install_it(run):
     claim("install-it/idempotent",p.returncode==0 and before==after and all(
         files(run.pack(n))==original[n] for n in PACKS) and pack_snapshot()==original,
           "same installed links, source and installed pack bytes",f"exit={p.returncode}, links equal={before==after}")
+    # Exercise several installs and a sync from the same invented checkout.
+    p = run.call("python3",str(ROOT/"tests/test_skill_parity.py"),
+                 "ConcurrentFixture.test_sync_and_install_wait_for_one_checkout")
+    claim("install-it/parallel-installs",p.returncode==0,
+          "all concurrent runs finish with complete, nonnested skills and installed links",
+          f"exit={p.returncode}, {p.stdout[-180:]} {p.stderr[-250:]}")
     # Replace only a symlink inside the fresh fixture, not an actual user file.
     path = run.home/".local/bin/convo"
     path.unlink()
@@ -410,7 +416,7 @@ def expected_claims(name, original):
     if name in EXTRA_CLAIMS:
         return [name+"/"+item for item in EXTRA_CLAIMS[name]]
     claims={
-        "install-it":["source-unchanged",*("help-"+tool for tool in TOOLS),*("pack-"+pack for pack in PACKS),"idempotent","keep-user-file"],
+        "install-it":["source-unchanged",*("help-"+tool for tool in TOOLS),*("pack-"+pack for pack in PACKS),"idempotent","parallel-installs","keep-user-file"],
         "choose-a-model":["source-unchanged","current-pack","changed-pack","unknown"],
         "check-a-draft":["planted-faults","clean"],
         "find-an-old-conversation":["list","unique-search","index","question","pairs-claude","pairs-codex","pairs-gemini"],

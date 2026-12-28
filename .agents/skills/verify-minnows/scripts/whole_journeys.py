@@ -573,6 +573,7 @@ class JudgingService:
     def __init__(self, folder):
         folder.mkdir()
         self.asked, self.busy, self.broken = [], 0, ""
+        self.unreadable, self.unreadable_body = "", None
         key, cert = folder/"key.pem", folder/"cert.pem"
         made = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=api.typesafe.ai",
                                "-addext", "subjectAltName=DNS:api.typesafe.ai", "-keyout", str(key), "-out", str(cert)], capture_output=True)
@@ -608,7 +609,11 @@ class JudgingService:
                     asked = json.loads(body)
                     answer = {"answers": {key: {"type": "noul", "noul": .95 if service.judge(key, asked["state"]) else .05} for key in asked["questions"]},
                               "usage": {"input_tokens": 1}}
-                data = json.dumps(answer).encode()
+                if status == 200 and service.unreadable and service.unreadable in body and service.unreadable_body is None:
+                    service.unreadable_body = body
+                    data = b"not json"
+                else:
+                    data = json.dumps(answer).encode()
                 self.send_response(status)
                 self.send_header("Content-Length", str(len(data)))
                 if status == 429:
@@ -727,8 +732,13 @@ def nightly_ledger(run, claim, blocked):
 
     # The first night. The service is busy at first, and refuses one message for good.
     service.busy, service.broken = 3, "pond pump later"
+    service.unreadable = "we paint the shed later"
     p = call("run")
     claim(name+"first-night", p.returncode == 0 and "Paint the shed" in part("Top 25"), "a ledger, though the service was busy", p.stderr[-300:])
+    claim(name+"unreadable-asked-again", p.returncode == 0 and service.unreadable_body is not None
+          and service.asked.count(service.unreadable_body) >= 2 and "Paint the shed" in part("Top 25"),
+          "an unreadable answer is asked again that night, and the shed is on the ledger",
+          "same question was asked again" if service.unreadable_body and service.asked.count(service.unreadable_body) >= 2 else "same question was not asked again")
     claim(name+"one-question-refused", "pond pump" not in page(), "the refused message is left out, not guessed", part("Top 25"))
     service.broken = ""
     p = call("run")
@@ -802,6 +812,6 @@ CLAIMS = {
                           "pause-holds", "end-the-pause", "one-better-try", "no-third-try", "start-again", "what-ran", "what-did-not-run",
                           "worker-counted", "no-private-text", "note-the-facts", "every-try", "noted-once", "finished-since",
                           "files-apart", "file-is-safe-receipts", "file-is-safe-db", "file-is-safe-directives", "file-is-safe-destinations", "file-is-safe-outcomes", "judge-once", "corrected"],
-    "a-nightly-ledger": ["first-night", "one-question-refused", "asked-again", "decisions-first", "says-why-open", "found-finished", "nothing-invented", "helpers-are-not-sources", "all-sources", "links", "old-in-one-line", "secret-stays", "evidence", "only-the-new", "closed-stays-closed", "closed-is-kept", "one-project", "one-at-a-time", "without-t3-and-github"],
+    "a-nightly-ledger": ["first-night", "unreadable-asked-again", "one-question-refused", "asked-again", "decisions-first", "says-why-open", "found-finished", "nothing-invented", "helpers-are-not-sources", "all-sources", "links", "old-in-one-line", "secret-stays", "evidence", "only-the-new", "closed-stays-closed", "closed-is-kept", "one-project", "one-at-a-time", "without-t3-and-github"],
     "accounts-run-low": ["checked-by-another", "first-is-full", "no-self-check", "all-full", "new-week", "only-asking", "switched-off"],
 }
