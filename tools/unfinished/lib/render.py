@@ -197,7 +197,7 @@ def main():
     likely = sorted([i for i in visible if i.get("verdict") == "likely-done"], key=rank)
     stale = sorted([i for i in visible if i.get("verdict") in ("stale", "superseded")], key=rank)
     closed = [i for i in items if (i.get("owner_decision") or {}).get("decision") in ("done", "drop")]
-    found_done = sorted([i for i in items if i.get("checked") and i.get("verdict") == "done"], key=rank)
+    found_done = sorted([i for i in visible if i.get("checked") and i.get("verdict") == "done"], key=rank)
 
     # evidence pages
     for i in items + unadjudicated + [x for b in bundles.values() for x in b]:
