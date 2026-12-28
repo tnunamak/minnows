@@ -1,9 +1,9 @@
 {
   "id": "model-choice-policy",
   "schema_version": 1,
-  "policy_version": "0.2.18",
-  "generated_at": "2026-12-26",
-  "catalog_ref": "data-model-catalog-v0.5.23",
+  "policy_version": "0.2.19",
+  "generated_at": "2026-12-28",
+  "catalog_ref": "data-model-catalog-v0.5.24",
   "doctrine": [
     "Task-shaped operating points, not cheap/default/max ladders",
     "Enumerate and explain; no silent auto-routing",
