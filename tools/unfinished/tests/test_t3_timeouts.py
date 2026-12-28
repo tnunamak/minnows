@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 config = types.ModuleType('uf_config')
-config.CFG = {'t3': True}; config.CONVO_LEDGER = Path('unused'); config.WORK_DB = Path('unused')
+config.CFG = {'t3': True}; config.CONVO_LEDGER = Path('unused'); config.WORK_DB = Path('unused'); config.STATE = Path('unused')
 config.since_default = lambda: '2026-10-01'
 spec = importlib.util.spec_from_file_location('ingest_t3', ROOT / 'tools/unfinished/lib/ingest_t3.py')
 ingestion = importlib.util.module_from_spec(spec)

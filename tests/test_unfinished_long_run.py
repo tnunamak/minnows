@@ -128,6 +128,63 @@ def test_the_ledger_says_what_could_not_be_read(tmp_path, render):
     assert "3 session source(s) could not be read." in publish(tmp_path, render)
 
 
+def t3_ingest(tmp_path, monkeypatch, shell_threads, shown, enabled=True):
+    """One run of the T3 step against invented answers; `shown` maps a thread id to its `show` output."""
+    with sqlite3.connect(tmp_path / "work.db") as db:
+        db.execute("create table if not exists segments (seg_id text primary key, kind text, harness text, "
+                   "session_key text, source_path text, project text, ts text, ordinal int, text text, context text, "
+                   "unanswered int, human_rule int, next_ts text)")
+    with sqlite3.connect(tmp_path / "convo.db") as db:
+        db.execute("create table if not exists source_files (id int, harness text, session_id text, path text)")
+        db.execute("create table if not exists messages (source_id int, text text, message_ts text, role text)")
+    cfg = config(tmp_path, CFG={"t3": enabled}, CONVO_LEDGER=tmp_path / "convo.db")
+    monkeypatch.setattr(sys, "argv", ["ingest_t3.py", "2026-10-01"])
+    with patch.dict(sys.modules, {"uf_config": cfg}):
+        ingest = load("ingest_t3_long_run", LIB / "ingest_t3.py")
+
+    def answer(argv, **kwargs):
+        if "show" in argv:
+            output = shown[argv[argv.index("show") + 1]]
+        elif "inspect" in argv:
+            output = {"runtime": {"environmentId": "fixture"}}
+        else:
+            output = {"threads": shell_threads, "projects": []}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(output), "")
+
+    monkeypatch.setattr(ingest.subprocess, "run", answer)
+    ingest.main()
+    gap = tmp_path / "gap-t3.txt"
+    return gap.read_text() if gap.exists() else ""
+
+
+def thread(ident, **activity):
+    return {"id": ident, "projectId": "p", "title": ident, "status": "idle", "createdAt": "2026-10-02",
+            "latestUserMessageAt": None, "latestRunCompletedAt": None, **activity}
+
+
+GOOD = {"thread": {}, "messages": [{"role": "assistant", "text": "done", "createdAt": "2026-10-03"}]}
+
+
+@pytest.mark.parametrize("answer", [
+    {"renamed": {}, "messages": []},                                       # no `thread`: the read fails
+    {"thread": {}, "messages": [{"author": "assistant", "body": "done"}]},  # messages in another shape
+], ids=["wrapper", "messages"])
+def test_t3_threads_that_cannot_be_read_are_counted_in_the_ledger(tmp_path, monkeypatch, answer):
+    threads = [thread("one"), thread("two")]
+
+    assert "1 of 2 recent T3 threads could not be read" in t3_ingest(
+        tmp_path, monkeypatch, threads, {"one": GOOD, "two": answer})
+    assert t3_ingest(tmp_path, monkeypatch, threads, {"one": GOOD, "two": GOOD}) == ""
+
+
+def test_renamed_t3_activity_times_are_reported(tmp_path, monkeypatch):
+    renamed = [{key: value for key, value in thread("one").items() if key != "latestRunCompletedAt"}]
+
+    assert "new replies in T3 threads may be missed" in t3_ingest(tmp_path, monkeypatch, renamed, {"one": GOOD})
+    assert t3_ingest(tmp_path, monkeypatch, renamed, {"one": GOOD}, enabled=False) == ""
+    assert t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": GOOD}) == ""  # present, never run: no warning
+
+
 def tick(tmp_path, text, ident):
     """The person's editor saves `text` with the first box for `ident` ticked."""
     lines = text.split("\n")
