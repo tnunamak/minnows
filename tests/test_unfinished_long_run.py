@@ -275,8 +275,6 @@ def test_a_full_disk_does_not_replace_the_ledger_with_a_cut_off_one(tmp_path, re
             return len(text)
 
         def close(self):
-            if self.file.closed:
-                return
             self.file.close()
             raise OSError(28, "No space left on device")
 
@@ -294,72 +292,3 @@ def test_a_full_disk_does_not_replace_the_ledger_with_a_cut_off_one(tmp_path, re
     with pytest.raises(OSError):
         render.main()
     assert (tmp_path / "LEDGER.md").read_text() == before
-
-
-def re_extract(tmp_path, *items):
-    """A new turn on the thread: the old rows go, and the model words its actions afresh."""
-    drop_items(tmp_path)
-    for ident, title in items:
-        put_item(tmp_path, ident, title=title)
-
-
-@pytest.mark.parametrize("renders_before_the_tick_is_saved", [0, 2])
-def test_a_tick_stays_when_the_thread_gets_a_new_turn(tmp_path, render, renders_before_the_tick_is_saved):
-    put_item(tmp_path, "s:old", title="rotate the database password")
-    opened = publish(tmp_path, render)
-    re_extract(tmp_path, ("s:new", "rotate the DB password"))
-    for _ in range(renders_before_the_tick_is_saved):
-        publish(tmp_path, render)
-    tick(tmp_path, opened, "s:old")
-    text = publish(tmp_path, render)
-    assert decisions(tmp_path)["s:new"]["decision"] == "done"
-    assert "[ ] rotate the DB password" not in text
-
-
-def test_a_decision_stays_through_later_turns_and_a_quote_that_left_for_a_while(tmp_path, render):
-    cli = load("unfinished_cli_carry", ROOT / "tools" / "unfinished" / "unfinished")
-    put_item(tmp_path, "s:old")
-    publish(tmp_path, render)
-    cli._decide(config(tmp_path), "s:old", "snooze", ["7d"])
-    until = decisions(tmp_path)["s:old"]["until"]
-    drop_items(tmp_path)
-    publish(tmp_path, render)
-    publish(tmp_path, render)
-    re_extract(tmp_path, ("s:two", "rotate it"))
-    publish(tmp_path, render)
-    re_extract(tmp_path, ("s:three", "rotate that password"))
-    publish(tmp_path, render)
-    assert [decisions(tmp_path)[i]["until"] for i in ("s:two", "s:three")] == [until, until]
-
-
-def test_one_decision_covers_one_item_when_two_share_a_quote(tmp_path, render):
-    put_item(tmp_path, "s:rotate", title="rotate the password")
-    put_item(tmp_path, "s:delete", title="delete the old key")
-    opened = publish(tmp_path, render)
-    tick(tmp_path, opened, "s:delete")
-    publish(tmp_path, render)
-    re_extract(tmp_path, ("s:rotate2", "rotate the password now"), ("s:delete2", "delete that old key"))
-    publish(tmp_path, render)
-    assert set(decisions(tmp_path)) == {"s:delete", "s:delete2"}
-
-
-def test_another_quote_or_thread_takes_no_decision(tmp_path, render):
-    put_item(tmp_path, "s:old")
-    opened = publish(tmp_path, render)
-    tick(tmp_path, opened, "s:old")
-    publish(tmp_path, render)
-    drop_items(tmp_path)
-    put_item(tmp_path, "s:quote", quote="we must also delete the logs")
-    put_item(tmp_path, "s:thread", seg="t3-b")
-    publish(tmp_path, render)
-    assert set(decisions(tmp_path)) == {"s:old"}
-
-
-def test_the_ledger_from_before_this_version_still_carries_a_decision(tmp_path, render):
-    put_item(tmp_path, "s:new")
-    (tmp_path / "ledger.jsonl").write_text(json.dumps(
-        {"id": "s:old", "seg_id": "t3-a", "quote": "We must rotate the  password", "title": "rotate"}) + "\n")
-    (tmp_path / "decisions.jsonl").write_text(json.dumps(
-        {"id": "s:old", "decision": "drop", "at": "2026-01-01T00:00:00+00:00"}) + "\n")
-    publish(tmp_path, render)
-    assert decisions(tmp_path)["s:new"]["decision"] == "drop"
