@@ -664,6 +664,11 @@ class Ledger:
         conn = self._connect()
         return {row["path"] for row in conn.execute("SELECT path FROM source_files")}
 
+    def known_source_stats(self) -> dict[str, tuple[int, int]]:
+        """Previously observed size and mtime for the staleness diagnostic only."""
+        return {row["path"]: (row["size"], row["mtime_ns"])
+                for row in self._connect().execute("SELECT path, size, mtime_ns FROM source_files")}
+
     @staticmethod
     def _fts_query(query: str) -> Optional[str]:
         # FTS syntax is deliberately not exposed in V1: only Unicode word terms become

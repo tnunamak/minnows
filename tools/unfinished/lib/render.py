@@ -268,7 +268,7 @@ def main():
         for r, xs in sorted(parked.items(), key=lambda kv: -len(kv[1])):
             last = last_touch[r]
             wts = [i for i in items if i["source_type"] == "worktree" and r.split("/")[-1] in (i["project"] or "")]
-            w(f"- [ ] **{r}**: {len(xs)} open PRs, last touched {last}"
+            w(f"- **{r}**: {len(xs)} open PRs, last touched {last}"
               + (f", plus {len(wts)} local checkout(s) with unpushed commits" if wts else "") + " · "
               + ", ".join(f"[#{x['id'].rsplit('#', 1)[-1]}]({x['links'][0]})" for x in
                           sorted(xs, key=lambda x: x["last_activity"] or "", reverse=True)[:8]))

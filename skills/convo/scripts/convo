@@ -1881,24 +1881,29 @@ def _require_ledger():
 def _ledger_staleness(ledger) -> dict:
     """How far the ledger has drifted from disk, right now.
 
-    "Stale" means: candidate source files exist on disk that this ledger has never
-    recorded at all (any status, including 'missing' — once seen is still known).
-    This is a different question from `status()`'s per-source-status counts, which
-    describe sources the ledger DOES know about.
-
-    Cost: one glob-only pass over every harness root (`_ledger_sources()`, no file
-    reads or parsing) plus one indexed path SELECT. Both are the same bounded
-    operations `sync` already performs on every run, so paying it again on `search`/
-    `status` is proportional to a full sync, not to a fresh full scan of file
-    contents. On a real ~8.7k-source tree this took ~0.2s. If that ever becomes the
-    bottleneck for a much larger tree, cap it (e.g. stop after N unknown paths)
-    rather than skipping it, since a skipped check reintroduces the exact silent
-    false-negative this exists to prevent.
+    "Stale" means new logical paths, known paths whose size or mtime differs
+    from the snapshot, or known paths whose current metadata could not be read.
+    This is a diagnostic only: no contents are read and no sync is started.
     """
-    on_disk = {str(_logical(path)) for _harness, path in _ledger_sources()}
-    known = ledger.known_source_paths()
-    unknown = len(on_disk - known)
-    return {"stale": unknown > 0, "unindexed_sources": unknown, "sources_on_disk": len(on_disk)}
+    on_disk = {}
+    for _harness, path in _ledger_sources():
+        on_disk.setdefault(str(_logical(path)), []).append(path)
+    known = ledger.known_source_stats()
+    unknown = len(on_disk.keys() - known.keys())
+    changed, unreadable = 0, 0
+    for key in on_disk.keys() & known.keys():
+        differs = failed = False
+        for path in on_disk[key]:
+            try:
+                info = path.stat()
+                differs |= (info.st_size, info.st_mtime_ns) != known[key]
+            except OSError:
+                failed = True
+        changed += differs
+        unreadable += failed
+    return {"stale": bool(unknown or changed or unreadable),
+            "unindexed_sources": unknown, "changed_sources": changed,
+            "unreadable_sources": unreadable, "sources_on_disk": len(on_disk)}
 
 
 def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
@@ -2616,8 +2621,14 @@ def cmd_sync(args):
 
 
 def _stale_warning(staleness: dict) -> str:
-    return (f"convo: ledger is stale — {staleness['unindexed_sources']} source(s) on disk are not "
-            f"indexed; run 'convo sync'")
+    parts = []
+    if staleness["unindexed_sources"]:
+        parts.append(f"{staleness['unindexed_sources']} source(s) on disk are not indexed")
+    if staleness["changed_sources"]:
+        parts.append(f"{staleness['changed_sources']} source(s) changed since sync")
+    if staleness["unreadable_sources"]:
+        parts.append(f"{staleness['unreadable_sources']} source(s) could not be checked")
+    return f"convo: ledger is stale — {'; '.join(parts)}; run 'convo sync'"
 
 
 def cmd_status(args):
@@ -2626,6 +2637,8 @@ def cmd_status(args):
         staleness = _ledger_staleness(ledger)
         status["stale"] = staleness["stale"]
         status["unindexed_sources"] = staleness["unindexed_sources"]
+        status["changed_sources"] = staleness["changed_sources"]
+        status["unreadable_sources"] = staleness["unreadable_sources"]
         if args.json:
             print(json.dumps(status, sort_keys=True))
             return
@@ -2700,7 +2713,9 @@ def cmd_find(args):
         line = (f"{result['harness']}:{result['session_id']}{copies} {_short_ts(result['timestamp'])} "
                 f"{result['project'] or ''} | {result['role']}: {' '.join(result['excerpt'].split())[:300]}")
         print(_terminal_safe(" ".join(line.split())))
-    print("next: convo show <id>; not there? raise --limit, or ask again with the words used at the time")
+    print(f"next: convo show <id>; find ranks at most {ledger_lib.FIND_MESSAGES} matching messages; "
+          "raising --limit only shows more conversations from those messages. "
+          "Not there? Narrow --since/--before, or use the words used at the time.")
 
 
 # --------------------------------------------------------------------------------------

@@ -1134,6 +1134,8 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("\x1b", stdout)
         self.assertEqual(len(stdout.splitlines()), 2)      # the conversation, and what to do next
+        self.assertIn(f"at most {convo.ledger_lib.FIND_MESSAGES} matching messages", stdout)
+        self.assertIn("raising --limit only shows more conversations from those messages", stdout)
 
     def test_search_human_output_sanitizes_ids_and_quotes_next_command(self):
         source = convo.ledger_lib.ParsedSource(
@@ -1310,6 +1312,28 @@ class LedgerTests(unittest.TestCase):
         # existing keys are untouched — machine consumers keyed on them still work.
         self.assertEqual(payload["messages"], 2)
         self.assertIn("sources", payload)
+
+    def test_known_source_growth_warns_without_syncing(self):
+        path = self.claude_path("continued.jsonl")
+        self.write_claude(path, "original indexed phrase", "answer")
+        self.run_convo("sync")
+        self.write_claude(path, "new longer phrase not in indexed snapshot", "answer")
+        stdout, _, code = self.run_convo("status", "--json")
+        self.assertEqual(code, 0)
+        status = json.loads(stdout)
+        self.assertTrue(status["stale"])
+        self.assertEqual(status["changed_sources"], 1)
+        self.assertEqual(status["unindexed_sources"], 0)
+        for args in (("search", "original indexed phrase", "--json"),
+                     ("find", "original indexed phrase", "--json")):
+            stdout, stderr, code = self.run_convo(*args)
+            self.assertEqual(code, 0)
+            self.assertIn("1 source(s) changed since sync", stderr)
+            self.assertTrue(json.loads(stdout)["results"])
+        self.assertEqual(self.ledger().search("new longer phrase"), [])
+        self.run_convo("sync")
+        stdout, _, _ = self.run_convo("status", "--json")
+        self.assertFalse(json.loads(stdout)["stale"])
 
     def test_status_reports_fresh_when_every_disk_source_is_indexed(self):
         self.write_claude(self.claude_path(), "everything synced", "answer")
