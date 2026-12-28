@@ -9,7 +9,7 @@
 // Em-dash rate (also ported from signature_score.py) was TRIED and DROPPED
 // after live-corpus measurement — see cli.mjs header for the full account.
 
-import { WORD, splitSentences } from './prose.mjs';
+import { WORD, splitSentencesWithOffsets } from './prose.mjs';
 
 const BLAND_TERMS = [
   'better', 'clearer', 'clarity', 'effective', 'efficient', 'helpful',
@@ -49,7 +49,7 @@ function anchorCount(sentence) {
 // is clean, confident, and grounds nothing.
 export function scanBlandCleanSentences(text) {
   const findings = [];
-  for (const sentence of splitSentences(text)) {
+  for (const { sentence, index } of splitSentencesWithOffsets(text)) {
     const words = sentence.match(WORD) || [];
     if (words.length < 8) continue;
     const bland = countLiteralTerms(sentence, BLAND_TERMS);
@@ -59,6 +59,7 @@ export function scanBlandCleanSentences(text) {
       type: 'bland-clean-sentence',
       rule: 'bland-clean-sentence',
       text: sentence.slice(0, 80),
+      index,
       severity: 'high',
       suggestion: `reads as confident and clean but grounds nothing — no number, name, or concrete constraint (bland terms: ${bland.join(', ')})`,
     });

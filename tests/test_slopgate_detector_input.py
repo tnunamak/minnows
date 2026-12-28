@@ -40,3 +40,24 @@ def test_html_tags_and_placeholders_are_still_left_out(tmp_path):
     markup = ('<a href="x" title="a game changer">ok</a> <br/> <session_id>\n'
               '<img\n  alt="a game changer">\n')
     assert check(tmp_path, markup) == (0, [])
+
+
+def test_a_sentence_wrapped_over_two_lines_is_reported_on_its_first_line(tmp_path):
+    bland = ("# Heading\n\nThe work improved the process for many people and\n"
+             "produced stronger results for everyone.\n\n"
+             "At 3 pm the worker wrote 12 bytes.\n")
+    _, found = check(tmp_path, bland)
+    assert ("bland-clean-sentence", 3) in found
+
+
+def test_a_repeated_opening_is_reported_where_it_starts(tmp_path):
+    repeated = "# Title\n\n" + "\n".join([
+        "This tool writes the value to disk.",
+        "This tool reads the value at startup.",
+        "This tool counts the records each morning.",
+        "At 3 pm the worker wrote 12 bytes.",
+        "The next file had no records at all.",
+        "A fresh run took about 10 milliseconds.",
+    ])
+    _, found = check(tmp_path, repeated)
+    assert ("cadence-repeated-start", 3) in found

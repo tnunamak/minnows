@@ -1,4 +1,4 @@
-import { WORD, splitSentences, wordCount } from './prose.mjs';
+import { WORD, splitSentencesWithOffsets, wordCount } from './prose.mjs';
 
 // slopgate — sentence-cadence/rhythm signals, ported from slopkit's
 // cadence_score.py (2026-08, /home/tnunamak/.tmp/slopkit-study). Sourced
@@ -72,7 +72,8 @@ export function analyzeCadence(text, opts = {}) {
   // construction — normal for normative technical writing, not a tell.
   const repeatedStartThreshold = opts.repeatedStartThreshold ?? 3;
 
-  const sentences = splitSentences(text);
+  const rows = splitSentencesWithOffsets(text);
+  const sentences = rows.map((row) => row.sentence);
   if (sentences.length < MIN_SENTENCES_FOR_CADENCE) {
     return { applicable: false, sentenceCount: sentences.length, findings: [] };
   }
@@ -100,6 +101,7 @@ export function analyzeCadence(text, opts = {}) {
     if (!starts.has(key)) starts.set(key, []);
     starts.get(key).push(i);
   });
+  const firstRepeated = new Map();
   const repeatedStarts = [...starts.entries()].filter(([key, idxs]) => {
     if (key.split(' ').length < 2) return false;
     if (idxs.length < repeatedStartThreshold) return false;
@@ -110,7 +112,10 @@ export function analyzeCadence(text, opts = {}) {
       for (let j = i + 1; j < idxs.length; j++) {
         if (idxs[j] - idxs[i] <= proximityWindow) count++;
       }
-      if (count >= repeatedStartThreshold) return true;
+      if (count >= repeatedStartThreshold) {
+        firstRepeated.set(key, idxs[i]);
+        return true;
+      }
     }
     return false;
   });
@@ -126,6 +131,7 @@ export function analyzeCadence(text, opts = {}) {
         type: 'cadence-uniform-length',
         rule: 'cadence-uniform-length',
         text: sentences[0].slice(0, 60),
+        index: rows[0].index,
         severity: 'high',
         suggestion: `sentence lengths are unnaturally uniform (coefficient of variation ${cv.toFixed(2)}, below ${lengthCvThreshold}) — vary sentence length`,
       });
@@ -135,6 +141,7 @@ export function analyzeCadence(text, opts = {}) {
         type: 'cadence-same-length-run',
         rule: 'cadence-same-length-run',
         text: sentences[0].slice(0, 60),
+        index: rows[0].index,
         severity: 'high',
         suggestion: `${longestRun} consecutive sentences within ${runTolerance} words of each other — break up the rhythm`,
       });
@@ -145,6 +152,7 @@ export function analyzeCadence(text, opts = {}) {
       type: 'cadence-repeated-start',
       rule: 'cadence-repeated-start',
       text: `"${start}..." (${idxs.length}x)`,
+      index: rows[firstRepeated.get(start)].index,
       severity: 'high',
       suggestion: 'vary how sentences open — repeated openers read as templated',
     });
