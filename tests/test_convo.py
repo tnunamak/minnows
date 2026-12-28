@@ -1361,6 +1361,33 @@ class LedgerTests(unittest.TestCase):
         stdout, _, code = self.run_convo("sync", "--json")
         self.assertEqual((code, json.loads(stdout)["imported"]), (0, 1))
 
+    def test_a_changed_reply_format_is_reported_not_skipped_in_silence(self):
+        def row(kind, content, **extra):
+            return {"type": kind, "uuid": "u", "isMeta": False, "timestamp": "2026-08-01T00:00:00Z",
+                    "message": {"role": kind, "content": content}, **extra}
+        renamed = [{"type": "model_text", "text": "the shed is green"}]
+        write_jsonl(self.claude_path("changed.jsonl"), [row("user", "what colour was the shed"), row("assistant", renamed)])
+        write_jsonl(self.claude_path("replies-only.jsonl"), [row("assistant", renamed)])
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["partial"], json.loads(stdout)["skipped"]), (0, 2, 0))
+        for args in (("find", "colour of the shed"), ("search", "shed", "--json"), ("status",)):
+            stdout, stderr, _ = self.run_convo(*args)
+            self.assertIn("2 source(s) are in a format convo does not know", stdout + stderr, args)
+        json.loads(self.run_convo("search", "shed", "--json")[0])
+
+    def test_tool_turns_side_work_and_request_copies_are_not_a_changed_format(self):
+        def row(kind, content, **extra):
+            return {"type": kind, "uuid": "u", "isMeta": False, "message": {"role": "assistant", "content": content}, **extra}
+        write_jsonl(self.claude_path("quiet.jsonl"), [
+            row("assistant", [{"type": "tool_use", "name": "Bash", "input": {}}]),
+            row("assistant", [{"type": "thinking", "thinking": "hm"}]),
+            row("assistant", [{"type": "text", "text": "<system-reminder>x</system-reminder>"}]),
+            row("assistant", [{"type": "text", "text": "a side agent"}], isSidechain=True),
+            {"type": "api-request-blob", "hash": "h", "message": {"role": "assistant", "content": "a copy"}},
+        ])
+        stdout, _, _ = self.run_convo("sync", "--json")
+        self.assertEqual((json.loads(stdout)["partial"], json.loads(stdout)["skipped"]), (0, 1))
+
     def test_status_reports_fresh_when_every_disk_source_is_indexed(self):
         self.write_claude(self.claude_path(), "everything synced", "answer")
         self.run_convo("sync")

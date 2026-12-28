@@ -25,6 +25,8 @@ from typing import Iterable, Optional
 
 
 SCHEMA_VERSION = 3
+# How the reason of a partial source starts when its harness writes something convo no longer reads.
+UNKNOWN_FORMAT = "unrecognized format"
 DEFAULT_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "minnows" / "convo"
 DEFAULT_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 SYNC_BATCH_SIZE = 250
@@ -640,6 +642,11 @@ class Ledger:
                 )
             return cursor.rowcount
         return self._write(mark)
+
+    def unknown_format_sources(self) -> int:
+        return self._connect().execute(
+            "SELECT COUNT(*) FROM source_files WHERE source_status = 'partial' AND parser_error LIKE ?",
+            (UNKNOWN_FORMAT + "%",)).fetchone()[0]
 
     def status(self) -> dict:
         conn = self._connect()

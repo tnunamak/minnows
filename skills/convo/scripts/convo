@@ -2200,6 +2200,27 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
     return cwd, out
 
 
+def _unread_reply(harness: str, row: dict) -> bool:
+    """A row that says it is the assistant's and holds text, whatever it calls that text.
+
+    Looked at only when the row gave no reply: a sign that the harness has changed its format.
+    """
+    if row.get("isSidechain"):
+        return False
+    message = next((row[key] for key in ("message", "payload") if isinstance(row.get(key), dict)), row)
+    # Claude also files copies of requests, with their roles; its conversation rows have a uuid.
+    if row.get("type") != "assistant" and not (
+            message.get("role") == "assistant" and (harness != "claude" or row.get("uuid"))):
+        return False
+    content = message.get("content", message.get("parts"))
+    if isinstance(content, str):
+        return bool(clean_text(content))
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and not block.get("thought")
+        and block.get("type") not in ("thinking", "reasoning", "tool_use", "toolCall", "tool_result")
+        and bool(clean_text(block.get("text"))) for block in content)
+
+
 def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) -> _StreamParse:
     """Normalize a Claude/Codex/Qwen/Pi source through a disk spool, not a Session list."""
     session_id = _session_id(harness, path)
@@ -2209,6 +2230,7 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
     partial_error_samples: list[str] = []
     pending_error: Optional[str] = None
     message_bytes = 0
+    read_replies = unread_replies = 0
     read_metrics = _JsonlReadMetrics()
     temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     spool_path: Optional[Path] = None
@@ -2294,6 +2316,10 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                 held: list = []
                 cwd, messages = _normalized_jsonl_row(harness, row, cwd, held)
                 marks.channel(row)
+                if any(role == "assistant" for role, _text, _timestamp in messages):
+                    read_replies += 1
+                elif _unread_reply(harness, row):
+                    unread_replies += 1
                 for role, text, timestamp in messages:
                     if role == "assistant":
                         append_assistant(spool, text, timestamp)
@@ -2312,14 +2338,18 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
             spool_path.unlink(missing_ok=True)
         raise
     partial_error_count = malformed_error_count + other_partial_count
+    unknown_format = unread_replies > read_replies
+    partial_error_count += unknown_format
     status = "partial" if partial_error_count else ("pending" if pending_error else "present")
     if partial_error_count:
         reasons = []
+        if unknown_format:
+            reasons.append(f"{ledger_lib.UNKNOWN_FORMAT}: {unread_replies} reply row(s) hold text convo cannot read")
         if malformed_error_count:
             reasons.append(f"{malformed_error_count} malformed JSONL row(s)")
         if other_partial_count:
             reasons.append(f"{other_partial_count} other partial diagnostic(s)")
-        error = ", ".join(reasons) + ": " + "; ".join(partial_error_samples)
+        error = ", ".join(reasons) + (": " + "; ".join(partial_error_samples) if partial_error_samples else "")
     else:
         error = pending_error
     if not message_bytes and status == "present":
@@ -2652,6 +2682,23 @@ def _stale_warning(staleness: dict) -> str:
     return f"convo: ledger is stale — {'; '.join(parts)}; run 'convo sync'"
 
 
+def _format_warning(ledger) -> Optional[str]:
+    count = ledger.unknown_format_sources()
+    if not count:
+        return None
+    return (f"convo: {count} source(s) are in a format convo does not know, so messages from them are missing; "
+            "update convo")
+
+
+def _warn_about_gaps(ledger) -> None:
+    """Say on stderr what the answer that follows may be missing."""
+    staleness = _ledger_staleness(ledger)
+    if staleness["stale"]:
+        print(_stale_warning(staleness), file=sys.stderr)
+    if warning := _format_warning(ledger):
+        print(warning, file=sys.stderr)
+
+
 def cmd_status(args):
     with _require_ledger() as ledger:
         status = ledger.status()
@@ -2660,11 +2707,14 @@ def cmd_status(args):
         status["unindexed_sources"] = staleness["unindexed_sources"]
         status["changed_sources"] = staleness["changed_sources"]
         status["unreadable_sources"] = staleness["unreadable_sources"]
+        status["unknown_format_sources"] = ledger.unknown_format_sources()
         if args.json:
             print(json.dumps(status, sort_keys=True))
             return
         verdict = _stale_warning(staleness) if staleness["stale"] else "convo: ledger is fresh — all sources on disk are indexed"
         print(verdict)
+        if warning := _format_warning(ledger):
+            print(warning)
         source_counts = ", ".join(f"{key}={value}" for key, value in sorted(status["sources"].items())) or "none"
         print(f"convo ledger: {status['messages']} messages; sources: {source_counts}; "
               f"parser-failures={status['parser_failures']}; partial={status['partial_sources']}; "
@@ -2685,9 +2735,7 @@ def cmd_search(args):
     if args.limit < 1:
         sys.exit("convo: --limit must be at least 1")
     with _require_ledger() as ledger:
-        staleness = _ledger_staleness(ledger)
-        if staleness["stale"]:
-            print(_stale_warning(staleness), file=sys.stderr)
+        _warn_about_gaps(ledger)
         if args.from_user:
             _search_from_user(args, ledger)
             return
@@ -2719,9 +2767,7 @@ def cmd_find(args):
     except ValueError as exc:
         sys.exit(f"convo: {str(exc).replace('--since', '--before')}")
     with _require_ledger() as ledger:
-        staleness = _ledger_staleness(ledger)
-        if staleness["stale"]:
-            print(_stale_warning(staleness), file=sys.stderr)
+        _warn_about_gaps(ledger)
         results = ledger.find(args.question, args.limit, since=_search_floor(args.since), before=before)
     if args.json:
         print(json.dumps({"schema_version": ledger_lib.SCHEMA_VERSION, "results": results}, indent=2))
