@@ -11,6 +11,7 @@ file reads). It writes status_now + evidence and rewrites open items.
 import datetime as dt, json, os, sqlite3, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from uf_config import CFG, DATA, STATE, WORK_DB, claude_env, owner
+from snooze import snooze_active
 
 OUT = str(DATA)
 BRIEF_OVERRIDE = STATE / "resolve-brief.md"  # optional owner-specific brief in the data folder
@@ -79,12 +80,12 @@ def main():
     xs = [json.loads(l) for l in open(os.path.join(OUT, "ledger.jsonl"))]
     previous = {iid: json.loads(out) for iid, out in db.execute("select item_id, out from resolved")}
     done = {iid for iid, out in previous.items() if out.get("status_now") not in ("open", "unclear")}
-    now = dt.datetime.now().astimezone().isoformat()
+    now = dt.datetime.now().astimezone()
     eligible = []
     for x in xs:
         d = x.get("owner_decision") or {}
         if d.get("decision") in ("done", "drop") or (d.get("decision") == "snooze" and
-                (d.get("until") or "") > now):
+                snooze_active(d.get("until"), now)):
             continue
         if x.get("verdict") == "open" and x["id"] not in done:
             eligible.append(x)

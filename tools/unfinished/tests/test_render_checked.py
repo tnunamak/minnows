@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(sys.argv[1])
 sys.argv = [sys.argv[0]]
+sys.path.insert(0, str(ROOT / "tools/unfinished/lib"))
 
 class RenderTest(unittest.TestCase):
     def setUp(self):
@@ -88,6 +89,34 @@ class RenderTest(unittest.TestCase):
         records = {i['id']:i for i in map(json.loads, (self.data/'ledger.jsonl').read_text().splitlines())}
         for decision in decisions:
             self.assertEqual(records[decision['id']]['owner_decision'], decision)
+
+    def test_snooze_expiration_uses_absolute_time_across_zones(self):
+        self.render.NOW = dt.datetime.fromisoformat("2026-12-30T08:00:00-06:00")
+        self.item("s:elapsed", resolution="open")
+        self.item("s:future", resolution="open")
+        decisions = [{"id":"s:elapsed", "decision":"snooze", "until":"2026-12-30T12:00:00+09:00"},
+                     {"id":"s:future", "decision":"snooze", "until":"2026-12-30T06:00:00-10:00"}]
+        (self.data / "decisions.jsonl").write_text("".join(json.dumps(d)+"\n" for d in decisions))
+        output = self.publish()
+        top = output.split("## Top 25", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("s:elapsed", top)
+        self.assertNotIn("s:future", top)
+        self.assertIn("s:future", output.split("## Snoozed", 1)[1])
+
+
+    def test_snooze_expiration_across_summer_time_change(self):
+        self.render.NOW = dt.datetime.fromisoformat("2026-03-08T03:15:00-05:00")
+        self.item("s:elapsed", resolution="open")
+        self.item("s:future", resolution="open")
+        decisions = [{"id":"s:elapsed", "decision":"snooze", "until":"2026-03-08T02:10:00-06:00"},
+                     {"id":"s:future", "decision":"snooze", "until":"2026-03-08T02:45:00-06:00"}]
+        (self.data / "decisions.jsonl").write_text("".join(json.dumps(d)+"\n" for d in decisions))
+        output = self.publish()
+        top = output.split("## Top 25", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("s:elapsed", top)
+        self.assertNotIn("s:future", top)
+        self.assertIn("s:future", output.split("## Snoozed", 1)[1])
+
 
     def test_expired_snooze_returns_to_current_verdict_section(self):
         cases = [('s:open', 'open', '## Top 25'),

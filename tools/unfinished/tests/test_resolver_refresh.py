@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(sys.argv[1])
 sys.argv = [sys.argv[0]]
+sys.path.insert(0, str(ROOT / "tools/unfinished/lib"))
 
 def load(path, cfg):
     loader = SourceFileLoader("fixture_module", str(ROOT / path))
