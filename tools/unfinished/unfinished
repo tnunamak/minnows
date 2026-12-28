@@ -140,8 +140,8 @@ def _decide(uf, iid, decision, extra):
         e["until"] = (now + dt.timedelta(days=days)).isoformat()
     else:
         e["note"] = " ".join(extra)
-    with open(uf.DATA / "decisions.jsonl", "a") as f:
-        f.write(json.dumps(e) + "\n")
+    from decisions import append_decisions
+    append_decisions(uf.DATA / "decisions.jsonl", [e])
     print(f"{decision}: {it['id']} — {it.get('next_action') or it.get('title')}")
 
 

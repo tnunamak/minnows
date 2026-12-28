@@ -164,3 +164,61 @@ def test_a_tick_saved_while_the_ledger_is_being_written_counts(tmp_path, render)
     render.write_evidence = lambda db, item: tick(tmp_path, opened, "s:one")
     publish(tmp_path, render)
     assert decisions(tmp_path)["s:one"]["decision"] == "done"
+
+
+def test_a_decision_written_after_a_cut_off_line_is_not_swallowed(tmp_path, render):
+    cli = load("unfinished_cli_disk", ROOT / "tools" / "unfinished" / "unfinished")
+    cut = '{"id": "s:earlier", "decision": "dr'
+    (tmp_path / "decisions.jsonl").write_text(cut)
+    put_item(tmp_path, "s:one")
+    put_item(tmp_path, "s:two", title="other", quote="something else entirely here")
+    opened = publish(tmp_path, render)
+    cli._decide(config(tmp_path), "s:one", "drop", [])
+    assert [e["id"] for e in parsed(tmp_path)] == ["s:one"]
+    (tmp_path / "decisions.jsonl").write_text(cut)
+    tick(tmp_path, opened, "s:two")
+    publish(tmp_path, render)
+    assert [e["id"] for e in parsed(tmp_path)] == ["s:two"]
+
+
+def parsed(tmp_path):
+    entries = []
+    for line in (tmp_path / "decisions.jsonl").read_text().splitlines():
+        try:
+            entries.append(json.loads(line))
+        except ValueError:
+            pass
+    return entries
+
+
+def test_a_full_disk_does_not_replace_the_ledger_with_a_cut_off_one(tmp_path, render, monkeypatch):
+    put_item(tmp_path, "s:one")
+    before = publish(tmp_path, render)
+    real_open = open
+
+    class Full:
+        def __init__(self, path):
+            self.file = real_open(path, "w")
+
+        def write(self, text):
+            self.file.write(text[:10])
+            return len(text)
+
+        def close(self):
+            self.file.close()
+            raise OSError(28, "No space left on device")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.close()
+
+        def __del__(self):
+            self.close()
+
+    monkeypatch.setattr(render, "open", lambda path, mode="r", *a, **k: Full(path)
+                        if str(path).endswith("LEDGER.md.tmp") else real_open(path, mode, *a, **k), raising=False)
+    with pytest.raises(OSError):
+        render.main()
+    assert (tmp_path / "LEDGER.md").read_text() == before

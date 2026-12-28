@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
 from snooze import snooze_active
+from decisions import append_decisions
 
 OUT = str(DATA)
 EV = str(EVIDENCE)
@@ -59,20 +60,19 @@ def import_ticks():
     txt = open(ledger, errors="replace").read()
     dec = load_decisions()
     tick_at = dt.datetime.fromtimestamp(os.path.getmtime(ledger)).astimezone()
-    n = 0
+    new = []
     ticked = [iid for _, iid in ticked_boxes(txt.splitlines())]
-    with open(DEC, "a") as f:
-        for iid in dict.fromkeys(ticked):
-            d = dec.get(iid)
-            if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
-                # The CLI can append a snooze while the checkbox file is open.
-                # Preserve it if the checkbox file predates that owner decision.
-                if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:
-                    continue
-            if not d or d.get("decision") == "snooze":
-                f.write(json.dumps({"id": iid, "decision": "done", "at": NOW.isoformat(), "via": "ledger-tick"}) + "\n")
-                n += 1
-    return n
+    for iid in dict.fromkeys(ticked):
+        d = dec.get(iid)
+        if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
+            # The CLI can append a snooze while the checkbox file is open.
+            # Preserve it if the checkbox file predates that owner decision.
+            if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:
+                continue
+        if not d or d.get("decision") == "snooze":
+            new.append({"id": iid, "decision": "done", "at": NOW.isoformat(), "via": "ledger-tick"})
+    append_decisions(DEC, new)
+    return len(new)
 
 
 def digest(text):
