@@ -208,6 +208,20 @@ export async function laneSelfTest({ verbose = false } = {}) {
     check('unknown provider refused', r4.exitCode === 2 && /unknown maker provider/.test(r4.json.reason));
   });
 
+  await scenario('emit refuse: another launch took the packet before the lock', async (check) => {
+    // The validator warns about this rung after the packet was read; that moment stands in for the other launch.
+    const root = fixtureRepo({ packetOverrides: { evidence_required: [{ rung: 'direct-test', command: 'node --test test.js; git checkout -- src/util.js', expect: 'exit 0' }] } });
+    let taken = null;
+    const r = await emit(root, { log: () => {
+      if (taken) return;
+      taken = stringifyYaml({ ...packetOnDisk(root), status: 'in_progress' });
+      writeFileSync(join(root, `quality/packets/${ID}.yaml`), taken);
+    } });
+    check('the other launch happened in between', taken !== null);
+    check('second launch refused', r.exitCode === 2 && /another launch/.test(r.json.reason), r.json.reason);
+    check('packet of the first launch untouched, no lane state', read(root, `quality/packets/${ID}.yaml`) === taken && !existsSync(stateDir(root)));
+  });
+
   await scenario('emit refuse: dirty tree / default branch (no side effects)', async (check) => {
     const root = fixtureRepo();
     writeFileSync(join(root, 'src/util.js'), ST_ORIG + '// local edit\n');
