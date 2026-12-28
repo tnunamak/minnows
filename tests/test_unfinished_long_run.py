@@ -1,4 +1,5 @@
 """What months of nightly use do to `unfinished`: the run goes on, and nothing a person typed is lost."""
+import datetime as dt
 import importlib.machinery
 import importlib.util
 import json
@@ -249,6 +250,28 @@ def test_a_tick_saved_from_an_older_copy_still_counts(tmp_path, render):
     publish(tmp_path, render)
     assert decisions(tmp_path)["s:one"]["decision"] == "done"
     assert kept(tmp_path) == []  # nothing but the tick was typed, so there is nothing else to keep
+
+
+@pytest.mark.parametrize("renders_between", [0, 1], ids=["last-copy", "older-copy"])
+def test_saving_an_old_copy_again_does_not_undo_a_later_snooze(tmp_path, render, monkeypatch, renders_between):
+    cli = load("unfinished_cli_snooze", ROOT / "tools" / "unfinished" / "unfinished")
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    cli._decide(config(tmp_path), "s:one", "snooze", ["7d"])
+    for _ in range(renders_between):
+        publish(tmp_path, render)
+    tick(tmp_path, opened + "\nan unrelated note\n", "s:one")
+
+    publish(tmp_path, render)
+
+    assert decisions(tmp_path)["s:one"]["decision"] == "snooze"
+    # A tick in a copy written after the snooze, on the snoozed line, still closes the item.
+    monkeypatch.setattr(render, "NOW", dt.datetime.now().astimezone())
+    newer = publish(tmp_path, render)
+    ticked = [f"- [x]{line[1:]}" if "`s:one`" in line else line for line in newer.split("\n")]
+    (tmp_path / "LEDGER.md").write_text("\n".join(ticked))
+    publish(tmp_path, render)
+    assert decisions(tmp_path)["s:one"]["decision"] == "done"
 
 
 def test_typed_words_are_kept_aside_and_the_ledger_says_where(tmp_path, render):

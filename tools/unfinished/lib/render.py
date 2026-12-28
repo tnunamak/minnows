@@ -4,7 +4,7 @@ evidence page per item (one click from the ledger to the source excerpt).
 Owner decisions (decisions.jsonl, append-only) always win over pipeline
 verdicts. Ticked boxes in the previous LEDGER.md are imported as `done`
 decisions, also from a copy older than the last render: a tick only adds `done`,
-and a newer snooze wins over it. A LEDGER.md with anything else typed into it is
+and a snooze made after that copy was written wins over it. A LEDGER.md with anything else typed into it is
 copied aside before it is rewritten.
 """
 import datetime as dt, hashlib, json, os, re, sqlite3, sys, uuid
@@ -60,14 +60,18 @@ def import_ticks():
     txt = open(ledger, errors="replace").read()
     dec = load_decisions()
     tick_at = dt.datetime.fromtimestamp(os.path.getmtime(ledger)).astimezone()
+    # When this copy was written. Saving an old copy again moves the file's time, not this one.
+    made = re.search(r"^(?:<!-- rendered: |Generated )(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?(?:[+-]\d\d:\d\d)?)?)",
+                     txt, re.M)
+    copy_at = min(tick_at, dt.datetime.fromisoformat(made[1]).astimezone()) if made else tick_at
     new = []
     ticked = [iid for _, iid in ticked_boxes(txt.splitlines())]
     for iid in dict.fromkeys(ticked):
         d = dec.get(iid)
         if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
             # The CLI can append a snooze while the checkbox file is open.
-            # Preserve it if the checkbox file predates that owner decision.
-            if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:
+            # Preserve it if the copy was written before that owner decision.
+            if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= copy_at:
                 continue
         if not d or d.get("decision") == "snooze":
             new.append({"id": iid, "decision": "done", "at": NOW.isoformat(), "via": "ledger-tick"})
@@ -267,6 +271,7 @@ def main():
     w = L.append
     w("# Unfinished business\n")
     w(f"<!-- generation: {gen} -->")
+    w(f"<!-- rendered: {NOW.isoformat()} -->")
     w(f"Generated {NOW:%Y-%m-%d %H:%M %Z} from the last 30 days of agent sessions (Claude, Codex), T3 threads, "
       f"open PRs, waspflow lanes and inbox notes.\n")
     for gap in sorted(STATE.glob("gap-*.txt")):  # written by the steps that had to leave something out
