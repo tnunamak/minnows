@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tools/unfinished/lib'))
 
 class RefreshTest(unittest.TestCase):
     def test_changed_tail_invalidates_both_caches_and_unchanged_tail_keeps_them(self):

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tools/unfinished/lib'))
 
 class LinkTest(unittest.TestCase):
     def test_unchanged_metadata_refresh_preserves_native_session_link(self):
