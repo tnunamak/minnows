@@ -289,5 +289,30 @@ def test_a_compaction_record_without_a_known_summary_is_reported(tmp_path, monke
     out, err, recovered = recover(tmp_path, monkeypatch, capsys, rows)
 
     assert recovered is None
-    assert "1 compaction record" in err, out + err
+    assert "1 compaction(s)" in err, out + err
     assert "never been compacted" not in out
+
+
+OPENING = "This session is being continued from a previous conversation that ran out of context."
+
+
+@pytest.mark.parametrize("before,summary", [
+    ([], OPENING),
+    ([], "continued from a previous conversation summary"),
+    ([], [{"type": "text", "text": OPENING}]),
+    ([RECORD], OPENING),  # one compaction, so counted once
+], ids=["full-opening", "short-opening", "list-of-blocks", "with-record"])
+def test_a_summary_without_the_flag_is_reported_and_not_listed(tmp_path, monkeypatch, capsys, before, summary):
+    uncompact = load_cli(SCRIPT, "uncompact_unflagged")
+    project = tmp_path / "projects" / "-fixture"
+    project.mkdir(parents=True)
+    write_log(project / f"{SID}.jsonl", [said("user", "request"), said("assistant", "answer"), *before,
+                                         said("user", summary), said("assistant", "later")])
+
+    with pytest.raises(SystemExit) as stopped:
+        run_main(uncompact, monkeypatch, [tmp_path / "projects"], SID, "--list")
+
+    out, err = capsys.readouterr()
+    assert stopped.value.code == 1, out + err
+    assert "1 compaction(s) in this session are in a form that this tool does not recognize" in err
+    assert out == ""

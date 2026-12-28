@@ -154,17 +154,26 @@ def cwd_from_lines(lines: list[str]) -> Optional[str]:
 # Compaction boundaries
 # --------------------------------------------------------------------------------------
 
+def _reads_as_summary(row: dict) -> bool:
+    """Whether a row opens with the words of a compaction summary; a quote further in does not."""
+    content = (row.get("message") or {}).get("content", "")
+    if isinstance(content, list):
+        content = next((block.get("text", "") for block in content if isinstance(block, dict)), "")
+    return (isinstance(content, str)
+            and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
+
+
 def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
     """Find all compaction boundaries in a session's JSONL lines.
 
-    A boundary is the `user` row that Claude Code flags `isCompactSummary`. The wording
-    and the shape of its content do not matter, and the same words without the flag (a
-    quote, a paste) are no boundary. Claude Code also files a `compact_boundary` system
-    record before each summary; a record that no flagged summary follows is counted, so
-    that a changed format is not mistaken for a session that never compacted.
+    A boundary is the `user` row that Claude Code flags `isCompactSummary`; the wording
+    and the shape of its content do not matter. Claude Code also files a `compact_boundary`
+    system record before each summary. A record that no flagged summary follows, and a row
+    that opens like a summary but has no flag, are counted and not listed, so that a changed
+    format is not mistaken for a session that never compacted.
     A single file may contain several (the session compacted multiple times).
 
-    Returns (boundaries, unmatched record count). The boundaries are dicts, in file order:
+    Returns (boundaries, unmatched count). The boundaries are dicts, in file order:
         {
           "boundary_line":  index of the summary line,
           "last_real_line": index of the last real user/assistant message BEFORE it
@@ -185,7 +194,12 @@ def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
             unmatched += open_record
             open_record = True
             continue
-        if d.get("type") != "user" or not d.get("isCompactSummary"):
+        if d.get("type") != "user":
+            continue
+        if not d.get("isCompactSummary"):
+            if _reads_as_summary(d):
+                unmatched += 1
+                open_record = False  # its record, if any, is the same compaction
             continue
         open_record = False
 

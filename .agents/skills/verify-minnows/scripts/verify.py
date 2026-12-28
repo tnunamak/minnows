@@ -268,7 +268,9 @@ def recover_a_conversation(run):
     rows = [
         {"sessionId":sid,"type":"user","message":{"content":"first\u2028second\u2029third"}},
         {"sessionId":sid,"type":"assistant","message":{"content":[{"type":"text","text":"original reply"}]}},
-        {"sessionId":sid,"type":"user","message":{"content":"continued from a previous conversation summary"}},
+        {"sessionId":sid,"type":"system","subtype":"compact_boundary"},
+        {"sessionId":sid,"type":"user","isCompactSummary":True,
+         "message":{"content":"This session is being continued from a previous conversation. Summary."}},
     ]
     raw = "\n".join(json.dumps(row,ensure_ascii=False) for row in rows)+"\n"
     source = folder/(sid+".jsonl")

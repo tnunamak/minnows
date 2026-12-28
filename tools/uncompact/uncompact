@@ -172,8 +172,8 @@ def main():
     boundaries, unmatched = cs.parse_boundaries(lines)
 
     if unmatched:
-        print(f"uncompact: {unmatched} compaction record(s) in this session have no summary that this tool "
-              "recognizes, so they are not listed. Claude Code may have changed its log format.", file=sys.stderr)
+        print(f"uncompact: {unmatched} compaction(s) in this session are in a form that this tool does not "
+              "recognize, so they are not listed. Claude Code may have changed its log format.", file=sys.stderr)
     if not boundaries:
         if unmatched:
             sys.exit(1)
