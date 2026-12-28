@@ -1897,7 +1897,9 @@ def _ledger_staleness(ledger) -> dict:
         for path in on_disk[key]:
             try:
                 info = path.stat()
-                differs |= (info.st_size, info.st_mtime_ns) != known[key]
+                size, mtime_ns = known[key]
+                # A .jsonl.zst is a frozen copy that keeps the log's mtime: its own size says nothing about growth.
+                differs |= info.st_mtime_ns != mtime_ns or (not _is_zst_log(path) and info.st_size != size)
             except OSError:
                 failed = True
         changed += differs
