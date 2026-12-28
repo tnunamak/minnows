@@ -1,5 +1,8 @@
+import contextlib
 import datetime as dt
+import importlib.machinery
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sqlite3
@@ -66,5 +69,30 @@ class RenderTest(unittest.TestCase):
         self.db.execute('drop table t3threads')
         self.item('s:checked', resolution='open')
         self.assertIn('s:checked', self.publish())
+
+    def test_expired_snooze_returns_to_current_verdict_section(self):
+        cases = [('s:open', 'open', '## Top 25'),
+                 ('s:likely', 'likely-done', '## Likely done'),
+                 ('s:stale', 'stale', '## Probably stale'),
+                 ('s:flight', 'in-flight', '## In flight')]
+        decisions = []
+        for ident, verdict, section in cases:
+            self.item(ident, resolution=verdict)
+            decisions.append({'id':ident, 'decision':'snooze', 'until':'2020-01-01'})
+        (self.data/'decisions.jsonl').write_text(''.join(json.dumps(d)+'\n' for d in decisions))
+        output = self.publish()
+        for ident, verdict, section in cases:
+            content = output.split(section, 1)[1].split('\n## ', 1)[0]
+            self.assertIn(ident, content)
+        records = {i['id']:i for i in map(json.loads, (self.data/'ledger.jsonl').read_text().splitlines())}
+        for decision in decisions:
+            self.assertEqual(records[decision['id']]['owner_decision'], decision)
+        loader = importlib.machinery.SourceFileLoader('unfinished_cli', str(ROOT / 'tools/unfinished/unfinished'))
+        cli = types.ModuleType(loader.name); cli.__file__ = loader.path; loader.exec_module(cli)
+        cli._cfg = lambda: types.SimpleNamespace(DATA=self.data)
+        with contextlib.redirect_stdout(io.StringIO()) as listed:
+            cli.cmd_list([])
+        self.assertIn('s:open', listed.getvalue())
+
 
 if __name__ == '__main__': unittest.main()
