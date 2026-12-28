@@ -46,13 +46,11 @@ class RenderTest(unittest.TestCase):
         self.render.main()
         return (self.data / 'LEDGER.md').read_text()
 
-    def test_tick_supersedes_snooze_and_keeps_generation_protection(self):
+    def test_tick_supersedes_an_ended_snooze_from_any_generation(self):
         ident = 's:fixture'
         (self.data / 'decisions.jsonl').write_text(json.dumps({'id':ident, 'decision':'snooze', 'until':'2020-01-01'})+'\n')
         (self.data / '.generation').write_text('current')
         (self.data / 'LEDGER.md').write_text('<!-- generation: stale -->\n- [x] task `s:fixture`\n')
-        self.assertEqual(self.render.import_ticks(), 0)
-        (self.data / 'LEDGER.md').write_text('<!-- generation: current -->\n- [x] task `s:fixture`\n')
         self.assertEqual(self.render.import_ticks(), 1)
         self.assertEqual(self.render.load_decisions()[ident]['decision'], 'done')
         self.assertEqual(self.render.import_ticks(), 0)

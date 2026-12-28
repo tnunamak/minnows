@@ -47,7 +47,7 @@ def run_nightly(tmp_path, monkeypatch, sync_exit, sync_stdout, failing_scripts=(
         ran.append(name)
         code = sync_exit if name == "convo" else int(name in failing_scripts)
         if check and code:
-            raise subprocess.CalledProcessError(code, argv)
+            raise subprocess.CalledProcessError(code, argv, sync_stdout)
         return subprocess.CompletedProcess(argv, code, sync_stdout if name == "convo" else "", "")
 
     monkeypatch.setattr(cli.subprocess, "run", fake_run)
@@ -113,3 +113,54 @@ def decisions(tmp_path):
 def test_the_ledger_says_what_could_not_be_read(tmp_path, render):
     (tmp_path / "gap-sync.txt").write_text("3 session source(s) could not be read.\n")
     assert "3 session source(s) could not be read." in publish(tmp_path, render)
+
+
+def tick(tmp_path, text, ident):
+    """The person's editor saves `text` with the first box for `ident` ticked."""
+    lines = text.split("\n")
+    at = next(k for k, line in enumerate(lines) if f"`{ident}`" in line)
+    at = at if "[ ]" in lines[at] else at - 1
+    lines[at] = lines[at].replace("[ ]", "[x]", 1)
+    (tmp_path / "LEDGER.md").write_text("\n".join(lines))
+
+
+def kept(tmp_path):
+    return sorted(tmp_path.glob("LEDGER.kept-*.md"))
+
+
+def test_a_tick_saved_from_an_older_copy_still_counts(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    publish(tmp_path, render)
+    publish(tmp_path, render)
+    tick(tmp_path, opened, "s:one")
+    publish(tmp_path, render)
+    assert decisions(tmp_path)["s:one"]["decision"] == "done"
+    assert kept(tmp_path) == []  # nothing but the tick was typed, so there is nothing else to keep
+
+
+def test_typed_words_are_kept_aside_and_the_ledger_says_where(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    tick(tmp_path, opened + "\nmy own note\n", "s:one")
+    text = publish(tmp_path, render)
+    [copy] = kept(tmp_path)
+    assert "my own note" in copy.read_text() and copy.name in text
+    assert copy.name in publish(tmp_path, render) and kept(tmp_path) == [copy]
+    assert decisions(tmp_path)["s:one"]["decision"] == "done"
+
+
+def test_an_edit_in_the_ledger_from_before_this_version_is_kept(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    (tmp_path / ".generation").write_text("newer")
+    (tmp_path / "LEDGER.md").write_text("<!-- generation: older -->\nmy own note\n")
+    publish(tmp_path, render)
+    assert "my own note" in kept(tmp_path)[0].read_text()
+
+
+def test_a_tick_saved_while_the_ledger_is_being_written_counts(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    render.write_evidence = lambda db, item: tick(tmp_path, opened, "s:one")
+    publish(tmp_path, render)
+    assert decisions(tmp_path)["s:one"]["decision"] == "done"

@@ -59,15 +59,18 @@ def _step(label, script, *args, env=None):
 def _sync(uf):
     """`convo sync`, going on when some sources could not be read; LEDGER.md then says so."""
     print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
-    result = subprocess.run(["convo", "sync", "--json"], stdout=subprocess.PIPE, text=True)
     gap = uf.STATE / "gap-sync.txt"
-    if result.returncode == 0:
+    try:
+        subprocess.run(["convo", "sync", "--json"], check=True, stdout=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError as stopped:
+        if stopped.returncode != 2:
+            raise
+        output = stopped.output
+    else:
         gap.unlink(missing_ok=True)
         return
-    if result.returncode != 2:
-        raise subprocess.CalledProcessError(result.returncode, result.args)
     try:
-        text = (f"{int(json.loads(result.stdout)['failed'])} session source(s) could not be read, "
+        text = (f"{int(json.loads(output)['failed'])} session source(s) could not be read, "
                 "so what they hold may be missing here. `convo sync --verbose` names them.")
     except (ValueError, KeyError, TypeError):
         text = "`convo sync` did not finish, so recent sessions may be missing here."
@@ -203,15 +206,15 @@ def cmd_self_test(_args):
               not materialize.quote_ok("migrate billing service to the new queue cluster", src))
         check("since_default is a date 30 days back",
               uf.since_default() == (dt.date.today() - dt.timedelta(days=30)).isoformat())
-        # tick import: only from the generation that was last rendered
-        Path(tmp, ".generation").write_text("gen1")
+        # tick import
         Path(tmp, "LEDGER.md").write_text("<!-- generation: gen1 -->\n### 1. [x] Do a thing\n`s:abc123` · p\n"
                                           "- [x] **Other** — why `pr:o/r#1`\n- [ ] **Open** `s:keep`\n")
         n = render.import_ticks()
         ids = [json.loads(line)["id"] for line in open(Path(tmp, "decisions.jsonl"))]
         check("ticked boxes import as decisions", n == 2 and set(ids) == {"s:abc123", "pr:o/r#1"})
         Path(tmp, ".generation").write_text("gen2")
-        check("ticks from a stale generation are ignored", render.import_ticks() == 0)
+        os.unlink(Path(tmp, "decisions.jsonl"))
+        check("ticks from an older copy still count", render.import_ticks() == 2)
     print("self-test:", "FAILED " + ", ".join(failures) if failures else "passed")
     return 1 if failures else 0
 

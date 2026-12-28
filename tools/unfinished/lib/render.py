@@ -3,11 +3,13 @@ evidence page per item (one click from the ledger to the source excerpt).
 
 Owner decisions (decisions.jsonl, append-only) always win over pipeline
 verdicts. Ticked boxes in the previous LEDGER.md are imported as `done`
-decisions, but only if that file's generation id matches the last render, so a
-stale copy cannot overwrite newer state.
+decisions, also from a copy older than the last render: a tick only adds `done`,
+and a newer snooze wins over it. A LEDGER.md with anything else typed into it is
+copied aside before it is rewritten.
 """
-import datetime as dt, json, os, re, sqlite3, sys, uuid
+import datetime as dt, hashlib, json, os, re, sqlite3, sys, uuid
 from collections import defaultdict
+from pathlib import Path
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
 from snooze import snooze_active
 
@@ -15,6 +17,8 @@ OUT = str(DATA)
 EV = str(EVIDENCE)
 DEC = os.path.join(OUT, "decisions.jsonl")
 GEN = os.path.join(OUT, ".generation")
+RENDERED_KEPT = 20
+ITEM_ID = r"`((?:s|pr|inbox|miss|review|wt|lane|review-req):[^`]+)`"
 NOW = dt.datetime.now().astimezone()
 
 
@@ -30,32 +34,38 @@ def load_decisions():
     return d
 
 
-def import_ticks():
-    p = os.path.join(OUT, "LEDGER.md")
-    if not (os.path.exists(p) and os.path.exists(GEN)):
-        return 0
-    txt = open(p).read()
-    m = re.search(r"<!-- generation: (\S+) -->", txt)
-    if not m or m.group(1) != open(GEN).read().strip():
-        print("LEDGER.md generation mismatch; not importing ticks", file=sys.stderr)
-        return 0
-    dec = load_decisions()
-    tick_at = dt.datetime.fromtimestamp(os.path.getmtime(p)).astimezone()
-    n = 0
-    lines = txt.splitlines()
-    ticked = []
+def ledger_path():
+    return os.path.join(OUT, "LEDGER.md")
+
+
+def rendered_path():
+    return os.path.join(str(STATE), "rendered-ledgers")  # digests of the last ledgers written
+
+
+def ticked_boxes(lines):
+    """(line number, item id) of every ticked box that names its item."""
     for k, line in enumerate(lines):  # "- [x] ... `id`", "1. [x] ... `id`", or "### 1. [x] ..." with the id on the next line
         if not re.match(r"^\s*(?:#+\s*)?(?:\d+\.\s*)?(?:- )?\[[xX]\]", line):
             continue
-        m = re.search(r"`((?:s|pr|inbox|miss|review|wt|lane|review-req):[^`]+)`", line) or \
-            (k + 1 < len(lines) and re.search(r"^`((?:s|pr|inbox|miss|review|wt|lane|review-req):[^`]+)`", lines[k + 1]))
+        m = re.search(ITEM_ID, line) or (k + 1 < len(lines) and re.search("^" + ITEM_ID, lines[k + 1]))
         if m:
-            ticked.append(m.group(1))
+            yield k, m.group(1)
+
+
+def import_ticks():
+    ledger = ledger_path()
+    if not os.path.exists(ledger):
+        return 0
+    txt = open(ledger, errors="replace").read()
+    dec = load_decisions()
+    tick_at = dt.datetime.fromtimestamp(os.path.getmtime(ledger)).astimezone()
+    n = 0
+    ticked = [iid for _, iid in ticked_boxes(txt.splitlines())]
     with open(DEC, "a") as f:
         for iid in dict.fromkeys(ticked):
             d = dec.get(iid)
             if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
-                # The CLI can append a snooze without changing the ledger generation.
+                # The CLI can append a snooze while the checkbox file is open.
                 # Preserve it if the checkbox file predates that owner decision.
                 if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= tick_at:
                     continue
@@ -63,6 +73,54 @@ def import_ticks():
                 f.write(json.dumps({"id": iid, "decision": "done", "at": NOW.isoformat(), "via": "ledger-tick"}) + "\n")
                 n += 1
     return n
+
+
+def digest(text):
+    """The same for a ledger before and after ticking its boxes and an editor's whitespace tidying."""
+    lines = text.splitlines()
+    for k, _ in list(ticked_boxes(lines)):
+        lines[k] = re.sub(r"\[[xX]\]", "[ ]", lines[k], count=1)
+    return hashlib.sha256("\n".join(line.rstrip() for line in lines).rstrip().encode()).hexdigest()
+
+
+def rendered_digests():
+    return open(rendered_path()).read().split() if os.path.exists(rendered_path()) else []
+
+
+def kept_copies():
+    return sorted(Path(OUT).glob("LEDGER.kept-*.md"))
+
+
+def keep_edited_copy():
+    """Copy LEDGER.md aside when it holds more than ticks, so rewriting it loses nothing typed."""
+    if not os.path.exists(ledger_path()):
+        return
+    data = open(ledger_path(), "rb").read()
+    text = data.decode("utf-8", errors="replace")
+    known = rendered_digests()
+    if known:
+        if digest(text) in known:
+            return
+    elif os.path.exists(GEN) and f"<!-- generation: {open(GEN).read().strip()} -->" in text:
+        return  # written before digests were recorded, and it is the last ledger written
+    if any(copy.read_bytes() == data for copy in kept_copies()):
+        return
+    stamp = f"{NOW:%Y%m%d-%H%M%S}"
+    for n in range(1, 1000):
+        try:
+            with open(os.path.join(OUT, f"LEDGER.kept-{stamp}-{n}.md"), "xb") as f:
+                f.write(data)
+            return
+        except FileExistsError:
+            continue
+    raise RuntimeError("cannot keep a copy of the edited LEDGER.md; not rewriting it")
+
+
+def take_in_previous():
+    """Read what the person did to LEDGER.md: before building the next one and again before replacing it."""
+    ticked = import_ticks()
+    keep_edited_copy()
+    return ticked
 
 
 def links_for(it, t3_by_session):
@@ -84,7 +142,7 @@ def links_for(it, t3_by_session):
 
 def main():
     os.makedirs(EV, exist_ok=True)
-    ticked = import_ticks()
+    ticked = take_in_previous()
     dec = load_decisions()
     db = sqlite3.connect(str(WORK_DB), timeout=600)
     t3_by_session = {}  # with T3 switched off in config.json, no step makes the table
@@ -213,6 +271,10 @@ def main():
       f"open PRs, waspflow lanes and inbox notes.\n")
     for gap in sorted(STATE.glob("gap-*.txt")):  # written by the steps that could not read a source
         w(f"> **Not everything was read:** {gap.read_text().strip()}\n")
+    if kept_copies():
+        w("> **What you typed was kept:** this file is rewritten each time. Your edited copy is in "
+          + ", ".join(f"`{copy.name}`" for copy in kept_copies())
+          + ". Delete it when you have what you need.\n")
     checked_open = [i for i in live if i.get("checked") and not i.get("unclear")]
     n_checked = len(checked_open)
     w(f"- **{n_checked} items were checked against git, GitHub and later sessions and are still open.** The Top 25 come from these.")
@@ -337,10 +399,18 @@ def main():
     w("## Coverage\n")
     cov = STATE / "coverage.md"  # owner-written notes on what is and is not mined
     w(cov.read_text() if cov.exists() else "Not described: add state/coverage.md to the data folder.\n")
+    text = "\n".join(L) + "\n"
     tmp = os.path.join(OUT, "LEDGER.md.tmp")
-    open(tmp, "w").write("\n".join(L) + "\n")
-    os.replace(tmp, os.path.join(OUT, "LEDGER.md"))
-    open(GEN, "w").write(gen)
+    with open(tmp, "w") as f:
+        f.write(text)
+    digests = rendered_digests()[-(RENDERED_KEPT - 1):] + [digest(text)]
+    with open(rendered_path() + ".tmp", "w") as f:
+        f.write("\n".join(digests) + "\n")
+    os.replace(rendered_path() + ".tmp", rendered_path())
+    take_in_previous()  # saved while this one was being built
+    os.replace(tmp, ledger_path())
+    with open(GEN, "w") as f:
+        f.write(gen)
     with open(os.path.join(OUT, "ledger.jsonl.tmp"), "w") as f:
         for i in sorted(items + unadjudicated, key=rank) + [x for b in bundles.values() for x in b]:
             f.write(json.dumps(i, ensure_ascii=False) + "\n")
