@@ -368,6 +368,29 @@ def published_packs(run):
     claim("published-packs/installed-policy",p.returncode==0 and json.loads(p.stdout)["selection"]["arm"]==expected_arm,
           "exact selected arm from independently verified downloaded pack","selected policy compared")
 
+    # A publisher checks the next manifest against an earlier published pack.
+    version_repo = run.home/"version-check-fixture"
+    manifest = version_repo/"data/example/pack.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"tag":"data-example-v1.2.0"}', encoding="utf-8")
+    commands = (("git","init","-q"), ("git","add","data/example/pack.json"),
+                ("git","-c","user.name=fixture","-c","user.email=fixture@example.invalid",
+                 "commit","--no-gpg-sign","-qm","pack fixture"),
+                ("git","tag","data-example-v1.2.0"))
+    for command in commands:
+        if run.call(*command,cwd=version_repo).returncode:
+            raise Blocked("could not prepare the invented pack history")
+    for name, raw, code, message in (
+        ("next-version", '{"tag":"data-example-v1.3.0"}', 0, ""),
+        ("lower-version", '{"tag":"data-example-v1.1.0"}', 1,
+         "data/example/pack.json names data-example-v1.1.0, lower than published data-example-v1.2.0: give it a higher version."),
+        ("damaged-description", "not json", 1,
+         "data/example/pack.json is not valid JSON (line 1, column 1)."),
+    ):
+        manifest.write_text(raw, encoding="utf-8")
+        p = run.call("python3",str(ROOT/"scripts/check_pack_versions.py"),cwd=version_repo)
+        claim("published-packs/"+name,p.returncode==code and p.stdout.strip()==message and "Traceback" not in p.stderr,
+              (code,message),(p.returncode,p.stdout,p.stderr))
 
 JOURNEYS={"install-it":install_it,"choose-a-model":choose_a_model,"check-a-draft":check_a_draft,
           "find-an-old-conversation":find_an_old_conversation,
@@ -395,7 +418,8 @@ def expected_claims(name, original):
         "manage-unfinished":["list","decision"],
         "validate-a-packet":["reject-and-count"],
         "published-packs":[*(item for pack in PACKS for item in ("build-"+pack+"-"+json.loads(original[pack]["pack.json"])["tag"].split("-v")[-1],"install-"+pack)),
-                           "build-local-evals-0.0.1","older-index","broken-archive","unreachable","installed-policy"],
+                           "build-local-evals-0.0.1","older-index","broken-archive","unreachable","installed-policy",
+                           "next-version","lower-version","damaged-description"],
     }
     return [name+"/"+item for item in claims[name]]
 

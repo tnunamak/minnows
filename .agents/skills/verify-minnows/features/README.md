@@ -15,6 +15,7 @@
 | `slopgate check --fast --json` | covered by check-a-draft/planted-faults, clean |
 | `model-policy-ops resolve` | covered by choose-a-model/current-pack, changed-pack, unknown; published-packs/installed-policy |
 | `release-data-pack` without `--push`, `fetch-data-pack` with local index | covered by published-packs/build-PACK-VERSION, install-PACK, older-index, broken-archive, unreachable; verified four packs' bytes |
+| `scripts/check_pack_versions.py` | published-packs/next-version, lower-version, damaged-description, against an invented local tag history |
 | Released pricing files | covered as exact downloaded bytes by published-packs/install-model-catalog and install-decision-model-catalog; price calculation not covered |
 | `release-data-pack --push`, remote index and explicit remote version | not covered; publishing and internet downloads excluded |
 | Direct skill invocation, real agent accounts, actual user history, model services | not covered; only disposable homes and local fixtures are used |
