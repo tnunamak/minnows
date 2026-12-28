@@ -35,6 +35,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -136,6 +137,8 @@ class Session:
     # User text of a whole-document source that the unfiltered views leave out, for --from-user:
     # [(index of the turn that follows it, Turn)].
     held: list = field(default_factory=list)
+    # User messages with text that a tail load dropped from the front of ``turns``.
+    users_dropped: int = 0
 
     @property
     def started(self) -> Optional[str]:
@@ -165,6 +168,30 @@ class Session:
 
 SYS_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 MULTINEWLINE_RE = re.compile(r"\n{3,}")
+
+
+class _Turns(list):
+    """The turns of a session, or with ``keep`` only those of its last ``keep`` exchanges.
+
+    ``show -n`` prints a few exchanges of a log that may hold hundreds of megabytes, so the older
+    ones are let go while the log is read. An exchange starts at a user turn.
+    """
+
+    def __init__(self, keep: Optional[int] = None):
+        super().__init__()
+        self.keep, self.users, self.users_dropped = keep, 0, 0
+
+    def append(self, turn: "Turn") -> None:
+        super().append(turn)
+        if not self.keep or turn.role != "user":
+            return
+        self.users += 1
+        if self.users > self.keep:
+            first = next(i for i, t in enumerate(self) if t.role == "user")
+            second = next(i for i in range(first + 1, len(self)) if self[i].role == "user")
+            self.users_dropped += bool(self[first].text.strip())
+            self.users -= 1
+            del self[:second]
 
 
 def clean_text(text: Any) -> str:
@@ -481,8 +508,8 @@ def _queued_prompt(row: dict) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
-                               parse_errors: Optional[list] = None) -> tuple[Optional[str], list[Turn]]:
+def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool, parse_errors: Optional[list] = None,
+                               keep: Optional[int] = None, events_text: bool = True) -> tuple[Optional[str], _Turns]:
     """Shared row-walk for Claude Code's per-turn JSONL schema.
 
     `want_sidechain` selects which rows to keep: False for a main-thread session file
@@ -492,7 +519,8 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
     turn-building logic is identical — only the filter differs.
     """
     cwd = None
-    turns: list[Turn] = []
+    turns = _Turns(keep)
+    result_text, input_text = _event_formatters(keep, events_text)
     marks = sender_lib.ChannelTracker("claude-agent" if want_sidechain else "claude")
 
     for row in _read_jsonl(path, parse_errors=parse_errors):
@@ -535,7 +563,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                         events.append({
                             "kind": "tool_result",
                             "name": b.get("tool_use_id", ""),
-                            "text": _stringify_tool_result(b.get("content", "")),
+                            "text": result_text(b.get("content", "")),
                         })
                 if text_parts:
                     text = "\n\n".join(text_parts)
@@ -569,7 +597,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                                        "text": clean_text(b.get("thinking", ""))})
                     elif bt == "tool_use":
                         events.append({"kind": "tool_use", "name": b.get("name", ""),
-                                       "text": _stringify_tool_input(b.get("input", {}))})
+                                       "text": input_text(b.get("input", {}))})
             elif isinstance(content, str):
                 t = clean_text(content)
                 if t:
@@ -578,18 +606,20 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
             # but keep each text block separate so "final" mode can pick the true last one.
             _append_assistant(turns, ts, text_parts, events)
 
+    _format_events(turns)
     return cwd, turns
 
 
-def load_claude(path: Path) -> Optional[Session]:
+def load_claude(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Claude Code: ~/.claude/projects/<slug>/<sessionId>.jsonl"""
     session_id = _stem(path)
     parse_errors: list = []
-    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=False, parse_errors=parse_errors)
+    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=False, parse_errors=parse_errors,
+                                           keep=keep, events_text=events_text)
     if not turns:
         return None
     return Session("claude", session_id, str(path), cwd, path.stat().st_mtime, turns,
-                    parse_errors=parse_errors)
+                    parse_errors=parse_errors, users_dropped=turns.users_dropped)
 
 
 def _claude_agent_meta(path: Path) -> dict:
@@ -605,7 +635,7 @@ def _claude_agent_meta(path: Path) -> dict:
         return {}
 
 
-def load_claude_agent(path: Path) -> Optional[Session]:
+def load_claude_agent(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Claude Code subagent transcript: <slug>/<sessionId>/subagents/agent-<agentId>.jsonl
 
     A distinct physical source from its parent session, NOT merged into the main thread.
@@ -615,7 +645,8 @@ def load_claude_agent(path: Path) -> Optional[Session]:
     agent_id = _stem(path).removeprefix("agent-")
     parent_session_id = path.parent.parent.name  # <session-id>/subagents/agent-*.jsonl
     parse_errors: list = []
-    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=True, parse_errors=parse_errors)
+    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=True, parse_errors=parse_errors,
+                                           keep=keep, events_text=events_text)
     if not turns:
         return None
     meta = _claude_agent_meta(path)
@@ -624,17 +655,18 @@ def load_claude_agent(path: Path) -> Optional[Session]:
     label = f"{parent_session_id}/agent-{agent_id}"
     tag = f"[{agent_type}] {description}".strip()
     session = Session("claude-agent", label, str(path), cwd, path.stat().st_mtime, turns,
-                       parse_errors=parse_errors)
+                       parse_errors=parse_errors, users_dropped=turns.users_dropped)
     session.parent_session_id = parent_session_id
     session.agent_tag = tag
     return session
 
 
-def load_codex(path: Path) -> Optional[Session]:
+def load_codex(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Codex CLI: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl"""
     session_id = _stem(path).replace("rollout-", "")
     cwd = None
-    turns: list[Turn] = []
+    turns = _Turns(keep)
+    result_text, input_text = _event_formatters(keep, events_text)
     held: list = []
     seen_first_user = False
     parse_errors: list = []
@@ -671,7 +703,7 @@ def load_codex(path: Path) -> Optional[Session]:
             # role == "developer"/"system" → ignore
         elif ptype in ("function_call", "custom_tool_call"):
             ev = {"kind": "tool_use", "name": p.get("name", ""),
-                  "text": _stringify_tool_input(p.get("arguments", p.get("input", "")))}
+                  "text": input_text(p.get("arguments", p.get("input", "")))}
             if not turns or turns[-1].role != "assistant":
                 turns.append(Turn("assistant", "", ts))
             turns[-1].events.append(ev)
@@ -679,7 +711,7 @@ def load_codex(path: Path) -> Optional[Session]:
             if card := marks.take_codex_card(row):
                 held.append((len(turns), Turn("user", card, ts, channel=sender_lib.CH_AGENT_CARD)))
             ev = {"kind": "tool_result", "name": p.get("call_id", ""),
-                  "text": _stringify_tool_result(p.get("output", ""))}
+                  "text": result_text(p.get("output", ""))}
             if not turns or turns[-1].role != "assistant":
                 turns.append(Turn("assistant", "", ts))
             turns[-1].events.append(ev)
@@ -691,8 +723,9 @@ def load_codex(path: Path) -> Optional[Session]:
 
     if not turns:
         return None
+    _format_events(turns)
     return Session("codex", session_id, str(path), cwd, path.stat().st_mtime, turns,
-                    parse_errors=parse_errors, held=held)
+                    parse_errors=parse_errors, held=held, users_dropped=turns.users_dropped)
 
 
 def load_gemini(path: Path) -> Optional[Session]:
@@ -1111,6 +1144,27 @@ def _codex_text(content: Any) -> str:
                 parts.append(b)
         return "\n".join(p for p in parts if p)
     return ""
+
+
+def _event_formatters(keep: Optional[int], wanted: bool) -> tuple:
+    """(tool result, tool input) -> the text of the event.
+
+    A tail load formats no more than it prints: nothing when the mode shows no events, else only those
+    of the turns that are left after the read, by ``_format_events``. An event counts either way.
+    """
+    if keep is None:
+        return _stringify_tool_result, _stringify_tool_input
+    if not wanted:
+        return (lambda _content: ""), (lambda _content: "")
+    return (lambda content: partial(_stringify_tool_result, content),
+            lambda content: partial(_stringify_tool_input, content))
+
+
+def _format_events(turns: list) -> None:
+    for turn in turns:
+        for event in turn.events:
+            if callable(event["text"]):
+                event["text"] = event["text"]()
 
 
 def _stringify_tool_input(inp: Any, limit: int = 1500) -> str:
@@ -3396,10 +3450,28 @@ def _gemini_ids(candidates: list[tuple[str, Path]], target: str) -> list[tuple[t
     return found
 
 
-def _pick_session(args, require: bool = True) -> Optional[Session]:
+# The loaders that can read a long log for its last exchanges only.
+_TAIL_LOADERS = frozenset({"claude", "claude-agent", "codex"})
+
+
+def _tail_loader(n: Optional[int], mode: str):
+    """``load(harness, path)`` for ``show -n``; None where the whole session is wanted."""
+    if n is None or n < 1:
+        return None
+
+    def load(harness: str, path: Path) -> Optional[Session]:
+        loader = HARNESSES[harness]["loader"]
+        if harness not in _TAIL_LOADERS:
+            return loader(path)
+        return loader(path, keep=n, events_text=mode == "full")
+
+    return load
+
+
+def _pick_session(args, require: bool = True, tail=None) -> Optional[Session]:
     """Resolve a single session from --session id/path, or the most recent match."""
     target = args.session
-    load = _load_with_held if getattr(args, "from_user", False) else None
+    load = _load_with_held if getattr(args, "from_user", False) else tail
     if target:
         p = Path(target).expanduser()
         if p.exists() and p.is_file():
@@ -3464,7 +3536,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if not _candidate_may_match_project(h, p, proj):
             continue
         try:
-            pk = HARNESSES[h]["peek"](p) or (load and load(h, p))
+            pk = HARNESSES[h]["peek"](p) or (load and load is not tail and load(h, p))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{p}: {exc}")
             continue
@@ -3498,13 +3570,13 @@ def _report_partial_session(s: Session, recovered: Optional[int] = None) -> None
         return
     n = len(s.parse_errors)
     if recovered is None:
-        recovered = sum(1 for t in s.turns if t.role == "user" and t.text.strip())
+        recovered = s.users_dropped + sum(1 for t in s.turns if t.role == "user" and t.text.strip())
     print(f"convo: partial session {s.path}: {n} unparseable line(s) skipped, "
           f"{recovered} user message(s) recovered", file=sys.stderr)
 
 
 def cmd_show(args):
-    s = _pick_session(args)
+    s = _pick_session(args, tail=_tail_loader(args.n, args.mode))
     if s is None:
         sys.exit("convo: no readable messages in that session")
     if getattr(args, "from_user", False):
