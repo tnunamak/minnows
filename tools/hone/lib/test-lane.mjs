@@ -1241,6 +1241,9 @@ export async function laneSelfTest({ verbose = false } = {}) {
   return fail === 0 ? 0 : 1;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+// Compare real paths: a URL escapes spaces and accents, and a link names another folder.
+let isMain = false;
+try { isMain = !!process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch {}
+if (isMain) {
   process.exitCode = await laneSelfTest({ verbose: process.argv.includes('--verbose') });
 }
