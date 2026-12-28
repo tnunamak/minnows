@@ -30,4 +30,4 @@ jobs:
         run: python3 -m pytest tests -q -p no:cacheprovider
 
       - name: Hone planning and agenda regressions
-        run: node --test tools/hone/lib/plan-orders.test.mjs tools/hone/lib/test-agenda.mjs tools/hone/lib/commit-trailer.test.mjs tools/hone/providers/current-model.test.mjs
+        run: node --test tools/hone/lib/plan-orders.test.mjs tools/hone/lib/test-agenda.mjs tools/hone/lib/commit-trailer.test.mjs tools/hone/providers/current-model.test.mjs tools/hone/collectors/biome.test.mjs
