@@ -20,7 +20,7 @@ import { runBiome, parseBiomeReport } from './biome.mjs';
 /** per-file biome run, maxAllowedComplexity=1 so EVERY function reports its real score. */
 function biomeFnScores(ctx, absFile) {
   const {text, cwd} = runBiome(ctx, [absFile]);
-  return parseBiomeReport(text, cwd, ctx.repoRoot).map(({line,col,cc}) => ({line,col,cc}));
+  return parseBiomeReport(text, cwd).map(({line,col,cc}) => ({line,col,cc}));
 }
 
 /** map a biome (line,col) name-anchor to the identifier at that exact token. */
