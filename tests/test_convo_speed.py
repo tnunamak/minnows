@@ -169,3 +169,19 @@ def test_show_n_holds_only_the_exchanges_it_prints(tmp_path):
     formatted.clear()
     peak(keep=5, events_text=False)
     assert formatted == []
+
+
+@pytest.mark.parametrize("flags", [[], ["--json"]], ids=["text", "json"])
+def test_grep_formats_no_tool_output_and_prints_the_same(history, capsys, monkeypatch, flags):
+    convo = load("convo_speed_grep", CONVO)
+    argv = ["grep", "request|done|long", "--all-projects", "--include-subagents", "--harness", "all", "--no-color", *flags]
+    real = (convo._stringify_tool_result, convo._stringify_tool_input)
+    formatted = []
+    monkeypatch.setattr(convo, "_stringify_tool_result", lambda content: formatted.append(1) or real[0](content))
+    light = shown(convo, capsys, monkeypatch, argv)
+    assert formatted == []
+
+    every_event = convo._event_formatters
+    monkeypatch.setattr(convo, "_event_formatters", lambda keep, wanted: every_event(keep, True))
+    assert shown(convo, capsys, monkeypatch, argv) == light
+    assert formatted and "request 3" in light[1]

@@ -1149,13 +1149,13 @@ def _codex_text(content: Any) -> str:
 def _event_formatters(keep: Optional[int], wanted: bool) -> tuple:
     """(tool result, tool input) -> the text of the event.
 
-    A tail load formats no more than it prints: nothing when the mode shows no events, else only those
-    of the turns that are left after the read, by ``_format_events``. An event counts either way.
+    A load formats no more than is read of it: nothing for a reader that skips events, and for a tail
+    load only those of the turns left after the read, by ``_format_events``. An event counts either way.
     """
-    if keep is None:
-        return _stringify_tool_result, _stringify_tool_input
     if not wanted:
         return (lambda _content: ""), (lambda _content: "")
+    if keep is None:
+        return _stringify_tool_result, _stringify_tool_input
     return (lambda content: partial(_stringify_tool_result, content),
             lambda content: partial(_stringify_tool_input, content))
 
@@ -1862,7 +1862,9 @@ def load_sessions(candidates: list[tuple[str, Path]], project_filter: Optional[s
         if not _candidate_may_match_project(h, p, project_filter):
             continue
         try:
-            s = HARNESSES[h]["loader"](p)
+            # grep, the only caller, searches what was said: not the tool calls and results.
+            options = {"events_text": False} if h in _TRIMMING_LOADERS else {}
+            s = HARNESSES[h]["loader"](p, **options)
         except Exception as exc:  # noqa: BLE001 — report partial results honestly
             if errors is not None:
                 errors.append(f"{p}: {exc}")
@@ -3450,8 +3452,8 @@ def _gemini_ids(candidates: list[tuple[str, Path]], target: str) -> list[tuple[t
     return found
 
 
-# The loaders that can read a long log for its last exchanges only.
-_TAIL_LOADERS = frozenset({"claude", "claude-agent", "codex"})
+# The loaders that take ``keep`` and ``events_text``, for a reader that needs less than the whole session.
+_TRIMMING_LOADERS = frozenset({"claude", "claude-agent", "codex"})
 
 
 def _tail_loader(n: Optional[int], mode: str):
@@ -3461,7 +3463,7 @@ def _tail_loader(n: Optional[int], mode: str):
 
     def load(harness: str, path: Path) -> Optional[Session]:
         loader = HARNESSES[harness]["loader"]
-        if harness not in _TAIL_LOADERS:
+        if harness not in _TRIMMING_LOADERS:
             return loader(path)
         return loader(path, keep=n, events_text=mode == "full")
 
