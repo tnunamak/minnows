@@ -61,3 +61,9 @@ def test_a_repeated_opening_is_reported_where_it_starts(tmp_path):
     ])
     _, found = check(tmp_path, repeated)
     assert ("cadence-repeated-start", 3) in found
+
+
+def test_front_matter_with_windows_line_ends_is_not_read_as_prose(tmp_path):
+    front = "---\r\ntitle: " + WEAK + "\r\n---\r\n"
+    assert check(tmp_path, front + "Short.\r\n") == (0, [])
+    assert ("game-changer", 4) in check(tmp_path, front + WEAK + "\r\n")[1]

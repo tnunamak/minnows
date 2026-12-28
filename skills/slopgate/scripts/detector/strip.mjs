@@ -96,7 +96,7 @@ export function stripNonProse(text) {
   out = out.replace(/(?:[\w.-]+\/)+[\w.-]+(?:\.\w+)?/g, (m) => blank(m));
 
   // YAML frontmatter block.
-  out = out.replace(/^---\n[\s\S]*?\n---\n/, (m) => blank(m));
+  out = out.replace(/^---\r?\n[\s\S]*?\n---\r?\n/, (m) => blank(m));
 
   return out;
 }
