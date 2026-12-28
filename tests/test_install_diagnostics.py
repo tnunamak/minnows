@@ -21,6 +21,23 @@ class InstallerDiagnosticTests(unittest.TestCase):
         command = output.split("(export ", 1)[1].rstrip().removesuffix(")")
         self.assertEqual(shlex.split(command), ["DATA_PACKS_HOME=" + data])
 
+    def test_download_failure_diagnostic_does_not_suggest_release(self):
+        source = (ROOT / "scripts/fetch-data-pack.sh").read_text()
+        block = re.search(r'(?m)^if ! curl .*pack\.tar\.gz"; then\n((?:  echo .*\n)+)  exit 1$',
+                          source)
+        self.assertIsNotNone(block)
+        # Exercise only the static echo lines with invented values. No curl,
+        # tar, release, or filesystem command can run from this slice.
+        result = subprocess.run(["/bin/bash", "-c", block[1]],
+                                env={"PACK": "invented-pack", "TAG": "data-invented-pack-v1",
+                                     "TARBALL": "https://example.invalid/invented.tar.gz"},
+                                text=True, capture_output=True, check=True)
+        self.assertIn("Download failed", result.stderr)
+        self.assertIn("data-invented-pack-v1", result.stderr)
+        self.assertIn("connection", result.stderr)
+        self.assertIn("destination has not been changed", result.stderr)
+        self.assertNotIn("release-data-pack.sh", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
