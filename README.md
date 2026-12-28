@@ -10,6 +10,15 @@ Small tools and versioned data for working with coding agents. The main product 
 
 *Generated from the pack. Data from [Artificial Analysis](https://artificialanalysis.ai/); every number links to a source in [`SOURCES.json`](data/model-catalog/SOURCES.json). More views, including where extra effort stops paying, are in the [model-catalog README](data/model-catalog/README.md).*
 
+## Getting started
+
+The tools and setup commands need `git`, `bash`, `python3`, `curl`, and `jq`. Install them with your operating system's package manager, then clone the repository:
+
+```bash
+git clone https://github.com/tnunamak/minnows.git
+cd minnows
+```
+
 ## Data packs
 
 Versioned, schema-validated JSON. No CLI needed. Each pack declares its own version; [`data/index.json`](data/index.json) lists the latest tag and download URL of every pack.
@@ -25,6 +34,8 @@ Versioned, schema-validated JSON. No CLI needed. Each pack declares its own vers
 ./scripts/fetch-data-pack.sh model-catalog            # latest
 ./scripts/fetch-data-pack.sh model-catalog v0.5.12    # pin a version
 ```
+
+This puts the pack into a folder with its name where you are. The packs that `./install.sh` sets up are links into this repository; update those with `git pull`.
 
 Or open a [GitHub Release](https://github.com/tnunamak/minnows/releases?q=data-) and download the tarball.
 
@@ -47,12 +58,21 @@ Each tool is a CLI that a person or an agent can run. Some also ship a `SKILL.md
 ./install.sh    # skills, bins on PATH, data packs → ~/.local/share/minnows-data
 ```
 
-It is idempotent, and `~/.local/bin` must be on your `PATH`. Then:
+It is idempotent, and `~/.local/bin` must be on your `PATH`. If it is missing, add this line to your shell's start file:
 
 ```bash
-export DATA_PACKS_HOME="${DATA_PACKS_HOME:-$HOME/.local/share/minnows-data}"
-cat "$DATA_PACKS_HOME/model-catalog/pack.json"
+export PATH="$HOME/.local/bin:$PATH"
 ```
+
+Then:
+
+```bash
+export DATA_PACKS_HOME="${DATA_PACKS_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/minnows-data}"
+model-policy-ops check    # prints PASS and the pack's version
+convo sync                # once, before the first `convo find`
+```
+
+The installer always sets up every tool and pack, and the skills for Claude Code, Codex and Gemini. To remove one tool, delete its link, for example `rm ~/.local/bin/convo`, and its skill links, `rm ~/.claude/skills/convo ~/.codex/skills/convo ~/.gemini/skills/convo`. The next `./install.sh` puts them back.
 
 ## Contributing
 
