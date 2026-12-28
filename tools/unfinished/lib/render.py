@@ -183,16 +183,21 @@ def main():
         return (-int(bool(i.get("checked")) and not i.get("unclear")), -(i.get("priority") or 0),
                 -int(bool(i.get("needs_owner"))), -(i.get("score") or 0))
 
-    live = [i for i in items if i.get("verdict") == "open" and not i.get("owner_decision")]
-    snoozed = [i for i in items if (i.get("owner_decision") or {}).get("decision") == "snooze"
-               and (i["owner_decision"].get("until") or "") > NOW.isoformat()]
-    live += [i for i in items if (i.get("owner_decision") or {}).get("decision") == "snooze"
-             and (i["owner_decision"].get("until") or "") <= NOW.isoformat() and i.get("verdict") == "open"]
+    def effective_decision(i):
+        # A snooze that has ended stays in the machine ledger, but no longer hides its item.
+        d = i.get("owner_decision")
+        if d and d.get("decision") == "snooze" and (d.get("until") or "") <= NOW.isoformat():
+            return None
+        return d
+
+    visible = [i for i in items if not effective_decision(i)]
+    live = [i for i in visible if i.get("verdict") == "open"]
+    snoozed = [i for i in items if (effective_decision(i) or {}).get("decision") == "snooze"]
     live.sort(key=rank)
-    likely = sorted([i for i in items if i.get("verdict") == "likely-done" and not i.get("owner_decision")], key=rank)
-    stale = sorted([i for i in items if i.get("verdict") in ("stale", "superseded") and not i.get("owner_decision")], key=rank)
+    likely = sorted([i for i in visible if i.get("verdict") == "likely-done"], key=rank)
+    stale = sorted([i for i in visible if i.get("verdict") in ("stale", "superseded")], key=rank)
     closed = [i for i in items if (i.get("owner_decision") or {}).get("decision") in ("done", "drop")]
-    found_done = sorted([i for i in items if i.get("checked") and i.get("verdict") == "done"], key=rank)
+    found_done = sorted([i for i in visible if i.get("checked") and i.get("verdict") == "done"], key=rank)
 
     # evidence pages
     for i in items + unadjudicated + [x for b in bundles.values() for x in b]:
@@ -283,7 +288,7 @@ def main():
         if len(byp[p]) > 6:
             w(f"- … and {len(byp[p]) - 6} more lower-ranked items: `unfinished list {p}`")
         w("")
-    inflight = sorted([i for i in items if i.get("verdict") == "in-flight" and not i.get("owner_decision")], key=rank)
+    inflight = sorted([i for i in visible if i.get("verdict") == "in-flight"], key=rank)
     w(f"## In flight: agent work from the last 36 hours ({len(inflight)})\n")
     w("Probably still being worked on. Shown so nothing is lost; check again tomorrow.\n")
     w("<details><summary>Show</summary>\n")

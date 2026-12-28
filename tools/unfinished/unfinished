@@ -126,8 +126,11 @@ def _decide(uf, iid, decision, extra):
 
 def cmd_list(args):
     uf = _cfg()
+    now = dt.datetime.now().astimezone().isoformat()
     for i in _items(uf):
-        if i.get("verdict") == "open" and not i.get("owner_decision") and (not args or i["project"] == args[0]):
+        d = i.get("owner_decision")
+        hidden = d and not (d.get("decision") == "snooze" and (d.get("until") or "") <= now)
+        if i.get("verdict") == "open" and not hidden and (not args or i["project"] == args[0]):
             print(f"P{i.get('priority')} {i['id']:<20} {i['project']:<18} {i.get('next_action')}")
     return 0
 

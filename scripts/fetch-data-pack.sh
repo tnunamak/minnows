@@ -69,8 +69,8 @@ trap 'rm -rf "$TMP"' EXIT
 
 echo "Fetching $TARBALL" >&2
 if ! curl -fsSL -L "$TARBALL" -o "$TMP/pack.tar.gz"; then
-  echo "Download failed. If this tag was not released yet, create it with:" >&2
-  echo "  ./scripts/release-data-pack.sh $PACK ${TAG#data-${PACK}-v}" >&2
+  echo "Download failed for pack '$PACK' ($TAG): $TARBALL" >&2
+  echo "Check the connection and whether that release tag exists, then retry. The destination has not been changed." >&2
   exit 1
 fi
 

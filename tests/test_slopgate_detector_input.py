@@ -1,0 +1,69 @@
+"""The free slopgate check, run the way a user runs it: a command over a draft."""
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+DETECTOR = Path(__file__).resolve().parents[1] / "tools" / "slopgate" / "detector"
+WEAK = "In the world of widgets, we have a game changer."
+
+
+def check(tmp_path, draft, detector=DETECTOR):
+    result = subprocess.run(
+        ["node", str(detector / "cli.mjs"), "check", "--stdin", "--json"],
+        input=draft.encode(), capture_output=True, timeout=60,
+        env={"PATH": __import__("os").environ["PATH"], "HOME": str(tmp_path),
+             "SLOPGATE_PATTERNS_PATH": str(tmp_path / "no-patterns.js")},
+    )
+    findings = json.loads(result.stdout)["findings"] if result.stdout.strip() else []
+    return result.returncode, [(f["rule"], f["line"]) for f in findings]
+
+
+def test_a_folder_with_spaces_accents_or_a_link_still_checks_the_draft(tmp_path):
+    copy = tmp_path / "my tools é" / "detector"
+    shutil.copytree(DETECTOR, copy)
+    link = tmp_path / "linked"
+    link.symlink_to(copy)
+    for folder in (copy, link):
+        code, found = check(tmp_path, WEAK, folder)
+        assert code == 1
+        assert ("game-changer", 1) in found
+
+
+def test_a_comparison_does_not_hide_the_text_after_it(tmp_path):
+    _, found = check(tmp_path, "Latency stays < 5 ms.\n" + WEAK + "\nThe queue -> empty.")
+    assert ("game-changer", 2) in found
+
+
+def test_html_tags_and_placeholders_are_still_left_out(tmp_path):
+    markup = ('<a href="x" title="a game changer">ok</a> <br/> <session_id>\n'
+              '<img\n  alt="a game changer">\n')
+    assert check(tmp_path, markup) == (0, [])
+
+
+def test_a_sentence_wrapped_over_two_lines_is_reported_on_its_first_line(tmp_path):
+    bland = ("# Heading\n\nThe work improved the process for many people and\n"
+             "produced stronger results for everyone.\n\n"
+             "At 3 pm the worker wrote 12 bytes.\n")
+    _, found = check(tmp_path, bland)
+    assert ("bland-clean-sentence", 3) in found
+
+
+def test_a_repeated_opening_is_reported_where_it_starts(tmp_path):
+    repeated = "# Title\n\n" + "\n".join([
+        "This tool writes the value to disk.",
+        "This tool reads the value at startup.",
+        "This tool counts the records each morning.",
+        "At 3 pm the worker wrote 12 bytes.",
+        "The next file had no records at all.",
+        "A fresh run took about 10 milliseconds.",
+    ])
+    _, found = check(tmp_path, repeated)
+    assert ("cadence-repeated-start", 3) in found
+
+
+def test_front_matter_with_windows_line_ends_is_not_read_as_prose(tmp_path):
+    front = "---\r\ntitle: " + WEAK + "\r\n---\r\n"
+    assert check(tmp_path, front + "Short.\r\n") == (0, [])
+    assert ("game-changer", 4) in check(tmp_path, front + WEAK + "\r\n")[1]

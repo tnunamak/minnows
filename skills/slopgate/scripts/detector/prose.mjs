@@ -19,10 +19,13 @@ const BLANKED_SPAN = /\s{3,}/;
 // of the sentence — strip it before checking if content remains.
 const TRAILING_CITATION_MARKER = /(?:\s*\[[\w-]+\])+\s*$/;
 
-export function extractProseLines(text) {
+function extractProseParts(text) {
   const lines = text.split('\n');
   const prose = [];
+  let offset = 0;
   for (const line of lines) {
+    const lineOffset = offset;
+    offset += line.length + 1;
     let trimmed = line.trim();
     if (!trimmed) continue;
     if (/^#{1,6}\s/.test(trimmed)) continue; // heading
@@ -35,9 +38,13 @@ export function extractProseLines(text) {
     if (!trimmed) continue; // was ONLY a citation marker — not a sentence
     if (/^\[[\w-]+\]/.test(trimmed)) continue; // reference-link-shaped line remnant
     if (!/[.!?]$/.test(trimmed) && trimmed.length < 40) continue; // short non-sentence fragment
-    prose.push(trimmed);
+    prose.push({ text: trimmed, index: lineOffset + line.indexOf(trimmed) });
   }
-  return prose.join(' ');
+  return prose;
+}
+
+export function extractProseLines(text) {
+  return extractProseParts(text).map((part) => part.text).join(' ');
 }
 
 export function wordCount(sentence) {
@@ -50,11 +57,28 @@ export function wordCount(sentence) {
 // manufacturing false statistics for any rule that measures sentence shape.
 export const MIN_WORDS_PER_SENTENCE = 5;
 
+// Each sentence with the place in `text` where it starts, so that a finding can name its line.
+export function splitSentencesWithOffsets(text) {
+  const parts = extractProseParts(text);
+  const prose = parts.map((part) => part.text).join(' ');
+  let from = 0, part = 0, partStart = 0;
+  const sentences = [];
+  for (const raw of prose.split(SENTENCE_BOUNDARY)) {
+    const at = prose.indexOf(raw, from);
+    from = at + raw.length;
+    const sentence = raw.trim();
+    // drop trailing fragments with no terminator, and short labels
+    if (!/[.!?]$/.test(sentence) || wordCount(sentence) < MIN_WORDS_PER_SENTENCE) continue;
+    const start = at + raw.indexOf(sentence);
+    while (part + 1 < parts.length && start >= partStart + parts[part].text.length + 1) {
+      partStart += parts[part].text.length + 1;
+      part++;
+    }
+    sentences.push({ sentence, index: parts[part].index + start - partStart });
+  }
+  return sentences;
+}
+
 export function splitSentences(text) {
-  const prose = extractProseLines(text);
-  return prose
-    .split(SENTENCE_BOUNDARY)
-    .map((s) => s.trim())
-    .filter((s) => /[.!?]$/.test(s)) // drop trailing fragments with no terminator
-    .filter((s) => wordCount(s) >= MIN_WORDS_PER_SENTENCE);
+  return splitSentencesWithOffsets(text).map((row) => row.sentence);
 }
