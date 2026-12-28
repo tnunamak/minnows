@@ -15,8 +15,8 @@ The `uncompact` CLI is on PATH (installed via minnows). Run it directly — no p
 ## How it works
 
 Sessions live at `~/.claude/projects/<project-slug>/<session-uuid>.jsonl`. A compaction
-boundary is a `user` message containing "continued from a previous conversation...". A file
-can have several. The tool: finds boundaries → truncates before the chosen one (stripping
+boundary is the `user` row flagged `isCompactSummary` (the summary that replaced the
+conversation). A file can have several. The tool: finds boundaries → truncates before the chosen one (stripping
 trailing noise that would re-trigger compaction) → rewrites every embedded `sessionId` to a
 fresh UUID → saves the new file in the same project dir so `--resume` works.
 

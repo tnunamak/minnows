@@ -166,9 +166,14 @@ def main():
         sys.exit(1)
 
     lines = read_session_lines(src_path)
-    boundaries = cs.parse_boundaries(lines)
+    boundaries, unmatched = cs.parse_boundaries(lines)
 
+    if unmatched:
+        print(f"uncompact: {unmatched} compaction record(s) in this session have no summary that this tool "
+              "recognizes, so they are not listed. Claude Code may have changed its log format.", file=sys.stderr)
     if not boundaries:
+        if unmatched:
+            sys.exit(1)
         print("No compaction boundaries found in this session.")
         print("The session has never been compacted — nothing to undo.")
         sys.exit(0)

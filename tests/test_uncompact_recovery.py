@@ -97,7 +97,8 @@ def compacted_lines(session_id=SID):
     return [
         {"sessionId": session_id, "type": "user", "message": {"content": "before the compaction"}},
         {"sessionId": session_id, "type": "assistant", "message": {"content": "last real reply"}},
-        {"sessionId": session_id, "type": "user", "message": {"content": f"{marker} summary"}},
+        {"sessionId": session_id, "type": "user", "isCompactSummary": True,
+         "message": {"content": f"{marker} summary"}},
     ]
 
 
@@ -188,6 +189,7 @@ def test_three_compactions_recover_counting_back_from_newest(
                 {
                     "sessionId": SID,
                     "type": "user",
+                    "isCompactSummary": True,
                     "message": {"content": f"{uncompact.cs.COMPACTION_MARKER} summary"},
                 },
             ]
@@ -198,3 +200,63 @@ def test_three_compactions_recover_counting_back_from_newest(
     recovered = out.split("Recovered session created: ")[1].split()[0]
     lines = [json.loads(line) for line in (project / f"{recovered}.jsonl").read_text().splitlines()]
     assert lines[-1]["message"]["content"] == f"answer {expected}"
+
+
+# --- what counts as a compaction ----------------------------------------------------------------
+
+def said(role, content, **extra):
+    return {"sessionId": SID, "type": role, "message": {"content": content}, **extra}
+
+
+RECORD = {"sessionId": SID, "type": "system", "subtype": "compact_boundary"}
+
+
+def recover(tmp_path, monkeypatch, capsys, rows):
+    """(stdout, stderr, contents of the recovered session or None) for `uncompact SID`."""
+    uncompact = load_cli(SCRIPT, "uncompact_detection")
+    project = tmp_path / "projects" / "-fixture"
+    project.mkdir(parents=True)
+    write_log(project / f"{SID}.jsonl", rows)
+    try:
+        run_main(uncompact, monkeypatch, [tmp_path / "projects"], SID)
+    except SystemExit:
+        pass
+    out, err = capsys.readouterr()
+    new = [p for p in project.iterdir() if p.stem != SID]
+    return out, err, [json.loads(line)["message"]["content"] for line in new[0].read_text().splitlines()] if new else None
+
+
+@pytest.mark.parametrize("summary", [
+    [{"type": "text", "text": "This session is being continued from a previous conversation. Summary:"}],
+    "Summary of the work so far, in other words.",
+], ids=["list-of-blocks", "other-wording"])
+def test_a_flagged_summary_is_a_compaction_whatever_its_text_looks_like(tmp_path, monkeypatch, capsys, summary):
+    rows = [said("user", "request"), said("assistant", "answer"), RECORD,
+            said("user", summary, isCompactSummary=True), said("user", "after"), said("assistant", "later")]
+
+    out, err, recovered = recover(tmp_path, monkeypatch, capsys, rows)
+
+    assert recovered == ["request", "answer"], out + err
+    assert err == ""
+
+
+def test_a_quoted_summary_phrase_is_not_a_compaction(tmp_path, monkeypatch, capsys):
+    rows = [said("user", "request"), said("assistant", "answer"),
+            said("user", "why does it say it was continued from a previous conversation?"),
+            said("assistant", "because of a compaction")]
+
+    out, err, recovered = recover(tmp_path, monkeypatch, capsys, rows)
+
+    assert recovered is None, recovered
+    assert "never been compacted" in out
+
+
+def test_a_compaction_record_without_a_known_summary_is_reported(tmp_path, monkeypatch, capsys):
+    rows = [said("user", "request"), said("assistant", "answer"), RECORD,
+            said("user", "a summary that carries no flag"), said("assistant", "later")]
+
+    out, err, recovered = recover(tmp_path, monkeypatch, capsys, rows)
+
+    assert recovered is None
+    assert "1 compaction record" in err, out + err
+    assert "never been compacted" not in out

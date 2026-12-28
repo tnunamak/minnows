@@ -23,7 +23,7 @@ from typing import Optional
 
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 
-# The marker Claude Code injects as a `user` message at a compaction boundary.
+# The wording of the summary that Claude Code injects as a `user` message after a compaction.
 COMPACTION_MARKER = "continued from a previous conversation"
 
 
@@ -154,32 +154,40 @@ def cwd_from_lines(lines: list[str]) -> Optional[str]:
 # Compaction boundaries
 # --------------------------------------------------------------------------------------
 
-def parse_boundaries(lines: list[str]) -> list[dict]:
+def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
     """Find all compaction boundaries in a session's JSONL lines.
 
-    A boundary is a `user` line whose `message.content` is a string containing the
-    COMPACTION_MARKER (Claude Code's "continued from a previous conversation..." summary).
+    A boundary is the `user` row that Claude Code flags `isCompactSummary`. The wording
+    and the shape of its content do not matter, and the same words without the flag (a
+    quote, a paste) are no boundary. Claude Code also files a `compact_boundary` system
+    record before each summary; a record that no flagged summary follows is counted, so
+    that a changed format is not mistaken for a session that never compacted.
     A single file may contain several (the session compacted multiple times).
 
-    Returns a list of dicts, in file order:
+    Returns (boundaries, unmatched record count). The boundaries are dicts, in file order:
         {
-          "boundary_line":  index of the marker line,
+          "boundary_line":  index of the summary line,
           "last_real_line": index of the last real user/assistant message BEFORE it
                             (or None if none found),
           "snippet":        short preview of the last assistant text before the boundary,
         }
     """
     boundaries: list[dict] = []
+    unmatched, open_record = 0, False
     for i, line in enumerate(lines):
         try:
             d = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
-        if d.get("type") != "user":
+        if d.get("isSidechain"):
             continue
-        content = d.get("message", {}).get("content", "")
-        if not isinstance(content, str) or COMPACTION_MARKER not in content:
+        if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+            unmatched += open_record
+            open_record = True
             continue
+        if d.get("type") != "user" or not d.get("isCompactSummary"):
+            continue
+        open_record = False
 
         # Last real user/assistant message before the boundary.
         last_real = None
@@ -216,4 +224,4 @@ def parse_boundaries(lines: list[str]) -> list[dict]:
             "last_real_line": last_real,
             "snippet": snippet or "(no text snippet available)",
         })
-    return boundaries
+    return boundaries, unmatched + open_record
