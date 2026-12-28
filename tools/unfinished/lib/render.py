@@ -13,6 +13,7 @@ from pathlib import Path
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
 from snooze import snooze_active
 from decisions import append_decisions
+from carry import carried_decisions
 
 OUT = str(DATA)
 EV = str(EVIDENCE)
@@ -145,6 +146,10 @@ def main():
     ticked = take_in_previous()
     dec = load_decisions()
     db = sqlite3.connect(str(WORK_DB), timeout=600)
+    carried = carried_decisions(db, dec, os.path.join(OUT, "ledger.jsonl"))
+    append_decisions(DEC, carried)  # written before the table says the old id has a successor
+    db.commit()
+    dec.update({e["id"]: e for e in carried})
     t3_by_session = {}  # with T3 switched off in config.json, no step makes the table
     if db.execute("select 1 from sqlite_master where name='t3threads'").fetchone():
         t3_by_session = dict(db.execute("select session_key, url from t3threads where session_key is not null"))
