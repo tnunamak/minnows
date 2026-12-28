@@ -86,3 +86,27 @@ process.stdout.write(${JSON.stringify(JSON.stringify(diagnostic(source)))});
   assert.deepEqual(args.slice(0, 6), ['exec', '--yes', '--ignore-scripts', '--', '@biomejs/biome@2.6.9', 'lint']);
   assert.equal(args.at(-1), join(repoRoot, 'src'));
 });
+
+test('malformed and unsuccessful reports are not an empty inventory', (t) => {
+  const { repoRoot, env } = fixture(t); env('HONE_TRUST_REPO_BIOME', '1');
+  const profile = {commands:{biome:'fixture-biome'}};
+  for (const raw of ['not json', '{}', '{"diagnostics":{}}', '{"diagnostics":[null]}',
+    '{"summary":{"errors":1},"diagnostics":[]}', '{"diagnostics":[{"severity":"error","message":"parse error"}]}',
+    '{"diagnostics":[{"message":"complexity of 9"}]}']) {
+    assert.throws(() => biomeFlaggedUniverse({repoRoot,profile,sh:()=>raw},['src']), /biome/i);
+  }
+  assert.deepEqual(biomeFlaggedUniverse({repoRoot,profile,sh:()=>'{"diagnostics":[]}'},['src']),[]);
+});
+
+test('scalar columns in current reports and legacy UTF-8 spans reach the same JS token', (t) => {
+  const { repoRoot, source, env } = fixture(t); env('HONE_TRUST_REPO_BIOME', '1');
+  const profile = {commands:{biome:'fixture-biome'}};
+  const src = 'const emoji = "🐟"; function work(x) {}\n'; writeFileSync(source,src);
+  const prefix = src.slice(0,src.indexOf('work'));
+  for (const location of [{path:source,start:{line:1,column:[...prefix].length+1}},
+    {path:source,span:[Buffer.byteLength(prefix),Buffer.byteLength(prefix)+4]}]) {
+    const report = {diagnostics:[{severity:'warning',message:'complexity of 3',location}]};
+    assert.deepEqual(biomeFlaggedUniverse({repoRoot,profile,sh:()=>JSON.stringify(report)},['src']),
+      [{absFile:source,line:1,col:prefix.length+1,cc:3}]);
+  }
+});

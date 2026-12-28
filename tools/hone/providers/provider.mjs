@@ -15,14 +15,20 @@
 // never produce PASS. The terminal fallback verdict is REVISE.
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 export const VERDICTS = Object.freeze(["PASS", "REVISE", "REJECT"]);
 export const DEFAULT_TIMEOUT_MS = Number(process.env.HONE_JUDGE_TIMEOUT_MS ?? 5 * 60 * 1000);
 export const CLAUDE_NO_MCP_ARGS = Object.freeze(["--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}']);
 export const noMcpEnv = () => ({ ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "false" });
-export function requireGpt56(model) {
-  if (!/^gpt-5\.6(?:-|$)/.test(model)) {
-    throw new Error(`refusing non-GPT-5.6 Codex model '${model}'`);
+// A model is known when models.json lists it, so a new one needs an entry
+// there and no change here. Being known does not make it eligible for
+// automatic routing; that still needs a calibration.
+export function requireKnownCodexModel(model) {
+  const { models } = JSON.parse(readFileSync(new URL("../models.json", import.meta.url), "utf8"));
+  const known = Object.values(models).filter((m) => m.provider === "codex" && m.status === "active").map((m) => m.id);
+  if (!known.includes(model) && !/^gpt-5\.6(?:-|$)/.test(model)) {
+    throw new Error(`Hone does not know the Codex model '${model}'. Known: ${known.join(", ")}. Add it to tools/hone/models.json to use it.`);
   }
   return model;
 }

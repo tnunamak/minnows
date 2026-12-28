@@ -4,9 +4,9 @@
 // lint; hone runs it ONCE per inventory and shares the flagged universe. maxAllowedComplexity=1
 // so EVERY function is reported with its real score; consumers filter cc > profile cog_threshold.
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, existsSync, readdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, readdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { HONE_ROOT } from '../lib/profile.mjs';
 import { walkSourceFiles } from '../lib/util.mjs';
@@ -71,31 +71,49 @@ export function resolveOwnedDirs(ctx) {
   return dirs.sort();
 }
 
-/**
- * Run biome's noExcessiveCognitiveComplexity over the owned dirs, JSON reporter, and return
- * raw diagnostics as [{ absFile, line, col, cc }] (unfiltered — every function's real score).
- */
-export function biomeFlaggedUniverse(ctx, ownedDirs) {
-  if (!ownedDirs.length) return [];
-  const { text: raw, cwd } = runBiome(ctx, ownedDirs.map((dir) => join(ctx.repoRoot, dir)));
-  let diags = [];
-  try { diags = JSON.parse(raw).diagnostics || []; }
-  catch {
-    throw new Error(
-      `biome produced unparseable output while analyzing ${ctx.repoRoot}. ` +
-      `First 200 chars: ${raw.slice(0, 200)}`,
-    );
-  }
-  const out = [];
-  for (const d of diags) {
-    const m = (d.message || '').match(/complexity of (\d+)/);
-    if (!m) continue;
-    const p = d.location?.path?.file || d.location?.path;
-    const line = d.location?.start?.line, col = d.location?.start?.column;
-    if (!p || !line) continue;
-    // Resolve relative paths against the directory where Biome actually ran.
-    const absFile = resolve(cwd, String(p));
-    out.push({ absFile, line, col, cc: Number(m[1]) });
+/** Parse the measurement shared by inventory and per-file complexity recon. */
+export function parseBiomeReport(raw, cwd, repoRoot) {
+  let report;
+  try { report = JSON.parse(raw); }
+  catch { throw new Error('biome produced unparseable JSON'); }
+  if (!report || !Array.isArray(report.diagnostics)) throw new Error('biome report requires a diagnostics array');
+  if (report.summary?.errors > 0) throw new Error('biome analysis reported errors');
+  const sources = new Map(), root = realpathSync(repoRoot), out = [];
+  for (const d of report.diagnostics) {
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('biome report contains a malformed diagnostic');
+    if (d.severity === 'error' || d.severity === 'fatal') throw new Error('biome analysis reported an error diagnostic');
+    const message = typeof d.message === 'string' ? d.message : typeof d.description === 'string' ? d.description : '';
+    const m = message.match(/complexity of (\d+)/);
+    if (!m) {
+      if (d.category === 'lint/complexity/noExcessiveCognitiveComplexity') throw new Error('biome complexity diagnostic has no score');
+      continue;
+    }
+    const path = d.location?.path?.file || d.location?.path;
+    if (typeof path !== 'string' || !path) throw new Error('biome complexity diagnostic has no source path');
+    const absFile = resolve(cwd, path), real = realpathSync(absFile), rel = relative(root, real);
+    if (isAbsolute(rel) || rel === '..' || rel.startsWith('..' + sep)) throw new Error('biome diagnostic is outside the target repository');
+    if (!sources.has(real)) sources.set(real, readFileSync(real, 'utf8'));
+    const source = sources.get(real);
+    let line = d.location?.start?.line, col = d.location?.start?.column;
+    if (Number.isInteger(line) && line > 0 && Number.isInteger(col) && col >= 0) {
+      // Biome 2.6 reports Unicode scalar columns; JS and TypeScript index UTF-16.
+      const text = source.split('\n')[line - 1];
+      if (text === undefined || col > [...text].length + 1) throw new Error('biome diagnostic source position is out of range');
+      col = [...text].slice(0, Math.max(0, col - 1)).join('').length + 1;
+    } else if (Number.isInteger(d.location?.span?.[0])) {
+      const offset = d.location.span[0], bytes = Buffer.from(source);
+      if (offset < 0 || offset > bytes.length) throw new Error('biome diagnostic byte span is out of range');
+      const prefix = new TextDecoder('utf-8', {fatal:true}).decode(bytes.subarray(0, offset));
+      const lines = prefix.split('\n'); line = lines.length; col = lines.at(-1).length + 1;
+    } else throw new Error('biome complexity diagnostic has no source position');
+    out.push({absFile, line, col, cc: Number(m[1])});
   }
   return out;
+}
+
+/** Run Biome's single rule over owned dirs and return all measured functions. */
+export function biomeFlaggedUniverse(ctx, ownedDirs) {
+  if (!ownedDirs.length) return [];
+  const {text, cwd} = runBiome(ctx, ownedDirs.map(dir => join(ctx.repoRoot, dir)));
+  return parseBiomeReport(text, cwd, ctx.repoRoot);
 }

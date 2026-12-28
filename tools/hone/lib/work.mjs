@@ -60,7 +60,7 @@ import { loadRegistry, loadRouting, resolveRoutingClass, selectAgent } from './r
 import { HONE_ROOT } from './profile.mjs';
 import { ABS_PATH_RE, hostScrubber, portableErrorText, portableReceiptText } from './portable.mjs';
 export { ABS_PATH_RE, portableErrorText, portableReceiptText };
-import { CLAUDE_NO_MCP_ARGS, codexNoMcpArgs, noMcpEnv, requireGpt56, runCli } from '../providers/provider.mjs';
+import { CLAUDE_NO_MCP_ARGS, codexNoMcpArgs, noMcpEnv, requireKnownCodexModel, runCli } from '../providers/provider.mjs';
 import {
   DETERMINISTIC_PROOF_PROVIDER,
   DETERMINISTIC_PROOF_TIER,
@@ -186,7 +186,7 @@ async function claudeMaker(prompt, { cwd, timeoutMs = MAKER_TIMEOUT_MS, model: r
 }
 
 async function codexMaker(prompt, { cwd, timeoutMs = MAKER_TIMEOUT_MS, model: routedModel, effort: routedEffort } = {}) {
-  const model = requireGpt56(process.env.HONE_CODEX_MODEL || routedModel || 'gpt-5.6-sol');
+  const model = requireKnownCodexModel(process.env.HONE_CODEX_MODEL || routedModel || 'gpt-5.6-sol');
   const effort = process.env.HONE_CODEX_EFFORT || routedEffort || 'high';
   const dir = mkdtempSync(join(tmpdir(), 'hone-maker-'));
   const outFile = join(dir, 'last-message.txt');
@@ -1243,7 +1243,7 @@ export function landCommit(g, { packet, id, touchTop, receiptsDirRel, pipelineLa
   const rogue = staged.filter((p) => !touchTop.includes(p));
   if (rogue.length) throw new Error(`staged paths outside touchset at commit time: ${rogue.join(', ')} — refusing to commit`);
   const commitType = packet.action === 'preserve_refactor' || packet.action === 'idealize_rewrite' ? 'refactor' : 'chore';
-  const msg = `${commitType}(${packet.subsystem}): ${packet.plan.transform_class} [hone ${id}]\n\n${pipelineLabel} verdict=${verdictLabel}${confidence != null ? ` (confidence ${confidence})` : ''}, revisions=${revisionCount}.\nEvidence: ${packet.evidence_required.length} rung(s) green at baseline and post-change (receipts: ${receiptsDirRel}/).`;
+  const msg = `${commitType}(${packet.subsystem}): ${packet.plan.transform_class} [hone ${id}]\n\n${pipelineLabel} verdict=${verdictLabel}${confidence != null ? ` (confidence ${confidence})` : ''}, revisions=${revisionCount}.\nEvidence: ${packet.evidence_required.length} rung(s) green at baseline and post-change (receipts: ${receiptsDirRel}/).\n\nAssisted-by: AI`;
   g.git(['-c', `user.name=${AUTHOR_NAME}`, '-c', `user.email=${AUTHOR_EMAIL}`, 'commit', '-q',
     `--author=${AUTHOR_NAME} <${AUTHOR_EMAIL}>`, '-m', msg]);
   const commit = g.git(['rev-parse', 'HEAD']);
