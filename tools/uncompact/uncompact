@@ -116,7 +116,9 @@ def create_recovered_session(src_path: Path, project_dir: Path, cutoff: int, lin
         if isinstance(value, list):
             return [rewrite(item) for item in value]
         return value
-    fd = os.open(dst_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    # Written under a hidden name first: a killed run must not leave half a session that --find returns.
+    tmp_path = project_dir / f".{new_id}.tmp"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w") as out:
             for line in lines[:cutoff]:
@@ -124,8 +126,9 @@ def create_recovered_session(src_path: Path, project_dir: Path, cutoff: int, lin
                     out.write(json.dumps(rewrite(json.loads(line)), separators=(",", ":")) + "\n")
                 except json.JSONDecodeError as exc:
                     raise ValueError(f"source JSONL is corrupt inside recovery prefix: {exc.msg}") from exc
+        os.replace(tmp_path, dst_path)
     except BaseException:
-        dst_path.unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
     return new_id
 

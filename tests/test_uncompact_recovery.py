@@ -1,6 +1,8 @@
 import importlib.machinery
 import importlib.util
 import json
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -68,6 +70,35 @@ def test_keyboard_interrupt_does_not_publish_partial_session(tmp_path, monkeypat
 
     assert list(project_dir.glob("*.jsonl")) == []
     assert list(project_dir.glob(".*.tmp")) == []
+
+
+@pytest.mark.parametrize("script", [SCRIPT, VENDORED_SCRIPT], ids=["tool", "vendored-skill"])
+def test_a_killed_run_leaves_no_session_behind(tmp_path, script):
+    project_dir = tmp_path / "project"
+    project_dir.mkdir()
+    source = project_dir / ("a" * 36 + ".jsonl")
+    source.write_text("{}\n")
+    lines = [json.dumps({"type": "user", "message": {"content": "x" * 100_000}})] * 2
+    program = """
+import importlib.machinery, json, os, sys
+from pathlib import Path
+script, source, lines = sys.argv[1], Path(sys.argv[2]), json.loads(sys.stdin.read())
+uncompact = importlib.machinery.SourceFileLoader("uncompact_killed", script).load_module()
+real_dumps, calls = uncompact.json.dumps, []
+def die_on_the_second_row(*args, **kwargs):
+    calls.append(1)
+    if len(calls) == 2:
+        os._exit(9)
+    return real_dumps(*args, **kwargs)
+uncompact.json.dumps = die_on_the_second_row
+uncompact.create_recovered_session(source, source.parent, 2, lines)
+"""
+
+    run = subprocess.run([sys.executable, "-c", program, str(script), str(source)], input=json.dumps(lines),
+                         text=True, capture_output=True)
+
+    assert run.returncode == 9, run.stderr
+    assert list(project_dir.glob("*.jsonl")) == [source]  # nothing that --find or --resume would pick up
 
 
 def test_completed_recovery_publishes_rewritten_session(tmp_path):
