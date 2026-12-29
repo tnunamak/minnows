@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, mkdtem
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildContext, HONE_ROOT, repoRootArtifact } from './profile.mjs';
-import { buildInventoryContext } from './inventory.mjs';
+import { buildInventoryContext, writeInventoryArtifacts } from './inventory.mjs';
 import { collectTierMass } from '../collectors/tier-mass.mjs';
 import { collectCallbackSmells } from '../collectors/callback-smells.mjs';
 import { collectHotspots } from '../collectors/hotspots.mjs';
@@ -61,14 +61,7 @@ async function collectFreshMeasurements({ repoRoot, max, targetDirs }) {
   const hotspots = collectHotspots(inv);
   const testSignals = collectTestSignals(inv);
 
-  const outDir = join(ctx.repoRoot, 'quality', 'inventory');
-  mkdirSync(outDir, { recursive: true });
-  const write = (name, obj) => writeFileSync(join(outDir, name), JSON.stringify(obj, null, 2) + '\n');
-  write('tier-mass.json', tierMass);
-  write('callback-smells.json', callbackSmells);
-  write('hotspots.json', hotspots);
-  write('test-signals.json', testSignals);
-  write('meta.json', {
+  const meta = {
     repo_sha: ctx.git.sha,
     repo_root: repoRootArtifact(ctx.git), // committed artifact: git-root-relative, never the host path
     git_root: '.',
@@ -87,14 +80,10 @@ async function collectFreshMeasurements({ repoRoot, max, targetDirs }) {
       static_skips: testSignals.skips.total,
       zero_by_name_files: testSignals.zero_by_name.files.length,
     },
-  });
-  return {
-    meta: JSON.parse(readFileSync(join(outDir, 'meta.json'), 'utf8')),
-    tierMass,
-    callbackSmells,
-    hotspots,
-    testSignals,
   };
+  const measurements = { meta, tierMass, callbackSmells, hotspots, testSignals };
+  writeInventoryArtifacts(ctx.repoRoot, measurements);
+  return measurements;
 }
 
 function planLimit(value) {
@@ -159,11 +148,11 @@ export async function executePlanOrders({ repoRoot, max = 10, classFilter = 'bot
   const discarded = [];
   const outDir = join(repoAbs, 'quality', 'packets');
   mkdirSync(outDir, { recursive: true });
-  const terminal = existingTerminalStatuses(outDir);
+  const conflicts = existingPacketConflicts(outDir);
   for (const order of clean.slice(0, max)) {
-    const prior = terminal.get(order.candidate_id);
-    if (prior) {
-      discarded.push({ candidate_id: order.candidate_id, reason: `terminal packet already exists (${prior})` });
+    const conflict = conflicts.get(order.candidate_id);
+    if (conflict) {
+      discarded.push({ candidate_id: order.candidate_id, reason: conflict });
       continue;
     }
     const yaml = stringifyYaml(order);
@@ -438,14 +427,18 @@ function repairPrompt({ priorPrompt, invalid, round }) {
   ].join('\n');
 }
 
-function existingTerminalStatuses(outDir) {
+function existingPacketConflicts(outDir) {
   const out = new Map();
   if (!existsSync(outDir)) return out;
   for (const f of readdirSync(outDir)) {
     if (!f.endsWith('.yaml')) continue;
     try {
       const p = parseYaml(readFileSync(join(outDir, f), 'utf8'));
-      if (p?.candidate_id && TERMINAL.has(p.status)) out.set(p.candidate_id, p.status);
+      if (typeof p?.candidate_id !== 'string' || !p.candidate_id) continue;
+      if (TERMINAL.has(p.status)) out.set(p.candidate_id, `terminal packet already exists (${p.status})`);
+      else if (f !== `${p.candidate_id}.yaml` && !out.has(p.candidate_id)) {
+        out.set(p.candidate_id, `packet ID already exists in ${f}`);
+      }
     } catch { /* ignore foreign yaml */ }
   }
   return out;
@@ -674,6 +667,25 @@ export async function planOrdersSelfTest() {
     }
   });
 
+  await scenario('an interrupted inventory has no metadata for mixed measurements', (check) => {
+    const root = mkRepo();
+    const out = join(root, 'quality', 'inventory');
+    const measurements = fixtureMeasurements(root);
+    writeInventoryArtifacts(root, measurements);
+    const second = join(out, 'callback-smells.json');
+    rmSync(second);
+    mkdirSync(second);
+    const next = { ...measurements, meta: { repo_sha: 'next' }, tierMass: { fixture: 'next' } };
+    let failed = false;
+    try { writeInventoryArtifacts(root, next); } catch { failed = true; }
+    check('failure follows at least one publication', failed &&
+      JSON.parse(readFileSync(join(out, 'tier-mass.json'), 'utf8')).fixture === 'next');
+    check('no stale metadata survives the partial write', !existsSync(join(out, 'meta.json')));
+    rmSync(second, { recursive: true });
+    writeInventoryArtifacts(root, next);
+    check('retry publishes new metadata', JSON.parse(readFileSync(join(out, 'meta.json'), 'utf8')).repo_sha === 'next');
+  });
+
   await scenario('conflicting nonterminal packet stays unchanged', async (check) => {
     const root = mkRepo();
     const packet = testPacket(root);
@@ -683,6 +695,32 @@ export async function planOrdersSelfTest() {
     const res = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([packet])]));
     check('existing packet retained and conflict reported',
       readFileSync(path, 'utf8') === prior && /conflict/.test(res.discarded[0]?.reason));
+  });
+
+  await scenario('a noncanonical active packet reserves its embedded ID', async (check) => {
+    const root = mkRepo();
+    const packet = testPacket(root);
+    const path = join(root, 'quality/packets/other-name.yaml');
+    const prior = stringifyYaml({ ...packet, status: 'in_progress' });
+    writeFileSync(path, prior);
+    const res = await executePlanOrders({ repoRoot: root }, freeformDepsFor([reply([packet])]));
+    check('existing packet retained', readFileSync(path, 'utf8') === prior);
+    check('no second packet written', res.written.length === 0 &&
+      !existsSync(join(root, 'quality/packets', `${packet.candidate_id}.yaml`)));
+    check('duplicate identifies original path', /other-name.yaml/.test(res.discarded[0]?.reason ?? ''));
+  });
+
+  await scenario('a trailing restore cannot hide the evidence exit code', async (check) => {
+    const root = mkRepo();
+    const packet = testPacket(root);
+    const withCommand = command => ({
+      ...packet,
+      evidence_required: [{ rung: 'fixture', command, expect: 'exit 0' }],
+    });
+    const masked = withCommand('node --test test/fixture.test.js; git checkout -- src/a.js');
+    const captured = withCommand('rc=0; node --test test/fixture.test.js || rc=$?; git checkout -- src/a.js; exit $rc');
+    check('masked exit rejected', validatePacket(masked, { repoDir: root }).some(e => /without rc capture/.test(e)));
+    check('preserved exit allowed', !validatePacket(captured, { repoDir: root }).some(e => /without rc capture/.test(e)));
   });
 
   await scenario('corrupt canonical packet stays unchanged', async (check) => {

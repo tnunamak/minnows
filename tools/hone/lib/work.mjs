@@ -3229,36 +3229,24 @@ async function selfTest({ verbose = false } = {}) {
   });
 
   // ---- restore-masks-rc lint (engine-iteration-5 fix 2, run-3/5 red-then-green class) ----
-  await scenario('validator lint: mutate→test→restore without rc capture WARNs; canonical rc shape silent', async (check) => {
+  await scenario('validator requires a test result to survive a trailing restore', async (check) => {
     const root = stRepo(ID);
-    const withCmd = (command) => stBasePacket(ID, { evidence_required: [{ rung: 'red-then-green', command, expect: 'seeded red observed by exit code' }] });
-    const masked = withCmd("cd /x && git diff --quiet -- server/auth.js && sed -i 's/a/b/' server/auth.js && node --test test/auth.test.js; git checkout -- server/auth.js");
-    const warns = [];
-    check('warn-only, never an error', validatePacket(masked, { repoDir: root, warn: (m) => warns.push(m) }).length === 0);
-    check('WARN names the masked exit code', warns.some((m) => /ALWAYS the checkout's/.test(m) && /NEVER fail by exit code/.test(m)), warns.join(' | '));
-    check('WARN carries the canonical rc-capture shape', warns.some((m) => m.includes('rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc')));
-    check('WARN suggests exit_code expect_check for seeded red', warns.some((m) => /expect_check \{type: exit_code, value: 1\}/.test(m)));
-    const canonical = withCmd("cd /x && git diff --quiet -- server/auth.js && sed -i 's/a/b/' server/auth.js; rc=0; node --test test/auth.test.js || rc=1; git checkout -- server/auth.js; exit $rc");
-    const w2 = [];
-    validatePacket(canonical, { repoDir: root, warn: (m) => w2.push(m) });
-    check('canonical rc-capture shape silent', w2.length === 0, w2.join(' | '));
-    const statusVar = withCmd("node --test t.js; st=$?; git checkout -- f; exit $st");
-    const w3 = [];
-    validatePacket(statusVar, { repoDir: root, warn: (m) => w3.push(m) });
-    check('$?-capture variant silent', w3.length === 0, w3.join(' | '));
-    const guardedMasked = withCmd("cd /x && if [ -f test/o.test.js ]; then git diff --quiet -- s.js && sed -i 's/a/b/' s.js && node --test test/o.test.js; git checkout -- s.js; else echo oracle-not-yet-authored; fi");
-    const w4 = [];
-    validatePacket(guardedMasked, { repoDir: root, warn: (m) => w4.push(m) });
-    check('guarded (if [ -f ]) masked shape still WARNs — the guard does not capture rc', w4.some((m) => /ALWAYS the checkout's/.test(m)), w4.join(' | '));
-    const w5 = [];
-    validatePacket(withCmd("sed -i 's/a/b/' f.js; git checkout -- f.js"), { repoDir: root, warn: (m) => w5.push(m) });
-    check('restore without a test invocation not linted', w5.length === 0);
-    const w6 = [];
-    validatePacket(withCmd('node --test t.js && echo done'), { repoDir: root, warn: (m) => w6.push(m) });
-    check('test without a restore not linted', w6.length === 0);
-    const w7 = [];
-    validatePacket(masked, { warn: (m) => w7.push(m) });
-    check('without ctx.repoDir the lint is off (best-effort by design)', w7.length === 0, w7.join(' | '));
+    const withCmd = command => stBasePacket(ID, {
+      evidence_required: [{ rung: 'red-then-green', command, expect: 'seeded red observed by exit code' }],
+    });
+    const errors = command => validatePacket(withCmd(command), { repoDir: root, warn: () => {} });
+    const reportsMaskedExit = command => errors(command).some(message => /without rc capture/.test(message));
+    check('bare restore rejected', reportsMaskedExit('node --test t.js; git checkout -- f'));
+    check('initializing rc alone does not capture the test result',
+      reportsMaskedExit('rc=0; node --test t.js; git checkout -- f; exit $rc'));
+    check('capture must precede restore',
+      reportsMaskedExit('node --test t.js; git checkout -- f; rc=$?; exit $rc'));
+    check('guarded restore still rejected',
+      reportsMaskedExit('if [ -f t.js ]; then node --test t.js; git checkout -- f; fi'));
+    check('canonical capture accepted', errors('rc=0; node --test t.js || rc=1; git checkout -- f; exit $rc').length === 0);
+    check('direct status capture accepted', errors('node --test t.js; st=$?; git checkout -- f; exit $st').length === 0);
+    check('restore without a test is allowed', errors("sed -i 's/a/b/' f.js; git checkout -- f.js").length === 0);
+    check('test without a restore is allowed', errors('node --test t.js && echo done').length === 0);
   });
 
   // ---- report ----

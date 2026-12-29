@@ -209,8 +209,8 @@ export async function laneSelfTest({ verbose = false } = {}) {
   });
 
   await scenario('emit refuse: another launch took the packet before the lock', async (check) => {
-    // The validator warns about this rung after the packet was read; that moment stands in for the other launch.
-    const root = fixtureRepo({ packetOverrides: { evidence_required: [{ rung: 'direct-test', command: 'node --test test.js; git checkout -- src/util.js', expect: 'exit 0' }] } });
+    // The portability warning arrives after the packet is read and stands in for the other launch.
+    const root = fixtureRepo({ packetOverrides: { evidence_required: [{ rung: 'direct-test', command: 'cd /home/fixture/scratch/repo && node test.js', expect: 'exit 0' }] } });
     let taken = null;
     const r = await emit(root, { log: () => {
       if (taken) return;

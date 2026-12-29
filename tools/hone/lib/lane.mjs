@@ -54,6 +54,28 @@ import {
   deterministicProofVerdictLine,
 } from './certified-equivalence.mjs';
 
+// Wording only: a failed cleanup is not proof that the tree was restored.
+export function cleanupCopy(kind, id, restored) {
+  if (!restored) {
+    return {
+      lesson: 'engine fault; cleanup not confirmed — manual cleanup required',
+      remaining: `packet ${id} blocked on engine error; cleanup not confirmed; manual cleanup required`,
+    };
+  }
+  if (kind === 'batch') {
+    return {
+      lesson: 'engine fault mid-batch-land; earlier members landed, this one reverted — fix, reset to pending',
+      remaining: `packet ${id} blocked mid-batch-land; changes reverted; reset to pending after fixing`,
+    };
+  }
+  return {
+    lesson: kind === 'certified'
+      ? 'engine fault at certified land time, not a packet fact — fix the engine, reset status to pending'
+      : 'engine fault at land time, not a packet fact — fix the engine, reset status to pending',
+    remaining: `packet ${id} blocked on engine error; changes (if any) reverted; reset to pending after fixing`,
+  };
+}
+
 const PROVIDERS = ['claude', 'codex'];
 const VERDICTS = ['PASS', 'REVISE', 'REJECT'];
 // post-gate attempt ceiling: post, post-r1, post-r2 — mirrors work.mjs's maximum path
@@ -693,14 +715,16 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
         headline: `landed ${commit.slice(0, 12)} on ${g.branch}`,
       });
     } catch (e) {
-      try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
+      let restored = true;
+      try { revertAll(g); } catch (e2) { restored = false; e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
+      const copy = cleanupCopy('certified', id, restored);
       return laneTerminal(base, {
         status: 'blocked',
         blockedOn: `internal-error: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-        lesson: 'engine fault at certified land time, not a packet fact — fix the engine, reset status to pending',
+        lesson: copy.lesson,
         claims: [
           { type: 'uncertainty', statement: `hone lane certified land aborted on internal error before/at commit: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-          { type: 'remaining_work', statement: `packet ${id} blocked on engine error; changes (if any) reverted; reset to pending after fixing` },
+          { type: 'remaining_work', statement: copy.remaining },
         ],
         headline: `internal error at certified land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
       });
@@ -766,14 +790,16 @@ export async function executeLaneLand({ id, repoRoot, verdictRaw = null, usageRa
     });
   } catch (e) {
     // fail-CLOSED: commit-time containment violation or unclean tree — revert + blocked
-    try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
+    let restored = true;
+    try { revertAll(g); } catch (e2) { restored = false; e.message += ` [AND REVERT FAILED: ${e2.message} — manual cleanup required]`; }
+    const copy = cleanupCopy('single', id, restored);
     return laneTerminal(base, {
       status: 'blocked',
       blockedOn: `internal-error: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-      lesson: 'engine fault at land time, not a packet fact — fix the engine, reset status to pending',
+      lesson: copy.lesson,
       claims: [
         { type: 'uncertainty', statement: `hone lane land aborted on internal error before/at commit: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-        { type: 'remaining_work', statement: `packet ${id} blocked on engine error; changes (if any) reverted; reset to pending after fixing` },
+        { type: 'remaining_work', statement: copy.remaining },
       ],
       headline: `internal error at land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
     });
@@ -1238,15 +1264,17 @@ export async function executeLaneBatchLand({ ids, repoRoot, verdictRaw = null, u
     } catch (e) {
       // fail-CLOSED mid-sequence: earlier commits stand (their books are written);
       // everything not yet committed reverts, remaining members block.
-      try { revertAll(g); } catch (e2) { e.message += ` [AND REVERT FAILED: ${e2.message}]`; }
+      let restored = true;
+      try { revertAll(g); } catch (e2) { restored = false; e.message += ` [AND REVERT FAILED: ${e2.message}]`; }
       for (const rest of members.slice(i)) {
+        const copy = cleanupCopy('batch', rest.id, restored);
         termFor(rest, false, judgeMeta, {
           status: 'blocked',
           blockedOn: `internal-error during batch land: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 300)}`,
-          lesson: 'engine fault mid-batch-land; earlier members landed, this one reverted — fix, reset to pending',
+          lesson: copy.lesson,
           claims: [
             { type: 'uncertainty', statement: `batch ${batchId} land aborted at ${rest.id}: ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 200)}` },
-            { type: 'remaining_work', statement: `packet ${rest.id} blocked mid-batch-land; changes reverted; reset to pending after fixing` },
+            { type: 'remaining_work', statement: copy.remaining },
           ],
           headline: `internal error mid-batch-land (fail-closed): ${portableErrorText(e.message, { repoRoot, gitRoot: g.gitRoot }).slice(0, 120)}`,
         });
@@ -1329,7 +1357,7 @@ export function parseVerdictInput(raw) {
   if (typeof v.reasoning !== 'string' || !v.reasoning.trim()) errors.push('reasoning: non-empty string required');
   let confidence = null;
   if (v.confidence != null) {
-    const n = Number(v.confidence);
+    const n = v.confidence;
     if (!Number.isFinite(n) || n < 0 || n > 1) errors.push('confidence: number in [0,1] or null required');
     else confidence = n;
   }

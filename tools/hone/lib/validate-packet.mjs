@@ -24,7 +24,7 @@
 // Engine-iteration-5 lint (run-3/5 defect class, only with ctx.repoDir):
 // - restore-masks-rc lint: a mutate→test→restore rung ending `; git checkout -- <file>`
 //   records the CHECKOUT's exit code, never the test's — the rung can never fail by exit
-//   code and its PASS column lies. WARN with the canonical rc-capture shape.
+//   code. Reject this shape and show how to preserve the test exit code.
 //
 // ctx naming (engine-iteration-4 fix): the context key is `repoDir` — it is the --repo
 // directory, NOT necessarily the git root (the old name `repoRoot` was misread twice as
@@ -358,18 +358,27 @@ export function validatePacket(p, ctx = {}) {
   // the seeded test result is invisible to the exit code, mutation rungs can NEVER fail
   // by exit code, and the receipt PASS column lies (judges compensated by reading output).
   // The engine cannot infer the inner rc after the fact, so this is authoring truth:
-  // WARN (never reject) with the canonical rc-capture shape —
+  // Require the restore to preserve the test exit code, for example:
   //   rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc
   // (pair with expect_check {type: exit_code, value: 1} when the seeded run is EXPECTED red).
   if (repoDir && Array.isArray(p.evidence_required)) {
     const TEST_INVOCATION_RE = /\bnode\s+(?:[^|;&\n]*\s)?--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpx\s+(?:vitest|jest|mocha|tap)\b|\byarn\s+test\b/;
-    const RC_CAPTURE_RE = /\brc=|\$\?/;
+    const CAPTURE_RE = /(?:;\s*(\w+)=["']?\$\?["']?|\|\|\s*(\w+)=["']?(?:\$\?|[1-9]\d*)["']?)(?=\s*(?:[;|&\n]|$))/g;
+    const EXIT_RE = /;\s*exit\s+["']?\$(?:\{(\w+)\}|(\w+))["']?(?=\s*(?:[;\n]|$))/;
     for (const [i, e] of p.evidence_required.entries()) {
       if (!isMap(e) || !isNonEmptyStr(e.command)) continue;
       const m = e.command.match(/;\s*git checkout\b/);
       if (!m) continue;
-      if (TEST_INVOCATION_RE.test(e.command.slice(0, m.index)) && !RC_CAPTURE_RE.test(e.command)) {
-        warn(`evidence_required[${i}] (rung '${e.rung}'): test invocation followed by '; git checkout' without rc capture — the rung's exit code is ALWAYS the checkout's, so this mutate→test→restore rung can NEVER fail by exit code and its PASS column lies (the run-5 red-then-green class; judges compensate by reading output, the exit code does not). Capture before restoring: rc=0; <test cmd> || rc=1; git checkout -- <file>; exit $rc — and pair with expect_check {type: exit_code, value: 1} when the seeded run is EXPECTED red (best-effort lint, not a rejection)`);
+      const beforeRestore = e.command.slice(0, m.index);
+      const invocation = beforeRestore.match(TEST_INVOCATION_RE);
+      if (!invocation) continue;
+      const exit = e.command.slice(m.index).match(EXIT_RE);
+      const exitVariable = exit?.[1] ?? exit?.[2];
+      const afterTest = beforeRestore.slice(invocation.index + invocation[0].length);
+      const captured = exitVariable && [...afterTest.matchAll(CAPTURE_RE)]
+        .some(match => (match[1] ?? match[2]) === exitVariable);
+      if (!captured) {
+        err(`evidence_required[${i}] (rung '${e.rung}'): test invocation followed by '; git checkout' without rc capture. Preserve the test result: rc=0; <test cmd> || rc=$?; git checkout -- <file>; exit $rc`);
       }
     }
   }
