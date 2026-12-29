@@ -2,6 +2,14 @@
 import sys
 
 
+def read_gap(path):
+    """The text of a note. One that cannot be read still says that something was left out."""
+    try:
+        return path.read_text(errors="replace").strip()
+    except OSError as error:
+        return f"the note {path.name} cannot be read ({error.strerror or error})."
+
+
 def note_gap(path, text):
     """Write the note, or remove it when `text` is empty. A disk that refuses does not stop the run."""
     try:

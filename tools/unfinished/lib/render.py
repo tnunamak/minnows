@@ -13,6 +13,7 @@ from pathlib import Path
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
 from snooze import snooze_active
 from decisions import append_decisions
+from gaps import read_gap
 
 OUT = str(DATA)
 EV = str(EVIDENCE)
@@ -275,7 +276,7 @@ def main():
     w(f"Generated {NOW:%Y-%m-%d %H:%M %Z} from the last 30 days of agent sessions (Claude, Codex), T3 threads, "
       f"open PRs, waspflow lanes and inbox notes.\n")
     for gap in sorted(STATE.glob("gap-*.txt")):  # written by the steps that had to leave something out
-        w(f"> **Incomplete:** {gap.read_text().strip()}\n")
+        w(f"> **Incomplete:** {read_gap(gap)}\n")
     if kept_copies():
         w("> **What you typed was kept:** this file is rewritten each time. Your edited copy is in "
           + ", ".join(f"`{copy.name}`" for copy in kept_copies())

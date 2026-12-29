@@ -300,8 +300,10 @@ OPENING = "This session is being continued from a previous conversation that ran
     ([], OPENING),
     ([], "continued from a previous conversation summary"),
     ([], [{"type": "text", "text": OPENING}]),
+    ([], [{"type": "text", "text": ""}, {"type": "text", "text": OPENING}]),
+    ([], [{"type": "tool_result", "content": "done"}, {"type": "text", "text": OPENING}]),
     ([RECORD], OPENING),  # one compaction, so counted once
-], ids=["full-opening", "short-opening", "list-of-blocks", "with-record"])
+], ids=["full-opening", "short-opening", "list-of-blocks", "after-empty-text", "after-tool-result", "with-record"])
 def test_a_summary_without_the_flag_is_reported_and_not_listed(tmp_path, monkeypatch, capsys, before, summary):
     uncompact = load_cli(SCRIPT, "uncompact_unflagged")
     project = tmp_path / "projects" / "-fixture"
@@ -316,3 +318,9 @@ def test_a_summary_without_the_flag_is_reported_and_not_listed(tmp_path, monkeyp
     assert stopped.value.code == 1, out + err
     assert "1 compaction(s) in this session are in a form that this tool does not recognize" in err
     assert out == ""
+
+
+def test_a_summary_row_with_plain_text_as_its_message_is_counted():
+    row = json.dumps({"type": "user", "message": OPENING})
+
+    assert load_cli(SCRIPT, "uncompact_plain_message").cs.parse_boundaries([row]) == ([], 1)

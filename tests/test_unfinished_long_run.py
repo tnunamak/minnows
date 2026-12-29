@@ -204,7 +204,11 @@ GOOD = {"thread": {}, "messages": [{"role": "assistant", "text": "done", "create
     {"thread": {}, "messages": ["role: assistant, text: done"]},
     {"thread": {}, "messages": [7]},
     {"thread": {}, "messages": 7},
-], ids=["wrapper", "messages", "strings", "numbers", "not-a-list"])
+    {"thread": {}, "messages": 0},
+    {"thread": {}, "messages": ""},
+    {"thread": {}, "messages": {}},
+    {"thread": {}, "messages": None},
+], ids=["wrapper", "messages", "strings", "numbers", "not-a-list", "zero", "empty-text", "empty-object", "null"])
 def test_t3_threads_that_cannot_be_read_are_counted_in_the_ledger(tmp_path, monkeypatch, answer):
     threads = [thread("one"), thread("two")]
 
@@ -357,3 +361,13 @@ def test_a_full_disk_does_not_replace_the_ledger_with_a_cut_off_one(tmp_path, re
     with pytest.raises(OSError):
         render.main()
     assert (tmp_path / "LEDGER.md").read_text() == before
+
+
+def test_a_gap_note_that_cannot_be_read_does_not_stop_the_render(tmp_path, render):
+    (render.STATE / "gap-sync.txt").mkdir()
+    (render.STATE / "gap-t3.txt").write_bytes(b"cut off \xff")
+
+    render.main()
+
+    ledger = (render.DATA / "LEDGER.md").read_text()
+    assert "the note gap-sync.txt cannot be read" in ledger and "cut off" in ledger

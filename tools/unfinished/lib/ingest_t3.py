@@ -96,7 +96,7 @@ def main():
     mapped, unread = 0, 0
     with ThreadPoolExecutor(8) as ex:
         for tid, th in ex.map(read, recent):
-            msgs = (th or {}).get("messages") or []
+            msgs = th["messages"] if th else None
             if (not th or not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs)
                     or (msgs and not any("role" in m and "text" in m for m in msgs))):
                 unread += 1
