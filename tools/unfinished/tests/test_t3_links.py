@@ -34,7 +34,9 @@ class LinkTest(unittest.TestCase):
             cfg.since_default = lambda: '2026-10-01'
             spec = importlib.util.spec_from_file_location('ingest_t3', ROOT / 'tools/unfinished/lib/ingest_t3.py')
             ingestion = importlib.util.module_from_spec(spec)
-            with patch.dict(sys.modules, {'uf_config': cfg}): spec.loader.exec_module(ingestion)
+            # Use the importer's default cutoff regardless of how pytest was invoked.
+            with patch.dict(sys.modules, {'uf_config': cfg}), patch.object(sys, 'argv', ['ingest_t3.py']):
+                spec.loader.exec_module(ingestion)
             thread = {'id': 'fixture-thread', 'projectId': 'project', 'title': 'fixture', 'status': 'active',
                       'createdAt': '2026-10-01', 'latestUserMessageAt': '2026-10-09',
                       'latestRunCompletedAt': '2026-10-09'}
