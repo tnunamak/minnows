@@ -285,6 +285,34 @@ class ConvoCliOracleTests(unittest.TestCase):
         })
         self.assertTrue(all(set(hit) == {"harness", "session_id", "path", "role", "ts", "text"} for hit in all_hits))
 
+    def test_grep_excerpt_follows_late_regex_match(self):
+        path = self.home / ".claude" / "projects" / claude_slug(self.project) / "claude-grep-window.jsonl"
+        text = "x " * 300 + "needle42\nsecond line after-match"
+        write_jsonl(path, [{"type":"user", "timestamp":"2026-08-02T00:00:00Z",
+                            "cwd":str(self.project), "isMeta":False, "message":{"content":text}}])
+        for pattern, want in ((r"needle[0-9]+", "needle42"),
+                              (r"needle42\s+second", "needle42 second"),
+                              (r"(?m)^second", "second line"),
+                              ("needle42","needle42")):
+            with self.subTest(pattern=pattern):
+                result = self.run_cli("grep",pattern,"--harness","claude","--no-color")
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn(want,result.stdout)
+        structured = self.run_cli("grep",r"needle[0-9]+","--harness","claude","--json")
+        self.assertEqual(structured.returncode,0,structured.stderr)
+        hits = json.loads(structured.stdout)
+        self.assertEqual(hits[0]["text"],text)
+
+    def test_grep_excerpt_uses_terminal_safe_text(self):
+        path = self.home / ".claude" / "projects" / claude_slug(self.project) / "claude-control-fixture.jsonl"
+        text = "local fixture match\x07 after"
+        write_jsonl(path, [{"type":"user", "timestamp":"2026-08-02T00:00:00Z",
+                            "cwd":str(self.project), "isMeta":False, "message":{"content":text}}])
+        result = self.run_cli("grep","local fixture match","--harness","claude","--no-color")
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertIn("after",result.stdout)
+        self.assertNotIn("\x07",result.stdout)
+
     def test_torn_unterminated_final_jsonl_row_is_ignored(self):
         path = self.home / ".claude" / "projects" / claude_slug(self.project) / "claude-torn.jsonl"
         write_jsonl(path, [
