@@ -156,9 +156,11 @@ def cwd_from_lines(lines: list[str]) -> Optional[str]:
 
 def _reads_as_summary(row: dict) -> bool:
     """Whether a row opens with the words of a compaction summary; a quote further in does not."""
-    content = (row.get("message") or {}).get("content", "")
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else message
     if isinstance(content, list):
-        content = next((block.get("text", "") for block in content if isinstance(block, dict)), "")
+        texts = [block.get("text") for block in content if isinstance(block, dict)]
+        content = next((text for text in texts if text and isinstance(text, str)), "")
     return (isinstance(content, str)
             and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
 
