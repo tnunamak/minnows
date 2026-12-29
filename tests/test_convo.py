@@ -1336,6 +1336,53 @@ class LedgerTests(unittest.TestCase):
         stdout, _, _ = self.run_convo("status", "--json")
         self.assertFalse(json.loads(stdout)["stale"])
 
+    def test_status_detects_same_inode_edit_and_newly_missing_source_without_reading_logs(self):
+        path = self.claude_path("edited.jsonl")
+        missing = self.claude_path("missing.jsonl")
+        self.write_claude(path, "same-size alpha", "answer")
+        self.write_claude(missing, "missing snapshot", "answer")
+        self.run_convo("sync")
+        before = path.stat()
+        self.write_claude(path, "same-size bravo", "answer")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.assertEqual(path.stat().st_size, before.st_size)
+        self.assertNotEqual(path.stat().st_ctime_ns, before.st_ctime_ns)
+        missing.unlink()
+        with mock.patch.object(convo, "_open_binary", side_effect=AssertionError("no log reads")), \
+                mock.patch.object(convo, "_open_text", side_effect=AssertionError("no log reads")):
+            out, _, code = self.run_convo("status", "--json")
+            self.assertEqual(code, 0)
+            status = json.loads(out)
+            self.assertTrue(status["stale"])
+            self.assertEqual(status["changed_sources"], 1)
+            self.assertEqual(status["missing_since_sync"], 1)
+            out, err, code = self.run_convo("search", "missing snapshot", "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(err.count("ledger is stale"), 1)
+            self.assertIn("1 source(s) disappeared since sync", err)
+            self.assertTrue(json.loads(out)["results"])
+        self.assertTrue(self.ledger().search("same-size alpha"))
+        self.assertFalse(self.ledger().search("same-size bravo"))
+        self.run_convo("sync")
+        status = json.loads(self.run_convo("status", "--json")[0])
+        self.assertFalse(status["stale"])
+        self.assertEqual(status["sources"]["missing"], 1)
+
+    def test_status_and_search_explain_pending_tail_once(self):
+        path = self.claude_path()
+        self.write_claude(path, "fixture question", "answer")
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write('{"type":"assistant","message":')
+        self.run_convo("sync")
+        out, _, code = self.run_convo("status", "--json")
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["stale"])
+        out, err, code = self.run_convo("search", "fixture question", "--json")
+        self.assertEqual(code, 0)
+        self.assertTrue(json.loads(out)["results"])
+        self.assertEqual(err.count("1 source(s) have pending rows"), 1)
+        self.assertEqual(err.count("ledger is stale"), 1)
+
     def test_a_full_disk_or_memory_error_is_tried_again_and_a_damaged_file_is_not(self):
         self.write_claude(self.claude_path(), "read me later", "answer")
         for error in (OSError(errno.ENOSPC, "No space left on device"), MemoryError()):

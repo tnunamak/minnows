@@ -1980,31 +1980,40 @@ def _require_ledger():
 def _ledger_staleness(ledger) -> dict:
     """How far the ledger has drifted from disk, right now.
 
-    "Stale" means new logical paths, known paths whose size or mtime differs
-    from the snapshot, or known paths whose current metadata could not be read.
-    This is a diagnostic only: no contents are read and no sync is started.
+    "Stale" means new, newly missing or reappearing logical paths, known
+    paths whose observed metadata changed, current metadata read failures, or
+    pending rows not yet indexed. No contents are read and no sync is started.
+    Identical metadata cannot prove identical contents.
     """
     on_disk = {}
     for _harness, path in _ledger_sources():
         on_disk.setdefault(str(_logical(path)), []).append(path)
     known = ledger.known_source_stats()
     unknown = len(on_disk.keys() - known.keys())
-    changed, unreadable = 0, 0
+    missing = sum(known[key][-1] != "missing" for key in known.keys() - on_disk.keys())
+    changed, unreadable, pending = 0, 0, 0
     for key in on_disk.keys() & known.keys():
-        differs = failed = False
+        size, mtime_ns, device, inode, ctime_ns, status = known[key]
+        differs, failed = status == "missing", False
         for path in on_disk[key]:
             try:
                 info = path.stat()
-                size, mtime_ns = known[key]
-                # A .jsonl.zst is a frozen copy that keeps the log's mtime: its own size says nothing about growth.
-                differs |= info.st_mtime_ns != mtime_ns or (not _is_zst_log(path) and info.st_size != size)
+                # A compressed twin can have a new inode and a different size yet identical logical
+                # contents. Compare ctime only for the same physical file, and size only for a plain
+                # path. This detects ordinary same-size in-place rewrites with the mtime restored.
+                same_file = (device, inode) == (info.st_dev, info.st_ino)
+                differs |= (info.st_mtime_ns != mtime_ns
+                            or (not _is_zst_log(path) and info.st_size != size)
+                            or (same_file and ctime_ns is not None and info.st_ctime_ns != ctime_ns))
             except OSError:
                 failed = True
         changed += differs
         unreadable += failed
-    return {"stale": bool(unknown or changed or unreadable),
+        pending += status == "pending"
+    return {"stale": bool(unknown or changed or unreadable or missing or pending),
             "unindexed_sources": unknown, "changed_sources": changed,
-            "unreadable_sources": unreadable, "sources_on_disk": len(on_disk)}
+            "unreadable_sources": unreadable, "sources_on_disk": len(on_disk),
+            "missing_since_sync": missing, "pending_on_disk": pending}
 
 
 def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
@@ -2817,6 +2826,10 @@ def _stale_warning(staleness: dict) -> str:
         parts.append(f"{staleness['changed_sources']} source(s) changed since sync")
     if staleness["unreadable_sources"]:
         parts.append(f"{staleness['unreadable_sources']} source(s) could not be checked")
+    if staleness["missing_since_sync"]:
+        parts.append(f"{staleness['missing_since_sync']} source(s) disappeared since sync")
+    if staleness["pending_on_disk"]:
+        parts.append(f"{staleness['pending_on_disk']} source(s) have pending rows")
     return f"convo: ledger is stale — {'; '.join(parts)}; run 'convo sync'"
 
 
@@ -2845,6 +2858,8 @@ def cmd_status(args):
         status["unindexed_sources"] = staleness["unindexed_sources"]
         status["changed_sources"] = staleness["changed_sources"]
         status["unreadable_sources"] = staleness["unreadable_sources"]
+        status["missing_since_sync"] = staleness["missing_since_sync"]
+        status["pending_on_disk"] = staleness["pending_on_disk"]
         status["unknown_format_sources"] = ledger.unknown_format_sources()
         if args.json:
             print(json.dumps(status, sort_keys=True))
