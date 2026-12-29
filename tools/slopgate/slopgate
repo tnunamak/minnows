@@ -96,6 +96,27 @@ def run_semantic(text, kind):
         return [], "semantic layer returned unparseable output"
 
 
+def blank_fenced_code(text):
+    """Match the deterministic detector's Markdown fence boundaries."""
+    fence = None
+    result = []
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        if fence is not None:
+            close = re.fullmatch(r" {0,3}(`{3,}|~{3,})[ \t]*", body)
+            if close and close[1][0] == fence[0] and len(close[1]) >= len(fence):
+                fence = None
+            result.append(" " * len(body) + line[len(body):])
+            continue
+        opened = re.fullmatch(r" {0,3}(`{3,}|~{3,})(.*)", body)
+        if opened and not (opened[1][0] == "`" and "`" in opened[2]):
+            fence = opened[1]
+            result.append(" " * len(body) + line[len(body):])
+        else:
+            result.append(line)
+    return "".join(result)
+
+
 def check_rhythm(text):
     """Deterministic guard against over-compression. Free, no model call.
 
@@ -108,7 +129,7 @@ def check_rhythm(text):
     prose into fragments is the documented Goodhart failure of any rule that
     rewards concision, so the check has to be a distribution, not a judgement.
     """
-    body = re.sub(r"```.*?```", " ", text, flags=re.S)
+    body = blank_fenced_code(text)
     body = re.sub(r"^\s*[|>#].*$", " ", body, flags=re.M)
     body = re.sub(r"^\s*([-*+]|\d+[.)])\s.*$", " ", body, flags=re.M)
     sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", body) if len(s.split()) > 3]
@@ -141,6 +162,8 @@ def cmd_check(a):
             text = pathlib.Path(a.file).read_text(encoding="utf-8", errors="replace")
         except OSError as e:
             print(f"slopgate: cannot read {a.file}: {e}", file=sys.stderr)
+            if a.json:
+                print(json.dumps({"findings": [], "notes": [f"cannot read input file: {type(e).__name__}"]}))
             return 0
     else:
         text = sys.stdin.read()

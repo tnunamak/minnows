@@ -34,7 +34,7 @@ export function stripNonProse(text) {
     .replace(/&nbsp;/g, '  ');
 
   // Fenced code blocks (``` or ~~~, any info string).
-  out = out.replace(/^([ \t]*)(`{3,}|~{3,}).*$[\s\S]*?^\1\2[ \t]*$/gm, (m) => blank(m));
+  out = blankFencedCode(out);
 
   // Indented code blocks (4-space/tab indent, CommonMark-style). Only strip
   // runs that aren't inside a list (heuristic: preceded by a blank line).
@@ -103,6 +103,29 @@ export function stripNonProse(text) {
   out = out.replace(/^---\r?\n[\s\S]*?\n---\r?\n/, (m) => blank(m));
 
   return out;
+}
+
+// A CommonMark fence starts with up to three spaces and closes with
+// the same marker, at least as long as its opener, and no trailing text.
+// An open fence extends to EOF. Preserve offsets for finding locations.
+function blankFencedCode(text) {
+  let fence = null;
+  return text.split('\n').map((line) => {
+    const body = line.replace(/\r$/, '');
+    if (fence !== null) {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(body);
+      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) {
+        fence = null;
+      }
+      return blank(line);
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(body);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fence = open[1];
+      return blank(line);
+    }
+    return line;
+  }).join('\n');
 }
 
 // Replace with same-length whitespace (preserving newlines) so line/column

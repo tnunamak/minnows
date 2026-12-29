@@ -2,9 +2,10 @@
 //
 // Durable, idempotent (deterministic overwrite of the same filenames), stamped with repo_sha.
 // One biome run + one AST-model pass are shared across all collectors; churn is computed once.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { artifactPath, buildContext, repoRootArtifact } from './profile.mjs';
+import { acquireWorkLock } from './work.mjs';
 import { loadTS, buildFileModel } from '../collectors/ast-scope.mjs';
 import { resolveOwnedDirs, biomeFlaggedUniverse } from '../collectors/biome.mjs';
 import { collectTierMass } from '../collectors/tier-mass.mjs';
@@ -74,6 +75,33 @@ export async function buildInventoryContext(ctx, flags = {}) {
   return { ctx, ownedDirs, cog, seamCc, window, topN, markers, diags, srcOf, modelsOf, rel, bodyText, churnByFile };
 }
 
+export function writeInventoryArtifacts(repoRoot, { tierMass, callbackSmells, hotspots, testSignals, meta }) {
+  const outDir = join(repoRoot, 'quality', 'inventory');
+  mkdirSync(outDir, { recursive: true });
+  const lock = acquireWorkLock(repoRoot, '.inventory-writer', () => {}, { requirePackets: false });
+  if (!lock.ok) throw new Error('another process is publishing the inventory');
+  const write = (name, obj) => {
+    const final = join(outDir, name);
+    const temp = join(outDir, `.${name}.${process.pid}.tmp`);
+    try {
+      writeFileSync(temp, JSON.stringify(obj, null, 2) + '\n');
+      renameSync(temp, final);
+    } finally {
+      rmSync(temp, { force: true });
+    }
+  };
+  try {
+    rmSync(join(outDir, 'meta.json'), { force: true });
+    write('tier-mass.json', tierMass);
+    write('callback-smells.json', callbackSmells);
+    write('hotspots.json', hotspots);
+    write('test-signals.json', testSignals);
+    write('meta.json', meta);
+  } finally {
+    lock.release();
+  }
+}
+
 export async function runInventory(flags) {
   const started = Date.now();
   const ctx = buildContext(flags.repo);
@@ -86,18 +114,7 @@ export async function runInventory(flags) {
   const testSignals = collectTestSignals(inv);
 
   const outDir = join(ctx.repoRoot, 'quality', 'inventory');
-  mkdirSync(outDir, { recursive: true });
-  const write = (name, obj) => {
-    const final = join(outDir, name);
-    const temp = join(outDir, `.${name}.${process.pid}.tmp`);
-    writeFileSync(temp, JSON.stringify(obj, null, 2) + '\n');
-    renameSync(temp, final);
-  };
-  write('tier-mass.json', tierMass);
-  write('callback-smells.json', smells);
-  write('hotspots.json', hotspots);
-  write('test-signals.json', testSignals);
-  write('meta.json', {
+  const meta = {
     repo_sha: ctx.git.sha,
     repo_root: repoRootArtifact(ctx.git), // committed artifact: git-root-relative, never the host path
     git_root: '.',
@@ -118,7 +135,8 @@ export async function runInventory(flags) {
       static_skips: testSignals.skips.total,
       zero_by_name_files: testSignals.zero_by_name.files.length,
     },
-  });
+  };
+  writeInventoryArtifacts(ctx.repoRoot, { tierMass, callbackSmells: smells, hotspots, testSignals, meta });
 
   // ---- human summary (stderr) ----
   const w = (s) => process.stderr.write(s + '\n');

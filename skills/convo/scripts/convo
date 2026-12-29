@@ -3793,21 +3793,33 @@ def cmd_grep(args):
         # A subagent hit must never read like a parent-session hit: label the parent id too.
         subagent_note = f" (subagent of {s.parent_session_id[:12]})" if s.harness == "claude-agent" and s.parent_session_id else ""
         hit_id = s.session_id if s.harness == "codex" else s.session_id[:12]
-        loc = f"{badge}:{hit_id}{subagent_note} {_short_ts(t.ts)} [{t.role}]"
-        snippet = _terminal_safe(" ".join(t.text.split()))
-        # highlight match
-        if color:
-            snippet = pat.sub(lambda m: f"\033[1;33m{m.group(0)}\033[0m", snippet)
-            loc = f"\033[2;36m{loc}\033[0m"
-        # show a window around the first match
-        m = pat.search(t.text)
-        idx = m.start() if m else 0
+        loc = _terminal_safe(f"{badge}:{hit_id}{subagent_note} {_short_ts(t.ts)} [{t.role}]")
+        # Compute the match's position in normalized text from its real regex
+        # span, rather than looking for the pattern itself as a literal.
         flat = " ".join(t.text.split())
-        # recompute idx in flattened space approximately
-        start = max(0, flat.lower().find(args.pattern.lower()) - 60) if not args.case_sensitive else max(0, flat.find(args.pattern) - 60)
-        window = flat[start:start + 200]
+        m = pat.search(t.text)
+
+        def flat_offset(index):
+            prefix = " ".join(t.text[:index].split())
+            offset = len(prefix)
+            if (prefix and 0 < index < len(t.text)
+                    and t.text[index - 1].isspace() and not t.text[index].isspace()):
+                offset += 1
+            return min(offset, len(flat))
+
+        idx = flat_offset(m.start()) if m else 0
+        match_end = flat_offset(m.end()) if m else idx
+        start = max(0, idx - 60)
+        end = min(len(flat), start + 200)
         if color:
-            window = pat.sub(lambda mm: f"\033[1;33m{mm.group(0)}\033[0m", window)
+            loc = f"\033[2;36m{loc}\033[0m"
+        if color and idx < min(end, match_end):
+            stop = min(end, match_end)
+            window = (_terminal_safe(flat[start:idx])
+                      + f"\033[1;33m{_terminal_safe(flat[idx:stop])}\033[0m"
+                      + _terminal_safe(flat[stop:end]))
+        else:
+            window = _terminal_safe(flat[start:end])
         print(f"{loc}\n    …{window}…\n")
     for error in errors:
         print(f"convo: corrupt/unreadable session skipped: {error}", file=sys.stderr)
