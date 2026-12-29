@@ -424,6 +424,13 @@ def _open_text(path: Path):
                             encoding="utf-8", errors="replace")
 
 
+def _is_empty(path: Path) -> bool:
+    try:
+        return path.stat().st_size == 0
+    except OSError:
+        return False
+
+
 def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[Path]:
     """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its twin.
 
@@ -436,11 +443,14 @@ def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[
     if pattern.endswith(".jsonl"):
         for suffix in (".zst", ".zstd"):
             found.extend(root.glob(pattern + suffix))
-    # One session, one path: plain first, then .zst, then .zstd.
+    # One session, one path: plain first, then .zst, then .zstd. An empty plain file (a write that was
+    # cut off) comes last, so it never hides the messages of its compressed twin.
     chosen: dict[Path, tuple[int, Path]] = {}
     for path in found:
         rank = 0 if not _is_zst_log(path) else 1 if str(path).endswith(".zst") else 2
         logical = _logical(path)
+        if rank == 0 and _is_empty(path):
+            rank = 3
         if logical not in chosen or rank < chosen[logical][0]:
             chosen[logical] = (rank, path)
     found = [path for _rank, path in chosen.values()]

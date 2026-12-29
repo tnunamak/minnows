@@ -58,7 +58,8 @@ def main():
         shell = json.loads(t3_out(T3_API, "get", "/api/orchestration/shell", timeout=180))
         lst = {"threads": (shell.get("threads") or []) + (shell.get("archivedThreads") or []),
                "projects": shell["projects"]}
-        if not lst["threads"] or not all(isinstance(t, dict) for t in lst["threads"]):
+        if not lst["threads"] or not all(isinstance(t, dict) and {"id", "projectId", "title", "status"} <= t.keys()
+                                         for t in lst["threads"]):
             raise ValueError("T3 returned no readable threads")
         live = next((t for t in lst["threads"] if not t.get("deletedAt") and not t.get("archivedAt")),
                     lst["threads"][0])

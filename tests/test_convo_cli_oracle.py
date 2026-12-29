@@ -454,6 +454,23 @@ class CompressedLogTests(unittest.TestCase):
         self.assertTrue(mine[0]["path"].endswith("claude-target.jsonl"))
         self.assertIn("resumed after restore", self.cli("show", "claude-target", "--no-color").stdout)
 
+    def test_an_empty_plain_log_does_not_hide_its_compressed_twin(self):
+        for suffix in (".zst", ".zstd"):
+            with self.subTest(suffix):
+                log = self.paths["claude"]
+                content = log.read_bytes()
+                self.assertEqual(self.cli("sync").returncode, 0)
+                before = self.search_without_row_ids("needle-claude")
+                self.assertTrue(before)
+                twin = Path(str(log) + suffix)
+                subprocess.run(["zstd", "-q", "-o", str(twin), str(log)], check=True)
+                log.write_bytes(b"")
+                synced = self.cli("sync")
+                self.assertEqual(synced.returncode, 0, synced.stderr)
+                self.assertEqual(self.search_without_row_ids("needle-claude"), before)
+                twin.unlink()
+                log.write_bytes(content)
+
     def test_sync_recognizes_a_zstd_source_instead_of_duplicating_it(self):
         # X.jsonl.zstd is matched to X.jsonl like X.jsonl.zst: compressing a synced
         # session that way neither loses it nor imports its messages a second time.

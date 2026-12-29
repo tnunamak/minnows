@@ -270,10 +270,11 @@ def test_a_t3_activity_time_that_only_some_threads_lack_is_reported(tmp_path, mo
     ({"projects": []}, None),                       # no threads at all
     ({"threads": [], "projects": []}, None),
     ({"threads": ["one"], "projects": []}, None),
+    ({"threads": [thread("one"), {"id": "two"}], "projects": []}, None),
     (None, subprocess.CompletedProcess(["fixture"], 1, "", "t3 is down")),
     (None, {"runtime": {}}),
 ], ids=["shell-fails", "shell-missing", "shell-times-out", "shell-not-json", "shell-a-list", "no-projects",
-        "no-threads-key", "no-threads", "threads-are-not-objects", "inspect-fails", "inspect-renamed"])
+        "no-threads-key", "no-threads", "threads-are-not-objects", "one-thread-without-its-fields", "inspect-fails", "inspect-renamed"])
 def test_t3_threads_that_cannot_be_fetched_do_not_stop_the_run(tmp_path, monkeypatch, shell_answer, inspect_answer):
     gap = t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": GOOD},
                     shell_answer=shell_answer, inspect_answer=inspect_answer)
