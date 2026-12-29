@@ -195,9 +195,11 @@ the history, print the plain text form directly.
   very long histories may be partial. It does not assume compaction creates separate physical
   session files. The older `claude-export` tool traces Claude-only links if full history is essential.
 - **Compressed logs**: a cold session may be stored as `<name>.jsonl.zst` (zstd, made by
-  `session-log-zstd` in dotfiles). Every command reads it exactly like the `.jsonl`; the session
-  id and the ledger's source path stay the `.jsonl` name, and `show <path>` accepts either. Reading
-  a compressed log costs a streaming decompress (about 1 GB/s), so it is not slower to read.
+  `session-log-zstd` in dotfiles) or `<name>.jsonl.zstd`. Every command reads either exactly
+  like the `.jsonl` (a plain file wins over a compressed twin, so a session is never counted
+  twice); the session id and the ledger's source path stay the `.jsonl` name, and
+  `show <path>` accepts either. Reading a compressed log costs a streaming decompress
+  (about 1 GB/s), so it is not slower to read.
   On Tim's machine a daily job compresses logs that have been idle for weeks.
 - **Going on with a compressed session**: only this needs the plain file. In a terminal, `claude --resume`
   restores it by itself (`tokensmash-launch`/`claude-resumable`). T3 Code does not: write in such a thread and

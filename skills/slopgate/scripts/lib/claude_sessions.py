@@ -145,7 +145,7 @@ def cwd_from_lines(lines: list[str]) -> Optional[str]:
             d = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
-        if d.get("cwd"):
+        if isinstance(d, dict) and d.get("cwd"):
             return d["cwd"]
     return None
 
@@ -163,6 +163,12 @@ def _reads_as_summary(row: dict) -> bool:
         content = next((text for text in texts if isinstance(text, str) and text.strip()), "")
     return (isinstance(content, str)
             and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
+
+
+def _content(row: dict):
+    """The content of a row's message, or None when the message is missing or not an object."""
+    message = row.get("message")
+    return message.get("content") if isinstance(message, dict) else None
 
 
 def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
@@ -190,7 +196,7 @@ def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
             d = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
-        if d.get("isSidechain"):
+        if not isinstance(d, dict) or d.get("isSidechain"):
             continue
         if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
             unmatched += open_record
@@ -212,9 +218,11 @@ def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
                 prev = json.loads(lines[j])
             except (json.JSONDecodeError, TypeError):
                 continue
+            if not isinstance(prev, dict) or prev.get("isSidechain"):
+                continue
             if prev.get("type") not in ("user", "assistant"):
                 continue
-            if not prev.get("message", {}).get("content", ""):
+            if not _content(prev):
                 continue
             last_real = j
             break
@@ -226,10 +234,13 @@ def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
                 prev = json.loads(lines[j])
             except (json.JSONDecodeError, TypeError):
                 continue
+            if not isinstance(prev, dict) or prev.get("isSidechain"):
+                continue
             if prev.get("type") != "assistant":
                 continue
-            for block in prev.get("message", {}).get("content", []):
-                if isinstance(block, dict) and block.get("type") == "text":
+            content = _content(prev)
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
                     snippet = block["text"].strip()[:120].replace("\n", " ")
                     break
             if snippet:

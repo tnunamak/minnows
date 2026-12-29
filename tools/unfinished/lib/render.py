@@ -11,9 +11,9 @@ import datetime as dt, hashlib, json, os, re, sqlite3, sys, uuid
 from collections import defaultdict
 from pathlib import Path
 from uf_config import DATA, EVIDENCE, STATE, WORK_DB
-from snooze import snooze_active
+from snooze import snooze_active, snooze_end
 from decisions import append_decisions
-from gaps import read_gap
+from gaps import note_gap, read_gap
 
 OUT = str(DATA)
 EV = str(EVIDENCE)
@@ -25,14 +25,34 @@ NOW = dt.datetime.now().astimezone()
 
 
 def load_decisions():
-    d = {}
+    """The owner's decisions, last one per item. A part that cannot be read is said in the list, not fatal."""
+    d, problems = {}, []
     if os.path.exists(DEC):
-        for line in open(DEC):
+        not_utf8 = 0
+        for raw in open(DEC, "rb"):
+            try:
+                line = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                not_utf8 += 1
+                continue
             try:
                 e = json.loads(line)
                 d[e["id"]] = e
             except Exception:
                 pass
+        if not_utf8:
+            problems.append(f"{not_utf8} line(s) of decisions.jsonl are not UTF-8 and could not be read, "
+                            "so a decision in them may be missing here.")
+        for iid, e in d.items():
+            if e.get("decision") != "snooze":
+                continue
+            if snooze_end(e.get("until"), NOW) is None:
+                problems.append(f"the snooze time for `{iid}` in decisions.jsonl could not be read, "
+                                "so that item is shown again.")
+            at = e.get("at")
+            if at is not None and snooze_end(at, NOW) is None:
+                problems.append(f"the time the snooze for `{iid}` was made in decisions.jsonl could not be read.")
+    note_gap(STATE / "gap-decisions.txt", " ".join(problems))
     return d
 
 
@@ -47,7 +67,9 @@ def rendered_path():
 def ticked_boxes(lines):
     """(line number, item id) of every ticked box that names its item."""
     for k, line in enumerate(lines):  # "- [x] ... `id`", "1. [x] ... `id`", or "### 1. [x] ..." with the id on the next line
-        if not re.match(r"^\s*(?:#+\s*)?(?:\d+\.\s*)?(?:- )?\[[xX]\]", line):
+        # An editor may save the tick in another list form ("* [x]", "> - [x]", "1) [x]", a tab) or with a
+        # byte-order mark at the start of the copy; those ticks count too.
+        if not re.match(r"^\ufeff?\s*(?:#+\s*)?(?:>\s*)?(?:\d+[.)]\s*)?(?:[-*+]\s+)?\[[xX]\]", line):
             continue
         m = re.search(ITEM_ID, line) or (k + 1 < len(lines) and re.search("^" + ITEM_ID, lines[k + 1]))
         if m:
@@ -58,7 +80,7 @@ def import_ticks():
     ledger = ledger_path()
     if not os.path.exists(ledger):
         return 0
-    txt = open(ledger, errors="replace").read()
+    txt = open(ledger, encoding="utf-8-sig", errors="replace").read()
     dec = load_decisions()
     tick_at = dt.datetime.fromtimestamp(os.path.getmtime(ledger)).astimezone()
     # When this copy was written. Saving an old copy again moves the file's time, not this one.
@@ -71,8 +93,13 @@ def import_ticks():
         d = dec.get(iid)
         if d and d.get("decision") == "snooze" and snooze_active(d.get("until"), NOW):
             # The CLI can append a snooze while the checkbox file is open.
-            # Preserve it if the copy was written before that owner decision.
-            if dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone() >= copy_at:
+            # Preserve it if the copy was written before that owner decision. A damaged time
+            # counts as just made, so the snooze is kept and load_decisions says it could not be read.
+            try:
+                made_at = dt.datetime.fromisoformat(d.get("at") or NOW.isoformat()).astimezone()
+            except (TypeError, ValueError, OverflowError):
+                made_at = NOW
+            if made_at >= copy_at:
                 continue
         if not d or d.get("decision") == "snooze":
             new.append({"id": iid, "decision": "done", "at": NOW.isoformat(), "via": "ledger-tick"})
@@ -101,7 +128,7 @@ def keep_edited_copy():
     if not os.path.exists(ledger_path()):
         return
     data = open(ledger_path(), "rb").read()
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode("utf-8-sig", errors="replace")
     known = rendered_digests()
     if known:
         if digest(text) in known:

@@ -1388,6 +1388,91 @@ class LedgerTests(unittest.TestCase):
         stdout, _, _ = self.run_convo("sync", "--json")
         self.assertEqual((json.loads(stdout)["partial"], json.loads(stdout)["skipped"]), (0, 1))
 
+    def test_only_the_newest_replies_unreadable_after_a_long_history_still_warns(self):
+        def row(kind, content):
+            return {"type": kind, "uuid": "u", "isMeta": False, "timestamp": "2026-08-01T00:00:00Z",
+                    "message": {"role": kind, "content": content}}
+        readable = [row("assistant", [{"type": "text", "text": f"answer {n}"}]) for n in range(6)]
+        unreadable = row("assistant", [{"type": "model_text", "text": "the shed is green"}])
+        # A long readable history, then the newest replies in a shape convo cannot read.
+        write_jsonl(self.claude_path("tail.jsonl"),
+                    [row("user", "what colour was the shed"), *readable, unreadable, unreadable])
+        # One newest unread reply, and a short conversation with one, are not a changed format.
+        write_jsonl(self.claude_path("one-newest.jsonl"),
+                    [row("user", "what colour was the shed"), *readable, unreadable])
+        write_jsonl(self.claude_path("short.jsonl"), [row("user", "hi"), readable[0], unreadable])
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["partial"]), (0, 1))
+        stdout, stderr, _ = self.run_convo("status")
+        self.assertIn("1 source(s) are in a format convo does not know", stdout + stderr)
+
+    def test_a_renamed_text_content_or_role_field_is_a_changed_format(self):
+        # Each row keeps the exact shape its harness writes in the fixtures above,
+        # with one field renamed: "text", "content"/"parts", or "role".
+        write_jsonl(self.claude_path("text-renamed.jsonl"), [
+            {"type": "user", "uuid": "u", "isMeta": False, "message": {"role": "user", "content": "hi"}},
+            {"type": "assistant", "uuid": "u", "isMeta": False,
+             "message": {"role": "assistant", "content": [{"type": "text", "body": "the shed is green"}]}},
+        ])
+        write_jsonl(self.claude_path("content-renamed.jsonl"), [
+            {"type": "user", "uuid": "u", "isMeta": False, "message": {"role": "user", "content": "hi"}},
+            {"type": "assistant", "uuid": "u", "isMeta": False,
+             "message": {"role": "assistant", "body": [{"type": "text", "text": "the shed is green"}]}},
+        ])
+        write_jsonl(self.root / "codex" / "2026" / "rollout-role-renamed.jsonl", [
+            {"type": "response_item", "timestamp": "2026-08-01T01:00:01Z", "payload": {
+                "type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}},
+            {"type": "response_item", "timestamp": "2026-08-01T01:00:02Z", "payload": {
+                "type": "message", "speaker": "assistant",
+                "content": [{"type": "output_text", "text": "the shed is green"}]}},
+        ])
+        write_jsonl(self.root / "codex" / "2026" / "rollout-content-renamed.jsonl", [
+            {"type": "response_item", "timestamp": "2026-08-01T01:00:01Z", "payload": {
+                "type": "message", "role": "user", "content": "hi"}},
+            {"type": "response_item", "timestamp": "2026-08-01T01:00:02Z", "payload": {
+                "type": "message", "role": "assistant", "body": "the shed is green"}},
+        ])
+        write_jsonl(self.root / "pi" / "project" / "role-renamed.jsonl", [
+            {"type": "message", "id": "a3", "parentId": "a2", "timestamp": "2026-07-17T18:39:04.545Z",
+             "message": {"role": "user", "content": [{"type": "text", "text": "hi"}], "timestamp": 1784313544544}},
+            {"type": "message", "id": "a7", "parentId": "a6", "timestamp": "2026-07-17T18:39:41.000Z",
+             "message": {"speaker": "assistant", "content": [{"type": "text", "text": "the shed is green"}],
+                         "stopReason": "stop", "timestamp": 1784313581000}},
+        ])
+        write_jsonl(self.root / "qwen" / "project" / "chats" / "parts-renamed.jsonl", [
+            {"sessionId": "qwen-target", "timestamp": "2026-08-01T02:00:00Z", "type": "user",
+             "provenance": "real_user", "cwd": "/project",
+             "message": {"role": "user", "parts": [{"text": "hi"}]}},
+            {"sessionId": "qwen-target", "timestamp": "2026-08-01T02:00:03Z", "type": "assistant",
+             "provenance": "assistant_output", "cwd": "/project",
+             "message": {"role": "model", "body": [{"text": "the shed is green"}]}},
+        ])
+        write_jsonl(self.root / "qwen" / "project" / "chats" / "text-renamed.jsonl", [
+            {"sessionId": "qwen-target", "timestamp": "2026-08-01T02:00:00Z", "type": "user",
+             "provenance": "real_user", "cwd": "/project",
+             "message": {"role": "user", "parts": [{"text": "hi"}]}},
+            {"sessionId": "qwen-target", "timestamp": "2026-08-01T02:00:03Z", "type": "assistant",
+             "provenance": "assistant_output", "cwd": "/project",
+             "message": {"role": "model", "parts": [{"body": "the shed is green"}]}},
+        ])
+        # Ordinary tool and thinking turns beside a readable reply are not a changed format.
+        write_jsonl(self.root / "pi" / "project" / "ordinary.jsonl", [
+            {"type": "message", "id": "a3", "parentId": "a2", "timestamp": "2026-07-17T18:39:04.545Z",
+             "message": {"role": "user", "content": [{"type": "text", "text": "hi"}], "timestamp": 1784313544544}},
+            {"type": "message", "id": "a4", "parentId": "a3", "timestamp": "2026-07-17T18:39:31.395Z",
+             "message": {"role": "assistant", "content": [
+                 {"type": "thinking", "thinking": "I should look first.", "thinkingSignature": "reasoning_content"},
+                 {"type": "toolCall", "id": "call1", "name": "bash", "arguments": {"command": "ls"}}],
+                 "stopReason": "toolUse", "timestamp": 1784313571395}},
+            {"type": "message", "id": "a7", "parentId": "a6", "timestamp": "2026-07-17T18:39:41.000Z",
+             "message": {"role": "assistant", "content": [{"type": "text", "text": "the shed is green"}],
+                         "stopReason": "stop", "timestamp": 1784313581000}},
+        ])
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["partial"]), (0, 7))
+        stdout, stderr, _ = self.run_convo("status")
+        self.assertIn("7 source(s) are in a format convo does not know", stdout + stderr)
+
     def test_status_reports_fresh_when_every_disk_source_is_indexed(self):
         self.write_claude(self.claude_path(), "everything synced", "answer")
         self.run_convo("sync")
@@ -1914,6 +1999,107 @@ class CorruptJsonlToleranceTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("partial session", err)
         self.assertNotIn("corrupt/unreadable session skipped", err)
+
+
+class ShowNonObjectLineTests(unittest.TestCase):
+    """`convo show` goes on after a line that is valid JSON but not an object, and after a
+    tool result that is not text; at the end it says how many lines it could not read.
+
+    The Claude rows keep the exact shape of the representative session in
+    test_convo_cli_oracle.py (user / assistant tool_use / user tool_result / assistant),
+    with the tool result's text replaced by a number.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.original_root = convo.HARNESSES["claude"]["root"]
+        self.original_roots_fn = convo.HARNESSES["claude"]["roots_fn"]
+        self.addCleanup(self._restore_setup_state)
+        convo.HARNESSES["claude"]["root"] = self.root / "claude"
+        convo.HARNESSES["claude"]["roots_fn"] = None
+        self.path = self.root / "claude" / "project" / "session.jsonl"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        rows = [
+            {"type": "user", "timestamp": "2026-08-01T00:00:01Z", "cwd": "/project",
+             "isMeta": False, "message": {"content": "first good question"}},
+            [1, 2], 42, "text", None,
+            {"type": "assistant", "timestamp": "2026-08-01T00:00:02Z", "cwd": "/project",
+             "message": {"content": [
+                 {"type": "thinking", "thinking": "hidden reasoning"},
+                 {"type": "text", "text": "claude draft"},
+                 {"type": "tool_use", "name": "inspect", "input": {"path": "fixture"}},
+             ]}},
+            {"type": "user", "timestamp": "2026-08-01T00:00:03Z", "cwd": "/project",
+             "isMeta": False, "message": {"content": [
+                 {"type": "tool_result", "tool_use_id": "inspect",
+                  "content": [{"type": "text", "text": 42}]},
+             ]}},
+            {"type": "assistant", "timestamp": "2026-08-01T00:00:04Z", "cwd": "/project",
+             "message": {"content": [{"type": "text", "text": "final good answer"}]}},
+        ]
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def _restore_setup_state(self):
+        convo.HARNESSES["claude"]["root"] = self.original_root
+        convo.HARNESSES["claude"]["roots_fn"] = self.original_roots_fn
+        self.directory.cleanup()
+
+    def run_convo(self, *args: str) -> tuple[str, str, int]:
+        stdout, stderr = io.StringIO(), io.StringIO()
+        code = 0
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            try:
+                convo.main(list(args))
+            except SystemExit as exc:
+                code = int(exc.code) if isinstance(exc.code, int) else 1
+        return stdout.getvalue(), stderr.getvalue(), code
+
+    def test_show_every_mode_goes_on_and_counts_the_unread_lines(self):
+        modes = [
+            ("final", ["--mode", "final"]), ("text", ["--mode", "text"]),
+            ("full", ["--mode", "full"]), ("json", ["--mode", "full", "--json"]),
+            ("from-user", ["--from-user"]), ("from-user json", ["--from-user", "--json"]),
+            ("tail", ["-n", "1"]), ("tail full", ["-n", "1", "--mode", "full"]),
+        ]
+        for label, extra in modes:
+            with self.subTest(mode=label):
+                out, err, code = self.run_convo("show", str(self.path), *extra)
+                self.assertEqual(code, 0, err)
+                self.assertIn("first good question", out)
+                if not label.startswith("from-user"):
+                    self.assertIn("final good answer", out)
+                self.assertIn("4 unparseable line(s) skipped", err)
+                if label == "full":
+                    self.assertIn("42", out)  # the non-text tool result, shown as JSON
+                if label == "json":
+                    self.assertEqual(json.loads(out)["exchanges"][0]["assistant_final"],
+                                     "final good answer")
+
+    def test_show_says_how_many_lines_it_could_not_read_at_the_end(self):
+        combined = io.StringIO()
+        with contextlib.redirect_stdout(combined), contextlib.redirect_stderr(combined):
+            convo.main(["show", str(self.path), "--mode", "final"])
+        text = combined.getvalue()
+        self.assertLess(text.index("final good answer"),
+                        text.index("4 unparseable line(s) skipped"))
+
+    def test_show_counts_non_object_lines_in_pi_and_dsh_logs(self):
+        for label, fixture, name, needle in (
+                ("pi", "pi-session.jsonl", "pi/session.jsonl", "Found two pelican files"),
+                ("dsh", "dsh-synthetic-success-session.jsonl",
+                 "dsh/session-00000000-0000-4000-8000-000000000002/session.jsonl",
+                 "Two files: brown.txt and white.txt.")):
+            with self.subTest(harness=label):
+                lines = (FIXTURES / fixture).read_text(encoding="utf-8").splitlines(keepends=True)
+                path = self.root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(lines[0] + "[1, 2]\nnull\n" + "".join(lines[1:]),
+                                encoding="utf-8")
+                out, err, code = self.run_convo("show", str(path), "--no-color")
+                self.assertEqual(code, 0, err)
+                self.assertIn(needle, out)
+                self.assertIn("2 unparseable line(s) skipped", err)
 
 
 class FixtureFailureCleanupTests(unittest.TestCase):

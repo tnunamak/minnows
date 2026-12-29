@@ -381,9 +381,9 @@ class CompressedLogTests(unittest.TestCase):
                 os.environ["CONVO_DATA_DIR"] = env_before
         return result
 
-    def compress(self, path: Path) -> Path:
+    def compress(self, path: Path, suffix: str = ".zst") -> Path:
         stat = path.stat()
-        zst = Path(str(path) + ".zst")
+        zst = Path(str(path) + suffix)
         subprocess.run(["zstd", "-q", "-o", str(zst), str(path)], check=True)
         os.utime(zst, ns=(stat.st_atime_ns, stat.st_mtime_ns))
         path.unlink()
@@ -453,6 +453,50 @@ class CompressedLogTests(unittest.TestCase):
         self.assertEqual(len(mine), 1)
         self.assertTrue(mine[0]["path"].endswith("claude-target.jsonl"))
         self.assertIn("resumed after restore", self.cli("show", "claude-target", "--no-color").stdout)
+
+    def test_sync_recognizes_a_zstd_source_instead_of_duplicating_it(self):
+        # X.jsonl.zstd is matched to X.jsonl like X.jsonl.zst: compressing a synced
+        # session that way neither loses it nor imports its messages a second time.
+        self.assertEqual(self.cli("sync").returncode, 0)
+        before = self.search_without_row_ids("needle-claude")
+        status = json.loads(self.cli("status", "--json").stdout)
+        packed = self.compress(self.paths["claude"], ".zstd")
+        self.assertEqual(self.cli("sync").returncode, 0)
+        self.assertEqual(self.search_without_row_ids("needle-claude"), before)
+        after = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual(after["messages"], status["messages"])
+        self.assertEqual(after["sources"], status["sources"])  # nothing "missing", nothing new
+        shown = self.cli("show", str(packed), "--no-color")
+        self.assertEqual(shown.returncode, 0, shown.stderr)
+        self.assertIn("second claude reply", shown.stdout)
+        listing = json.loads(self.cli("list", "--all-projects", "--harness", "claude", "--json").stdout)
+        self.assertEqual([e["session_id"] for e in listing].count("claude-target"), 1)
+
+    def test_a_plain_dsh_log_wins_over_its_zstd_twin(self):
+        # dsh's glob picks up both session.jsonl and session.jsonl.zstd; together they
+        # are one session, so sync must not import its messages twice.
+        rows = [
+            {"type": "session", "id": "session-00000000-0000-4000-8000-0000000000aa",
+             "cwd": str(self.project), "createdAt": 1754000000000, "time": 1754000000000},
+            {"type": "user/message", "time": 1754000001000,
+             "data": {"role": "user", "source": {"kind": "user"},
+                      "content": [{"type": "text", "text": "dsh-needle prompt"}]}},
+        ]
+        log = (self.home / ".dsh" / "sessions" / "--proj--"
+               / "session-00000000-0000-4000-8000-0000000000aa" / "session.jsonl")
+        write_jsonl(log, rows)
+        self.assertEqual(self.cli("sync").returncode, 0)
+        status = json.loads(self.cli("status", "--json").stdout)
+        subprocess.run(["zstd", "-q", "-o", str(log) + ".zstd", str(log)], check=True)
+        self.assertEqual(self.cli("sync").returncode, 0)
+        after = json.loads(self.cli("status", "--json").stdout)
+        self.assertEqual(after["messages"], status["messages"])
+        self.assertEqual(after["sources"], status["sources"])
+        hits = json.loads(self.cli("search", "dsh-needle", "--json").stdout)["results"]
+        self.assertEqual(len(hits), 1)
+        listing = json.loads(self.cli("list", "--all-projects", "--harness", "dsh", "--json").stdout)
+        self.assertEqual(len(listing), 1)
+        self.assertTrue(listing[0]["path"].endswith("session.jsonl"))
 
     def test_zstd_cli_fallback_reads_the_same_bytes_as_the_stdlib_decoder(self):
         loader = importlib.machinery.SourceFileLoader("convo_zst_fallback", str(TOOL))

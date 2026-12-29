@@ -161,7 +161,7 @@ def test_the_ledger_says_what_could_not_be_read(tmp_path, render):
     assert "3 session source(s) could not be read." in publish(tmp_path, render)
 
 
-def t3_ingest(tmp_path, monkeypatch, shell_threads, shown, enabled=True):
+def t3_ingest(tmp_path, monkeypatch, shell_threads, shown, enabled=True, shell_answer=None, inspect_answer=None):
     """One run of the T3 step against invented answers; `shown` maps a thread id to its `show` output."""
     with sqlite3.connect(tmp_path / "work.db") as db:
         db.execute("create table if not exists segments (seg_id text primary key, kind text, harness text, "
@@ -178,11 +178,14 @@ def t3_ingest(tmp_path, monkeypatch, shell_threads, shown, enabled=True):
     def answer(argv, **kwargs):
         if "show" in argv:
             output = shown[argv[argv.index("show") + 1]]
-        elif "inspect" in argv:
-            output = {"runtime": {"environmentId": "fixture"}}
-        else:
-            output = {"threads": shell_threads, "projects": []}
-        return subprocess.CompletedProcess(argv, 0, json.dumps(output), "")
+            return subprocess.CompletedProcess(argv, 0, json.dumps(output), "")
+        given, output = (inspect_answer, {"runtime": {"environmentId": "fixture"}}) if "inspect" in argv \
+            else (shell_answer, {"threads": shell_threads, "projects": []})
+        if isinstance(given, Exception):
+            raise given
+        if isinstance(given, subprocess.CompletedProcess):
+            return given
+        return subprocess.CompletedProcess(argv, 0, json.dumps(output if given is None else given), "")
 
     monkeypatch.setattr(ingest.subprocess, "run", answer)
     ingest.main()
@@ -208,13 +211,26 @@ GOOD = {"thread": {}, "messages": [{"role": "assistant", "text": "done", "create
     {"thread": {}, "messages": ""},
     {"thread": {}, "messages": {}},
     {"thread": {}, "messages": None},
-], ids=["wrapper", "messages", "strings", "numbers", "not-a-list", "zero", "empty-text", "empty-object", "null"])
+    {"thread": {}, "messages": [{"role": "model", "text": "done"}]},
+    {"thread": {}, "messages": [{"role": "assistant", "text": "done"}, {"role": "model", "text": "note"}]},
+    {"thread": {}, "messages": [{"role": "user", "text": "hi"}, {"role": "assistant"}]},
+    {"thread": {}, "messages": [{"role": "assistant", "text": "done"}, {"role": "user"}]},
+    {"thread": {}, "messages": [{"role": "assistant", "text": 7}]},
+], ids=["wrapper", "messages", "strings", "numbers", "not-a-list", "zero", "empty-text", "empty-object", "null",
+        "unknown-role", "unknown-role-beside-a-good-one", "missing-text", "missing-text-beside-a-good-one",
+        "text-is-not-text"])
 def test_t3_threads_that_cannot_be_read_are_counted_in_the_ledger(tmp_path, monkeypatch, answer):
     threads = [thread("one"), thread("two")]
 
     assert "1 of 2 recent T3 threads could not be read" in t3_ingest(
         tmp_path, monkeypatch, threads, {"one": GOOD, "two": answer})
     assert t3_ingest(tmp_path, monkeypatch, threads, {"one": GOOD, "two": GOOD}) == ""
+
+
+def test_a_system_message_does_not_make_a_t3_thread_unread(tmp_path, monkeypatch):
+    noted = {"thread": {}, "messages": [*GOOD["messages"], {"role": "system", "text": "note"}]}
+
+    assert t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": noted}) == ""
 
 
 @pytest.mark.parametrize("enabled", [True, False], ids=["read", "switched-off"])
@@ -230,6 +246,40 @@ def test_renamed_t3_activity_times_are_reported(tmp_path, monkeypatch):
     assert "new replies in T3 threads may be missed" in t3_ingest(tmp_path, monkeypatch, renamed, {"one": GOOD})
     assert t3_ingest(tmp_path, monkeypatch, renamed, {"one": GOOD}, enabled=False) == ""
     assert t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": GOOD}) == ""  # present, never run: no warning
+
+
+@pytest.mark.parametrize("missing", ["latestUserMessageAt", "latestRunCompletedAt"])
+def test_a_t3_activity_time_that_only_some_threads_lack_is_reported(tmp_path, monkeypatch, missing):
+    untimed = {key: value for key, value in thread("two").items() if key != missing}
+    gone = {key: value for key, value in thread("gone", deletedAt="2026-10-03").items() if key != missing}
+
+    gap = t3_ingest(tmp_path, monkeypatch, [thread("one"), untimed], {"one": GOOD, "two": GOOD})
+
+    assert "1 of 2 threads were last active" in gap and "new replies in T3 threads may be missed" in gap
+    # A deleted thread without the time is not part of the list, so it alone says nothing.
+    assert t3_ingest(tmp_path, monkeypatch, [thread("one"), gone], {"one": GOOD}) == ""
+
+
+@pytest.mark.parametrize("shell_answer,inspect_answer", [
+    (subprocess.CompletedProcess(["fixture"], 1, "", "t3 is down"), None),
+    (OSError(2, "No such file or directory"), None),
+    (subprocess.TimeoutExpired("fixture", 180), None),
+    (subprocess.CompletedProcess(["fixture"], 0, "not json", ""), None),
+    ([], None),
+    ({"threads": [thread("one")]}, None),          # no projects
+    ({"projects": []}, None),                       # no threads at all
+    ({"threads": [], "projects": []}, None),
+    ({"threads": ["one"], "projects": []}, None),
+    (None, subprocess.CompletedProcess(["fixture"], 1, "", "t3 is down")),
+    (None, {"runtime": {}}),
+], ids=["shell-fails", "shell-missing", "shell-times-out", "shell-not-json", "shell-a-list", "no-projects",
+        "no-threads-key", "no-threads", "threads-are-not-objects", "inspect-fails", "inspect-renamed"])
+def test_t3_threads_that_cannot_be_fetched_do_not_stop_the_run(tmp_path, monkeypatch, shell_answer, inspect_answer):
+    gap = t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": GOOD},
+                    shell_answer=shell_answer, inspect_answer=inspect_answer)
+
+    assert "T3 threads could not be fetched" in gap and "T3 work may be missing" in gap
+    assert t3_ingest(tmp_path, monkeypatch, [thread("one")], {"one": GOOD}) == ""  # fetched again: note goes
 
 
 def tick(tmp_path, text, ident):
@@ -254,6 +304,29 @@ def test_a_tick_saved_from_an_older_copy_still_counts(tmp_path, render):
     publish(tmp_path, render)
     assert decisions(tmp_path)["s:one"]["decision"] == "done"
     assert kept(tmp_path) == []  # nothing but the tick was typed, so there is nothing else to keep
+
+
+def test_a_tick_in_another_list_form_counts(tmp_path, render):
+    forms = ["* [x] star `s:star`", "-  [x] spaces `s:spaces`", "> - [x] quoted `s:quoted`",
+             "1) [x] paren `s:paren`", "-\t[x] tab after the dash `s:tab-after`",
+             "\t- [x] tab before the dash `s:tab-before`", "- [ ] still open `s:open`"]
+    # The copy starts with a byte-order mark, as some editors save it.
+    (tmp_path / "LEDGER.md").write_bytes(b"\xef\xbb\xbf" + ("\n".join(forms) + "\n").encode())
+
+    assert render.import_ticks() == 6
+    assert set(decisions(tmp_path)) == {"s:star", "s:spaces", "s:quoted", "s:paren", "s:tab-after", "s:tab-before"}
+
+
+def test_a_copy_saved_with_a_byte_order_mark_is_the_same_copy(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    tick(tmp_path, opened, "s:one")
+    (tmp_path / "LEDGER.md").write_bytes(b"\xef\xbb\xbf" + (tmp_path / "LEDGER.md").read_bytes())
+
+    publish(tmp_path, render)
+
+    assert decisions(tmp_path)["s:one"]["decision"] == "done"
+    assert kept(tmp_path) == []  # the mark alone is not something typed that must be kept aside
 
 
 @pytest.mark.parametrize("renders_between", [0, 1], ids=["last-copy", "older-copy"])
@@ -318,6 +391,60 @@ def test_a_decision_written_after_a_cut_off_line_is_not_swallowed(tmp_path, rend
     tick(tmp_path, opened, "s:two")
     publish(tmp_path, render)
     assert [e["id"] for e in parsed(tmp_path)] == ["s:two"]
+
+
+def test_bytes_that_are_not_utf8_in_the_decisions_do_not_stop_the_list(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    put_item(tmp_path, "s:two", title="other", quote="something else entirely here")
+    good = [json.dumps({"id": "s:one", "decision": "done"}).encode(),
+            b'{"id": "s:lost", "decision": "done", "note": "\xff"}',
+            json.dumps({"id": "s:two", "decision": "snooze", "until": "2999-01-01"}).encode()]
+    (tmp_path / "decisions.jsonl").write_bytes(b"\n".join(good) + b"\n")
+
+    ledger = publish(tmp_path, render)
+
+    assert "**Incomplete:** 1 line(s) of decisions.jsonl are not UTF-8" in ledger
+    assert "closed by you (1)" in ledger and "Snoozed (1)" in ledger  # the decisions around it were read
+    (tmp_path / "decisions.jsonl").write_bytes(b"\n".join([good[0], good[2]]) + b"\n")
+    assert "not UTF-8" not in publish(tmp_path, render)
+
+
+@pytest.mark.parametrize("until", ["next week", "2026-13-01", 123, ["2999-01-01"], None],
+                         ids=["words", "no-such-month", "a-number", "a-list", "missing"])
+def test_a_damaged_snooze_time_shows_the_item_and_says_so(tmp_path, render, until):
+    put_item(tmp_path, "s:one")
+    entry = {"id": "s:one", "decision": "snooze"}
+    if until is not None:
+        entry["until"] = until
+    (tmp_path / "decisions.jsonl").write_text(json.dumps(entry) + "\n")
+
+    ledger = publish(tmp_path, render)
+
+    assert "the snooze time for `s:one` in decisions.jsonl could not be read" in ledger
+    assert "snoozed until" not in ledger and "`s:one`" in ledger  # shown again, not hidden for good
+
+
+def test_a_damaged_time_on_a_snooze_does_not_stop_the_list(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    opened = publish(tmp_path, render)
+    tick(tmp_path, opened, "s:one")
+    (tmp_path / "decisions.jsonl").write_text(json.dumps(
+        {"id": "s:one", "decision": "snooze", "at": "whenever", "until": "2999-01-01"}) + "\n")
+
+    ledger = publish(tmp_path, render)
+
+    assert "the time the snooze for `s:one` was made in decisions.jsonl could not be read" in ledger
+    assert decisions(tmp_path)["s:one"]["decision"] == "snooze"  # the tick does not undo it on a guess
+
+
+def test_a_snooze_until_the_far_future_does_not_stop_the_list(tmp_path, render):
+    put_item(tmp_path, "s:one")
+    (tmp_path / "decisions.jsonl").write_text(json.dumps(
+        {"id": "s:one", "decision": "snooze", "until": "9999-12-31T23:00:00-10:00"}) + "\n")
+
+    ledger = publish(tmp_path, render)
+
+    assert "Snoozed (1)" in ledger and "could not be read" not in ledger
 
 
 def parsed(tmp_path):

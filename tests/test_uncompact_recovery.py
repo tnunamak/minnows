@@ -325,3 +325,62 @@ def test_a_summary_row_with_plain_text_as_its_message_is_counted():
     row = json.dumps({"type": "user", "message": OPENING})
 
     assert load_cli(SCRIPT, "uncompact_plain_message").cs.parse_boundaries([row]) == ([], 1)
+
+
+# --- malformed rows and side conversations ------------------------------------------------------
+
+def test_malformed_rows_do_not_end_recovery_with_a_traceback(tmp_path, monkeypatch, capsys):
+    uncompact = load_cli(SCRIPT, "uncompact_malformed")
+    project = tmp_path / "projects" / "-fixture"
+    project.mkdir(parents=True)
+    rows = [
+        [],  # a row that is not an object at all
+        said("user", "request"),
+        said("assistant", [{"type": "text", "text": "main answer"}]),
+        {"sessionId": SID, "type": "assistant", "timestamp": "2026-08-01T00:00:03Z",
+         "isSidechain": False, "message": None},
+        {"sessionId": SID, "type": "user", "timestamp": "2026-08-01T00:00:04Z",
+         "isSidechain": False, "message": None},
+        RECORD,
+        said("user", OPENING, isCompactSummary=True),
+    ]
+    write_log(project / f"{SID}.jsonl", rows)
+
+    run_main(uncompact, monkeypatch, [tmp_path / "projects"], SID)
+
+    out, err = capsys.readouterr()
+    assert 'Last context: "main answer"' in out, out + err
+    new_id = out.split("Recovered session created: ")[1].split()[0]
+    recovered = [json.loads(line) for line in (project / f"{new_id}.jsonl").read_text().splitlines()]
+    assert recovered[-1]["message"]["content"] == [{"type": "text", "text": "main answer"}]
+
+
+def test_the_snippet_and_last_real_message_never_come_from_a_side_conversation(
+        tmp_path, monkeypatch, capsys):
+    side = {"isSidechain": True, "agentId": "cafef00d1", "timestamp": "2026-08-01T00:00:02Z"}
+    rows = [
+        said("user", "request"),
+        said("assistant", [{"type": "text", "text": "main answer"}]),
+        said("assistant", [{"type": "text", "text": "side answer"}], **side),
+        said("user", "side prompt", **side),
+        RECORD,
+        said("user", OPENING, isCompactSummary=True),
+    ]
+
+    out, err, recovered = recover(tmp_path, monkeypatch, capsys, rows)
+
+    assert recovered == ["request", [{"type": "text", "text": "main answer"}]], out + err
+    assert 'Last context: "main answer"' in out, out + err
+    assert "side" not in out, out + err
+
+
+def test_trimming_trailing_noise_skips_malformed_and_side_rows():
+    uncompact = load_cli(SCRIPT, "uncompact_trim_malformed")
+    lines = [json.dumps(row) for row in [
+        said("assistant", [{"type": "text", "text": "main answer"}]),
+        said("assistant", [{"type": "text", "text": "side answer"}], isSidechain=True),
+        [],
+        {"sessionId": SID, "type": "user", "message": None},
+    ]]
+
+    assert uncompact.trim_trailing_noise(lines, len(lines)) == 1

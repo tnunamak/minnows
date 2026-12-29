@@ -93,9 +93,11 @@ export function stripNonProse(text) {
 
   // File-path-shaped tokens: at least one `/` with no spaces, optionally
   // with an extension — conservative, only strips clear path shapes.
+  // Letters, marks and numbers of every language count (café/menu, naïve/path.js),
+  // not only ASCII word characters.
   // A match starts where a run of these characters starts: tried from every place inside one long
   // run without a `/`, the search takes time with the square of its length.
-  out = out.replace(/(?<![\w.-])(?:[\w.-]+\/)+[\w.-]+/g, (m) => blank(m));
+  out = out.replace(/(?<![\p{L}\p{M}\p{N}_.-])(?:[\p{L}\p{M}\p{N}_.-]+\/)+[\p{L}\p{M}\p{N}_.-]+/gu, (m) => blank(m));
 
   // YAML frontmatter block.
   out = out.replace(/^---\r?\n[\s\S]*?\n---\r?\n/, (m) => blank(m));
