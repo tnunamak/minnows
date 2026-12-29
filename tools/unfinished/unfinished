@@ -56,6 +56,41 @@ def _step(label, script, *args, env=None):
     subprocess.run([sys.executable, str(LIB / script), *args], check=True, env=env or os.environ)
 
 
+def _group(uf):
+    """One model call over the checked items. A failed or late answer keeps the last grouping; the run goes on."""
+    from gaps import note_gap
+    failed = ""
+    try:
+        _step("cluster checked items", "cluster_top.py")
+    except (subprocess.CalledProcessError, OSError):
+        failed = "The grouping of checked items failed in the last run, so the grouping is from an earlier run."
+        print("unfinished run: grouping failed; going on with the last one", file=sys.stderr)
+    note_gap(uf.STATE / "gap-cluster.txt", failed)
+
+
+def _sync(uf):
+    """`convo sync`, going on when some sources could not be read; LEDGER.md then says so."""
+    from gaps import note_gap
+    print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
+    gap = uf.STATE / "gap-sync.txt"
+    try:
+        subprocess.run(["convo", "sync", "--json"], check=True, stdout=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError as stopped:
+        if stopped.returncode != 2:
+            raise
+        output = stopped.output
+    else:
+        note_gap(gap, "")
+        return
+    try:
+        text = (f"{int(json.loads(output)['failed'])} session source(s) could not be read, "
+                "so what they hold may be missing here. `convo sync --verbose` names them.")
+    except (ValueError, KeyError, TypeError):
+        text = "`convo sync` did not finish, so recent sessions may be missing here."
+    print(f"unfinished: {text}", file=sys.stderr)
+    note_gap(gap, text)
+
+
 def cmd_run(args):
     uf = _cfg()
     uf.ensure_dirs()
@@ -75,8 +110,7 @@ def cmd_run(args):
     except BlockingIOError:
         print("unfinished run: another run is in progress", file=sys.stderr)
         return 0
-    print(f"{dt.datetime.now():%H:%M:%S} convo sync", file=sys.stderr, flush=True)
-    subprocess.run(["convo", "sync"], check=True, stdout=subprocess.DEVNULL)
+    _sync(uf)
     _step("segment sessions", "extract_sessions.py", since)
     _step("ingest T3", "ingest_t3.py", since)
     _step("ingest structured sources", "ingest_structured.py")
@@ -92,7 +126,7 @@ def cmd_run(args):
     _step("dedup", "dedup.py")
     _step("render (before checks)", "render.py")
     _step("check top items", "resolve_agentic.py", check_n)
-    _step("cluster checked items", "cluster_top.py")
+    _group(uf)
     _step("render", "render.py")
     print(f"done: {uf.DATA / 'LEDGER.md'}", file=sys.stderr)
     return 0
@@ -119,8 +153,8 @@ def _decide(uf, iid, decision, extra):
         e["until"] = (now + dt.timedelta(days=days)).isoformat()
     else:
         e["note"] = " ".join(extra)
-    with open(uf.DATA / "decisions.jsonl", "a") as f:
-        f.write(json.dumps(e) + "\n")
+    from decisions import append_decisions
+    append_decisions(uf.DATA / "decisions.jsonl", [e])
     print(f"{decision}: {it['id']} — {it.get('next_action') or it.get('title')}")
 
 
@@ -185,15 +219,15 @@ def cmd_self_test(_args):
               not materialize.quote_ok("migrate billing service to the new queue cluster", src))
         check("since_default is a date 30 days back",
               uf.since_default() == (dt.date.today() - dt.timedelta(days=30)).isoformat())
-        # tick import: only from the generation that was last rendered
-        Path(tmp, ".generation").write_text("gen1")
+        # tick import
         Path(tmp, "LEDGER.md").write_text("<!-- generation: gen1 -->\n### 1. [x] Do a thing\n`s:abc123` · p\n"
                                           "- [x] **Other** — why `pr:o/r#1`\n- [ ] **Open** `s:keep`\n")
         n = render.import_ticks()
         ids = [json.loads(line)["id"] for line in open(Path(tmp, "decisions.jsonl"))]
         check("ticked boxes import as decisions", n == 2 and set(ids) == {"s:abc123", "pr:o/r#1"})
         Path(tmp, ".generation").write_text("gen2")
-        check("ticks from a stale generation are ignored", render.import_ticks() == 0)
+        os.unlink(Path(tmp, "decisions.jsonl"))
+        check("ticks from an older copy still count", render.import_ticks() == 2)
     print("self-test:", "FAILED " + ", ".join(failures) if failures else "passed")
     return 1 if failures else 0
 

@@ -82,6 +82,7 @@ class RenderTest(unittest.TestCase):
         parked = output.split('## Parked projects:', 1)[1].split('## ', 1)[0]
         self.assertIn('**org/repo3**: 2 open PRs', parked)
         self.assertIn('**org/repo6**: 2 open PRs', parked)
+        self.assertNotIn('- [ ]', parked)
         for group in (0, 1, 2, 4, 5):
             self.assertNotIn(f'**org/repo{group}**', parked)
         records = {x['id']:x for x in map(json.loads,(self.data/'ledger.jsonl').read_text().splitlines())}

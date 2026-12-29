@@ -22,6 +22,7 @@ Run `convo --help` for usage. No third-party dependencies (stdlib only).
 """
 
 import argparse
+import errno
 import hashlib
 import io
 import json
@@ -34,6 +35,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field, asdict, replace
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -135,6 +137,8 @@ class Session:
     # User text of a whole-document source that the unfiltered views leave out, for --from-user:
     # [(index of the turn that follows it, Turn)].
     held: list = field(default_factory=list)
+    # User messages with text that a tail load dropped from the front of ``turns``.
+    users_dropped: int = 0
 
     @property
     def started(self) -> Optional[str]:
@@ -164,6 +168,30 @@ class Session:
 
 SYS_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 MULTINEWLINE_RE = re.compile(r"\n{3,}")
+
+
+class _Turns(list):
+    """The turns of a session, or with ``keep`` only those of its last ``keep`` exchanges.
+
+    ``show -n`` prints a few exchanges of a log that may hold hundreds of megabytes, so the older
+    ones are let go while the log is read. An exchange starts at a user turn.
+    """
+
+    def __init__(self, keep: Optional[int] = None):
+        super().__init__()
+        self.keep, self.users, self.users_dropped = keep, 0, 0
+
+    def append(self, turn: "Turn") -> None:
+        super().append(turn)
+        if not self.keep or turn.role != "user":
+            return
+        self.users += 1
+        if self.users > self.keep:
+            first = next(i for i, t in enumerate(self) if t.role == "user")
+            second = next(i for i in range(first + 1, len(self)) if self[i].role == "user")
+            self.users_dropped += bool(self[first].text.strip())
+            self.users -= 1
+            del self[:second]
 
 
 def clean_text(text: Any) -> str:
@@ -480,8 +508,8 @@ def _queued_prompt(row: dict) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
-def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
-                               parse_errors: Optional[list] = None) -> tuple[Optional[str], list[Turn]]:
+def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool, parse_errors: Optional[list] = None,
+                               keep: Optional[int] = None, events_text: bool = True) -> tuple[Optional[str], _Turns]:
     """Shared row-walk for Claude Code's per-turn JSONL schema.
 
     `want_sidechain` selects which rows to keep: False for a main-thread session file
@@ -491,7 +519,8 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
     turn-building logic is identical — only the filter differs.
     """
     cwd = None
-    turns: list[Turn] = []
+    turns = _Turns(keep)
+    result_text, input_text = _event_formatters(keep, events_text)
     marks = sender_lib.ChannelTracker("claude-agent" if want_sidechain else "claude")
 
     for row in _read_jsonl(path, parse_errors=parse_errors):
@@ -534,7 +563,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                         events.append({
                             "kind": "tool_result",
                             "name": b.get("tool_use_id", ""),
-                            "text": _stringify_tool_result(b.get("content", "")),
+                            "text": result_text(b.get("content", "")),
                         })
                 if text_parts:
                     text = "\n\n".join(text_parts)
@@ -568,7 +597,7 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
                                        "text": clean_text(b.get("thinking", ""))})
                     elif bt == "tool_use":
                         events.append({"kind": "tool_use", "name": b.get("name", ""),
-                                       "text": _stringify_tool_input(b.get("input", {}))})
+                                       "text": input_text(b.get("input", {}))})
             elif isinstance(content, str):
                 t = clean_text(content)
                 if t:
@@ -577,18 +606,20 @@ def _parse_claude_jsonl_turns(path: Path, *, want_sidechain: bool,
             # but keep each text block separate so "final" mode can pick the true last one.
             _append_assistant(turns, ts, text_parts, events)
 
+    _format_events(turns)
     return cwd, turns
 
 
-def load_claude(path: Path) -> Optional[Session]:
+def load_claude(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Claude Code: ~/.claude/projects/<slug>/<sessionId>.jsonl"""
     session_id = _stem(path)
     parse_errors: list = []
-    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=False, parse_errors=parse_errors)
+    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=False, parse_errors=parse_errors,
+                                           keep=keep, events_text=events_text)
     if not turns:
         return None
     return Session("claude", session_id, str(path), cwd, path.stat().st_mtime, turns,
-                    parse_errors=parse_errors)
+                    parse_errors=parse_errors, users_dropped=turns.users_dropped)
 
 
 def _claude_agent_meta(path: Path) -> dict:
@@ -604,7 +635,7 @@ def _claude_agent_meta(path: Path) -> dict:
         return {}
 
 
-def load_claude_agent(path: Path) -> Optional[Session]:
+def load_claude_agent(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Claude Code subagent transcript: <slug>/<sessionId>/subagents/agent-<agentId>.jsonl
 
     A distinct physical source from its parent session, NOT merged into the main thread.
@@ -614,7 +645,8 @@ def load_claude_agent(path: Path) -> Optional[Session]:
     agent_id = _stem(path).removeprefix("agent-")
     parent_session_id = path.parent.parent.name  # <session-id>/subagents/agent-*.jsonl
     parse_errors: list = []
-    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=True, parse_errors=parse_errors)
+    cwd, turns = _parse_claude_jsonl_turns(path, want_sidechain=True, parse_errors=parse_errors,
+                                           keep=keep, events_text=events_text)
     if not turns:
         return None
     meta = _claude_agent_meta(path)
@@ -623,17 +655,18 @@ def load_claude_agent(path: Path) -> Optional[Session]:
     label = f"{parent_session_id}/agent-{agent_id}"
     tag = f"[{agent_type}] {description}".strip()
     session = Session("claude-agent", label, str(path), cwd, path.stat().st_mtime, turns,
-                       parse_errors=parse_errors)
+                       parse_errors=parse_errors, users_dropped=turns.users_dropped)
     session.parent_session_id = parent_session_id
     session.agent_tag = tag
     return session
 
 
-def load_codex(path: Path) -> Optional[Session]:
+def load_codex(path: Path, keep: Optional[int] = None, events_text: bool = True) -> Optional[Session]:
     """Codex CLI: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl"""
     session_id = _stem(path).replace("rollout-", "")
     cwd = None
-    turns: list[Turn] = []
+    turns = _Turns(keep)
+    result_text, input_text = _event_formatters(keep, events_text)
     held: list = []
     seen_first_user = False
     parse_errors: list = []
@@ -670,7 +703,7 @@ def load_codex(path: Path) -> Optional[Session]:
             # role == "developer"/"system" → ignore
         elif ptype in ("function_call", "custom_tool_call"):
             ev = {"kind": "tool_use", "name": p.get("name", ""),
-                  "text": _stringify_tool_input(p.get("arguments", p.get("input", "")))}
+                  "text": input_text(p.get("arguments", p.get("input", "")))}
             if not turns or turns[-1].role != "assistant":
                 turns.append(Turn("assistant", "", ts))
             turns[-1].events.append(ev)
@@ -678,7 +711,7 @@ def load_codex(path: Path) -> Optional[Session]:
             if card := marks.take_codex_card(row):
                 held.append((len(turns), Turn("user", card, ts, channel=sender_lib.CH_AGENT_CARD)))
             ev = {"kind": "tool_result", "name": p.get("call_id", ""),
-                  "text": _stringify_tool_result(p.get("output", ""))}
+                  "text": result_text(p.get("output", ""))}
             if not turns or turns[-1].role != "assistant":
                 turns.append(Turn("assistant", "", ts))
             turns[-1].events.append(ev)
@@ -690,8 +723,9 @@ def load_codex(path: Path) -> Optional[Session]:
 
     if not turns:
         return None
+    _format_events(turns)
     return Session("codex", session_id, str(path), cwd, path.stat().st_mtime, turns,
-                    parse_errors=parse_errors, held=held)
+                    parse_errors=parse_errors, held=held, users_dropped=turns.users_dropped)
 
 
 def load_gemini(path: Path) -> Optional[Session]:
@@ -1110,6 +1144,27 @@ def _codex_text(content: Any) -> str:
                 parts.append(b)
         return "\n".join(p for p in parts if p)
     return ""
+
+
+def _event_formatters(keep: Optional[int], wanted: bool) -> tuple:
+    """(tool result, tool input) -> the text of the event.
+
+    A load formats no more than is read of it: nothing for a reader that skips events, and for a tail
+    load only those of the turns left after the read, by ``_format_events``. An event counts either way.
+    """
+    if not wanted:
+        return (lambda _content: ""), (lambda _content: "")
+    if keep is None:
+        return _stringify_tool_result, _stringify_tool_input
+    return (lambda content: partial(_stringify_tool_result, content),
+            lambda content: partial(_stringify_tool_input, content))
+
+
+def _format_events(turns: list) -> None:
+    for turn in turns:
+        for event in turn.events:
+            if callable(event["text"]):
+                event["text"] = event["text"]()
 
 
 def _stringify_tool_input(inp: Any, limit: int = 1500) -> str:
@@ -1807,7 +1862,9 @@ def load_sessions(candidates: list[tuple[str, Path]], project_filter: Optional[s
         if not _candidate_may_match_project(h, p, project_filter):
             continue
         try:
-            s = HARNESSES[h]["loader"](p)
+            # grep, the only caller, searches what was said: not the tool calls and results.
+            options = {"events_text": False} if h in _TRIMMING_LOADERS else {}
+            s = HARNESSES[h]["loader"](p, **options)
         except Exception as exc:  # noqa: BLE001 — report partial results honestly
             if errors is not None:
                 errors.append(f"{p}: {exc}")
@@ -1881,24 +1938,31 @@ def _require_ledger():
 def _ledger_staleness(ledger) -> dict:
     """How far the ledger has drifted from disk, right now.
 
-    "Stale" means: candidate source files exist on disk that this ledger has never
-    recorded at all (any status, including 'missing' — once seen is still known).
-    This is a different question from `status()`'s per-source-status counts, which
-    describe sources the ledger DOES know about.
-
-    Cost: one glob-only pass over every harness root (`_ledger_sources()`, no file
-    reads or parsing) plus one indexed path SELECT. Both are the same bounded
-    operations `sync` already performs on every run, so paying it again on `search`/
-    `status` is proportional to a full sync, not to a fresh full scan of file
-    contents. On a real ~8.7k-source tree this took ~0.2s. If that ever becomes the
-    bottleneck for a much larger tree, cap it (e.g. stop after N unknown paths)
-    rather than skipping it, since a skipped check reintroduces the exact silent
-    false-negative this exists to prevent.
+    "Stale" means new logical paths, known paths whose size or mtime differs
+    from the snapshot, or known paths whose current metadata could not be read.
+    This is a diagnostic only: no contents are read and no sync is started.
     """
-    on_disk = {str(_logical(path)) for _harness, path in _ledger_sources()}
-    known = ledger.known_source_paths()
-    unknown = len(on_disk - known)
-    return {"stale": unknown > 0, "unindexed_sources": unknown, "sources_on_disk": len(on_disk)}
+    on_disk = {}
+    for _harness, path in _ledger_sources():
+        on_disk.setdefault(str(_logical(path)), []).append(path)
+    known = ledger.known_source_stats()
+    unknown = len(on_disk.keys() - known.keys())
+    changed, unreadable = 0, 0
+    for key in on_disk.keys() & known.keys():
+        differs = failed = False
+        for path in on_disk[key]:
+            try:
+                info = path.stat()
+                size, mtime_ns = known[key]
+                # A .jsonl.zst is a frozen copy that keeps the log's mtime: its own size says nothing about growth.
+                differs |= info.st_mtime_ns != mtime_ns or (not _is_zst_log(path) and info.st_size != size)
+            except OSError:
+                failed = True
+        changed += differs
+        unreadable += failed
+    return {"stale": bool(unknown or changed or unreadable),
+            "unindexed_sources": unknown, "changed_sources": changed,
+            "unreadable_sources": unreadable, "sources_on_disk": len(on_disk)}
 
 
 def _turn_channel(harness: str, turn: Turn) -> Optional[str]:
@@ -2192,6 +2256,27 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
     return cwd, out
 
 
+def _unread_reply(harness: str, row: dict) -> bool:
+    """A row that says it is the assistant's and holds text, whatever it calls that text.
+
+    Looked at only when the row gave no reply: a sign that the harness has changed its format.
+    """
+    if row.get("isSidechain"):
+        return False
+    message = next((row[key] for key in ("message", "payload") if isinstance(row.get(key), dict)), row)
+    # Claude also files copies of requests, with their roles; its conversation rows have a uuid.
+    if row.get("type") != "assistant" and not (
+            message.get("role") == "assistant" and (harness != "claude" or row.get("uuid"))):
+        return False
+    content = message.get("content", message.get("parts"))
+    if isinstance(content, str):
+        return bool(clean_text(content))
+    return isinstance(content, list) and any(
+        isinstance(block, dict) and not block.get("thought")
+        and block.get("type") not in ("thinking", "reasoning", "tool_use", "toolCall", "tool_result")
+        and bool(clean_text(block.get("text"))) for block in content)
+
+
 def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) -> _StreamParse:
     """Normalize a Claude/Codex/Qwen/Pi source through a disk spool, not a Session list."""
     session_id = _session_id(harness, path)
@@ -2201,6 +2286,7 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
     partial_error_samples: list[str] = []
     pending_error: Optional[str] = None
     message_bytes = 0
+    read_replies = unread_replies = 0
     read_metrics = _JsonlReadMetrics()
     temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     spool_path: Optional[Path] = None
@@ -2286,6 +2372,10 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                 held: list = []
                 cwd, messages = _normalized_jsonl_row(harness, row, cwd, held)
                 marks.channel(row)
+                if any(role == "assistant" for role, _text, _timestamp in messages):
+                    read_replies += 1
+                elif _unread_reply(harness, row):
+                    unread_replies += 1
                 for role, text, timestamp in messages:
                     if role == "assistant":
                         append_assistant(spool, text, timestamp)
@@ -2304,14 +2394,18 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
             spool_path.unlink(missing_ok=True)
         raise
     partial_error_count = malformed_error_count + other_partial_count
+    unknown_format = unread_replies > read_replies
+    partial_error_count += unknown_format
     status = "partial" if partial_error_count else ("pending" if pending_error else "present")
     if partial_error_count:
         reasons = []
+        if unknown_format:
+            reasons.append(f"{ledger_lib.UNKNOWN_FORMAT}: {unread_replies} reply row(s) hold text convo cannot read")
         if malformed_error_count:
             reasons.append(f"{malformed_error_count} malformed JSONL row(s)")
         if other_partial_count:
             reasons.append(f"{other_partial_count} other partial diagnostic(s)")
-        error = ", ".join(reasons) + ": " + "; ".join(partial_error_samples)
+        error = ", ".join(reasons) + (": " + "; ".join(partial_error_samples) if partial_error_samples else "")
     else:
         error = pending_error
     if not message_bytes and status == "present":
@@ -2328,6 +2422,22 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
 
 def _policy_version(harness: str) -> str:
     return LEDGER_CLAUDE_POLICY_VERSION if harness == "claude" else LEDGER_POLICY_VERSION
+
+
+# What a later run may not meet again. Anything else is taken to be about the file itself.
+_ERRNOS_OF_THE_MOMENT = frozenset({errno.ENOSPC, errno.EDQUOT, errno.ENOMEM, errno.EMFILE, errno.ENFILE,
+                                  errno.EAGAIN, errno.EINTR, errno.EIO, errno.EBUSY, errno.ESTALE, errno.ETIMEDOUT})
+
+
+def _of_the_moment(error: Exception) -> bool:
+    return isinstance(error, MemoryError) or isinstance(error, OSError) and error.errno in _ERRNOS_OF_THE_MOMENT
+
+
+def _cached_of_the_moment(outcome: dict) -> bool:
+    """An older convo cached these like a damaged file; the text of the error is what it kept."""
+    detail = outcome["parser_error"] or ""
+    return outcome["source_status"] == "corrupt" and detail.startswith(
+        tuple(f"[Errno {number}]" for number in _ERRNOS_OF_THE_MOMENT))
 
 
 def _cmd_sync_with_ledger(ledger, args):
@@ -2412,7 +2522,7 @@ def _cmd_sync_with_ledger(ledger, args):
         source_cap = max_source_bytes if harness in WHOLE_DOCUMENT_HARNESSES else None
         current_outcome = ledger.current_source_outcome(
             harness, path, stat_result, parser_version, policy_version, source_cap)
-        if current_outcome is not None:
+        if current_outcome is not None and not _cached_of_the_moment(current_outcome):
             current_status = current_outcome["source_status"]
             unchanged += 1
             if current_status == "skipped":
@@ -2565,8 +2675,10 @@ def _cmd_sync_with_ledger(ledger, args):
         except SyncWriteError:
             raise
         except Exception as exc:  # Preserve the last successful snapshot on every failure.
+            # A record without a parser version is never current, so the next run reads the file again.
             stage(lambda harness=harness, path=path, stat_result=stat_result, exc=exc,
-                         parser_version=parser_version, policy_version=policy_version, source_cap=source_cap:
+                         parser_version="" if _of_the_moment(exc) else parser_version,
+                         policy_version=policy_version, source_cap=source_cap:
                   ledger.record_parse_failure(harness, path, stat_result, exc, parser_version,
                                               policy_version, source_cap))
             failed += 1
@@ -2616,8 +2728,31 @@ def cmd_sync(args):
 
 
 def _stale_warning(staleness: dict) -> str:
-    return (f"convo: ledger is stale — {staleness['unindexed_sources']} source(s) on disk are not "
-            f"indexed; run 'convo sync'")
+    parts = []
+    if staleness["unindexed_sources"]:
+        parts.append(f"{staleness['unindexed_sources']} source(s) on disk are not indexed")
+    if staleness["changed_sources"]:
+        parts.append(f"{staleness['changed_sources']} source(s) changed since sync")
+    if staleness["unreadable_sources"]:
+        parts.append(f"{staleness['unreadable_sources']} source(s) could not be checked")
+    return f"convo: ledger is stale — {'; '.join(parts)}; run 'convo sync'"
+
+
+def _format_warning(ledger) -> Optional[str]:
+    count = ledger.unknown_format_sources()
+    if not count:
+        return None
+    return (f"convo: {count} source(s) are in a format convo does not know, so messages from them are missing; "
+            "update convo")
+
+
+def _warn_about_gaps(ledger) -> None:
+    """Say on stderr what the answer that follows may be missing."""
+    staleness = _ledger_staleness(ledger)
+    if staleness["stale"]:
+        print(_stale_warning(staleness), file=sys.stderr)
+    if warning := _format_warning(ledger):
+        print(warning, file=sys.stderr)
 
 
 def cmd_status(args):
@@ -2626,11 +2761,16 @@ def cmd_status(args):
         staleness = _ledger_staleness(ledger)
         status["stale"] = staleness["stale"]
         status["unindexed_sources"] = staleness["unindexed_sources"]
+        status["changed_sources"] = staleness["changed_sources"]
+        status["unreadable_sources"] = staleness["unreadable_sources"]
+        status["unknown_format_sources"] = ledger.unknown_format_sources()
         if args.json:
             print(json.dumps(status, sort_keys=True))
             return
         verdict = _stale_warning(staleness) if staleness["stale"] else "convo: ledger is fresh — all sources on disk are indexed"
         print(verdict)
+        if warning := _format_warning(ledger):
+            print(warning)
         source_counts = ", ".join(f"{key}={value}" for key, value in sorted(status["sources"].items())) or "none"
         print(f"convo ledger: {status['messages']} messages; sources: {source_counts}; "
               f"parser-failures={status['parser_failures']}; partial={status['partial_sources']}; "
@@ -2651,9 +2791,7 @@ def cmd_search(args):
     if args.limit < 1:
         sys.exit("convo: --limit must be at least 1")
     with _require_ledger() as ledger:
-        staleness = _ledger_staleness(ledger)
-        if staleness["stale"]:
-            print(_stale_warning(staleness), file=sys.stderr)
+        _warn_about_gaps(ledger)
         if args.from_user:
             _search_from_user(args, ledger)
             return
@@ -2685,9 +2823,7 @@ def cmd_find(args):
     except ValueError as exc:
         sys.exit(f"convo: {str(exc).replace('--since', '--before')}")
     with _require_ledger() as ledger:
-        staleness = _ledger_staleness(ledger)
-        if staleness["stale"]:
-            print(_stale_warning(staleness), file=sys.stderr)
+        _warn_about_gaps(ledger)
         results = ledger.find(args.question, args.limit, since=_search_floor(args.since), before=before)
     if args.json:
         print(json.dumps({"schema_version": ledger_lib.SCHEMA_VERSION, "results": results}, indent=2))
@@ -2700,7 +2836,9 @@ def cmd_find(args):
         line = (f"{result['harness']}:{result['session_id']}{copies} {_short_ts(result['timestamp'])} "
                 f"{result['project'] or ''} | {result['role']}: {' '.join(result['excerpt'].split())[:300]}")
         print(_terminal_safe(" ".join(line.split())))
-    print("next: convo show <id>; not there? raise --limit, or ask again with the words used at the time")
+    print(f"next: convo show <id>; find ranks at most {ledger_lib.FIND_MESSAGES} matching messages; "
+          "raising --limit only shows more conversations from those messages. "
+          "Not there? Narrow --since/--before, or use the words used at the time.")
 
 
 # --------------------------------------------------------------------------------------
@@ -3314,10 +3452,28 @@ def _gemini_ids(candidates: list[tuple[str, Path]], target: str) -> list[tuple[t
     return found
 
 
-def _pick_session(args, require: bool = True) -> Optional[Session]:
+# The loaders that take ``keep`` and ``events_text``, for a reader that needs less than the whole session.
+_TRIMMING_LOADERS = frozenset({"claude", "claude-agent", "codex"})
+
+
+def _tail_loader(n: Optional[int], mode: str):
+    """``load(harness, path)`` for ``show -n``; None where the whole session is wanted."""
+    if n is None or n < 1:
+        return None
+
+    def load(harness: str, path: Path) -> Optional[Session]:
+        loader = HARNESSES[harness]["loader"]
+        if harness not in _TRIMMING_LOADERS:
+            return loader(path)
+        return loader(path, keep=n, events_text=mode == "full")
+
+    return load
+
+
+def _pick_session(args, require: bool = True, tail=None) -> Optional[Session]:
     """Resolve a single session from --session id/path, or the most recent match."""
     target = args.session
-    load = _load_with_held if getattr(args, "from_user", False) else None
+    load = _load_with_held if getattr(args, "from_user", False) else tail
     if target:
         p = Path(target).expanduser()
         if p.exists() and p.is_file():
@@ -3382,7 +3538,7 @@ def _pick_session(args, require: bool = True) -> Optional[Session]:
         if not _candidate_may_match_project(h, p, proj):
             continue
         try:
-            pk = HARNESSES[h]["peek"](p) or (load and load(h, p))
+            pk = HARNESSES[h]["peek"](p) or (load and load is not tail and load(h, p))
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{p}: {exc}")
             continue
@@ -3416,13 +3572,13 @@ def _report_partial_session(s: Session, recovered: Optional[int] = None) -> None
         return
     n = len(s.parse_errors)
     if recovered is None:
-        recovered = sum(1 for t in s.turns if t.role == "user" and t.text.strip())
+        recovered = s.users_dropped + sum(1 for t in s.turns if t.role == "user" and t.text.strip())
     print(f"convo: partial session {s.path}: {n} unparseable line(s) skipped, "
           f"{recovered} user message(s) recovered", file=sys.stderr)
 
 
 def cmd_show(args):
-    s = _pick_session(args)
+    s = _pick_session(args, tail=_tail_loader(args.n, args.mode))
     if s is None:
         sys.exit("convo: no readable messages in that session")
     if getattr(args, "from_user", False):

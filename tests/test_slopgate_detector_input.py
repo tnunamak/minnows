@@ -67,3 +67,29 @@ def test_front_matter_with_windows_line_ends_is_not_read_as_prose(tmp_path):
     front = "---\r\ntitle: " + WEAK + "\r\n---\r\n"
     assert check(tmp_path, front + "Short.\r\n") == (0, [])
     assert ("game-changer", 4) in check(tmp_path, front + WEAK + "\r\n")[1]
+
+
+def test_one_very_long_word_does_not_leave_the_draft_unchecked(tmp_path):
+    # A million characters: minutes for a search that retries from every place in the word.
+    _, found = check(tmp_path, WEAK + "\n\n" + "a" * 1_000_000 + "\n")
+
+    assert ("game-changer", 1) in found
+
+
+def test_paths_are_left_out_as_before(tmp_path):
+    script = """
+    import { stripNonProse } from %s;
+    const before = /(?:[\\w.-]+\\/)+[\\w.-]+(?:\\.\\w+)?/g;  // the search that took square time
+    const letters = ['a', 'b', '.', '/', '/', '-', '_', ' ', '\\n', 'é'];
+    let seed = 7, differ = [];
+    for (let run = 0; run < 20000; run++) {
+      let text = '';
+      for (let at = 0; at < run %% 40; at++) text += letters[(seed = (seed * 1103515245 + 12345) %% 2147483648) %% letters.length];
+      const expected = text.replace(before, (m) => m.replace(/[^\\n]/g, ' '));
+      if (stripNonProse(text) !== expected) differ.push(text);
+    }
+    console.log(JSON.stringify(differ.slice(0, 5)));
+    """ % json.dumps((DETECTOR / "strip.mjs").as_uri())
+    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+
+    assert json.loads(result.stdout or "null") == [], result.stderr

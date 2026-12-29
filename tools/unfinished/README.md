@@ -40,6 +40,7 @@ Everything personal lives in one folder: `$UNFINISHED_HOME`, default `~/Document
 | Path | Contents |
 |---|---|
 | `LEDGER.md` | the ledger. Tick a box to close an item; the next run records it. |
+| `LEDGER.kept-*.md` | your copy of `LEDGER.md`, kept when you typed more than ticks into it |
 | `ledger.jsonl` | the same items, machine-readable, with stable ids |
 | `evidence/<id>.md` | the redacted source excerpt and later evidence for each item |
 | `decisions.jsonl` | your closes, drops and snoozes. Append-only, and it always wins over the pipeline. |

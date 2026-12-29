@@ -25,9 +25,12 @@ from typing import Iterable, Optional
 
 
 SCHEMA_VERSION = 3
+# How the reason of a partial source starts when its harness writes something convo no longer reads.
+UNKNOWN_FORMAT = "unrecognized format"
 DEFAULT_DATA_HOME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "minnows" / "convo"
 DEFAULT_MAX_SOURCE_BYTES = 64 * 1024 * 1024
 SYNC_BATCH_SIZE = 250
+INSERT_ROWS = 160  # six values each, under the 999 parameters an older SQLite allows in a statement
 SYNC_BATCH_MESSAGE_BYTES = 8 * 1024 * 1024
 
 
@@ -493,7 +496,13 @@ class Ledger:
             source_id = cursor.lastrowid
         rows = []
         first_note = None
-        insert = "INSERT INTO messages(source_id, ordinal, role, text, message_ts, channel) VALUES (?, ?, ?, ?, ?, ?)"
+
+        def insert(rows: list) -> None:
+            # One statement for many rows. The full-text index is fed by a trigger, and SQLite writes
+            # that index out at the end of each statement, so a row a statement costs twice the time.
+            conn.execute("INSERT INTO messages(source_id, ordinal, role, text, message_ts, channel) VALUES "
+                         + ",".join(["(?,?,?,?,?,?)"] * len(rows)), [value for row in rows for value in row])
+
         ordinal = 0
         for message in source.messages:
             if message.held:
@@ -505,11 +514,11 @@ class Ledger:
                 ordinal += 1
             if message.agent_note and message.timestamp and (first_note is None or message.timestamp < first_note):
                 first_note = message.timestamp
-            if len(rows) >= 500:
-                conn.executemany(insert, rows)
+            if len(rows) >= INSERT_ROWS:
+                insert(rows)
                 rows.clear()
         if rows:
-            conn.executemany(insert, rows)
+            insert(rows)
         if first_note:
             conn.execute("INSERT INTO sender_facts(key, value) VALUES ('marks_since', ?) "
                          "ON CONFLICT(key) DO UPDATE SET value = min(value, excluded.value)", (first_note,))
@@ -518,7 +527,7 @@ class Ledger:
                              parser_version: str = "", policy_version: str = "",
                              source_cap: Optional[int] = None) -> None:
         """Record failure metadata without touching the last known-good message rows."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             conn.execute("""
                 INSERT INTO source_files(harness, path, size, mtime_ns, device, inode, ctime_ns,
@@ -590,7 +599,7 @@ class Ledger:
 
     def record_access_failure(self, harness: str, path: Path, error: Exception) -> None:
         """Keep an inaccessible discovered path from being mislabeled as disappeared."""
-        detail = str(error).splitlines()[0][:500]
+        detail = (str(error).splitlines() or [type(error).__name__])[0][:500]
         def record(conn):
             existing = conn.execute("SELECT id FROM source_files WHERE path = ?", (str(path),)).fetchone()
             if existing:
@@ -641,6 +650,11 @@ class Ledger:
             return cursor.rowcount
         return self._write(mark)
 
+    def unknown_format_sources(self) -> int:
+        return self._connect().execute(
+            "SELECT COUNT(*) FROM source_files WHERE source_status = 'partial' AND parser_error LIKE ?",
+            (UNKNOWN_FORMAT + "%",)).fetchone()[0]
+
     def status(self) -> dict:
         conn = self._connect()
         status_counts = {row["source_status"]: row["count"] for row in conn.execute(
@@ -663,6 +677,11 @@ class Ledger:
         """Every path this ledger has ever recorded, of any status — for a staleness diff."""
         conn = self._connect()
         return {row["path"] for row in conn.execute("SELECT path FROM source_files")}
+
+    def known_source_stats(self) -> dict[str, tuple[int, int]]:
+        """Previously observed size and mtime for the staleness diagnostic only."""
+        return {row["path"]: (row["size"], row["mtime_ns"])
+                for row in self._connect().execute("SELECT path, size, mtime_ns FROM source_files")}
 
     @staticmethod
     def _fts_query(query: str) -> Optional[str]:

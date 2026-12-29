@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'tools/unfinished/lib'))
 
 class LinkTest(unittest.TestCase):
     def test_unchanged_metadata_refresh_preserves_native_session_link(self):
@@ -29,7 +30,7 @@ class LinkTest(unittest.TestCase):
             ''')
             source.close()
             cfg = types.ModuleType('uf_config')
-            cfg.CFG = {'t3': True}; cfg.CONVO_LEDGER = convo; cfg.WORK_DB = work
+            cfg.CFG = {'t3': True}; cfg.CONVO_LEDGER = convo; cfg.WORK_DB = work; cfg.STATE = directory
             cfg.since_default = lambda: '2026-10-01'
             spec = importlib.util.spec_from_file_location('ingest_t3', ROOT / 'tools/unfinished/lib/ingest_t3.py')
             ingestion = importlib.util.module_from_spec(spec)

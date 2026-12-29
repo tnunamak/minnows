@@ -23,7 +23,7 @@ from typing import Optional
 
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 
-# The marker Claude Code injects as a `user` message at a compaction boundary.
+# The wording of the summary that Claude Code injects as a `user` message after a compaction.
 COMPACTION_MARKER = "continued from a previous conversation"
 
 
@@ -154,32 +154,56 @@ def cwd_from_lines(lines: list[str]) -> Optional[str]:
 # Compaction boundaries
 # --------------------------------------------------------------------------------------
 
-def parse_boundaries(lines: list[str]) -> list[dict]:
+def _reads_as_summary(row: dict) -> bool:
+    """Whether a row opens with the words of a compaction summary; a quote further in does not."""
+    message = row.get("message")
+    content = message.get("content") if isinstance(message, dict) else message
+    if isinstance(content, list):
+        texts = [block.get("text") for block in content if isinstance(block, dict)]
+        content = next((text for text in texts if isinstance(text, str) and text.strip()), "")
+    return (isinstance(content, str)
+            and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
+
+
+def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
     """Find all compaction boundaries in a session's JSONL lines.
 
-    A boundary is a `user` line whose `message.content` is a string containing the
-    COMPACTION_MARKER (Claude Code's "continued from a previous conversation..." summary).
+    A boundary is the `user` row that Claude Code flags `isCompactSummary`; the wording
+    and the shape of its content do not matter. Claude Code also files a `compact_boundary`
+    system record before each summary. A record that no flagged summary follows, and a row
+    that opens like a summary but has no flag, are counted and not listed, so that a changed
+    format is not mistaken for a session that never compacted.
     A single file may contain several (the session compacted multiple times).
 
-    Returns a list of dicts, in file order:
+    Returns (boundaries, unmatched count). The boundaries are dicts, in file order:
         {
-          "boundary_line":  index of the marker line,
+          "boundary_line":  index of the summary line,
           "last_real_line": index of the last real user/assistant message BEFORE it
                             (or None if none found),
           "snippet":        short preview of the last assistant text before the boundary,
         }
     """
     boundaries: list[dict] = []
+    unmatched, open_record = 0, False
     for i, line in enumerate(lines):
         try:
             d = json.loads(line)
         except (json.JSONDecodeError, TypeError):
             continue
+        if d.get("isSidechain"):
+            continue
+        if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
+            unmatched += open_record
+            open_record = True
+            continue
         if d.get("type") != "user":
             continue
-        content = d.get("message", {}).get("content", "")
-        if not isinstance(content, str) or COMPACTION_MARKER not in content:
+        if not d.get("isCompactSummary"):
+            if _reads_as_summary(d):
+                unmatched += 1
+                open_record = False  # its record, if any, is the same compaction
             continue
+        open_record = False
 
         # Last real user/assistant message before the boundary.
         last_real = None
@@ -216,4 +240,4 @@ def parse_boundaries(lines: list[str]) -> list[dict]:
             "last_real_line": last_real,
             "snippet": snippet or "(no text snippet available)",
         })
-    return boundaries
+    return boundaries, unmatched + open_record

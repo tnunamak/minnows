@@ -1,6 +1,7 @@
 """Regression tests for the stdlib-only convo CLI."""
 
 import contextlib
+import errno
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -1134,6 +1135,8 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn("\x1b", stdout)
         self.assertEqual(len(stdout.splitlines()), 2)      # the conversation, and what to do next
+        self.assertIn(f"at most {convo.ledger_lib.FIND_MESSAGES} matching messages", stdout)
+        self.assertIn("raising --limit only shows more conversations from those messages", stdout)
 
     def test_search_human_output_sanitizes_ids_and_quotes_next_command(self):
         source = convo.ledger_lib.ParsedSource(
@@ -1310,6 +1313,80 @@ class LedgerTests(unittest.TestCase):
         # existing keys are untouched — machine consumers keyed on them still work.
         self.assertEqual(payload["messages"], 2)
         self.assertIn("sources", payload)
+
+    def test_known_source_growth_warns_without_syncing(self):
+        path = self.claude_path("continued.jsonl")
+        self.write_claude(path, "original indexed phrase", "answer")
+        self.run_convo("sync")
+        self.write_claude(path, "new longer phrase not in indexed snapshot", "answer")
+        stdout, _, code = self.run_convo("status", "--json")
+        self.assertEqual(code, 0)
+        status = json.loads(stdout)
+        self.assertTrue(status["stale"])
+        self.assertEqual(status["changed_sources"], 1)
+        self.assertEqual(status["unindexed_sources"], 0)
+        for args in (("search", "original indexed phrase", "--json"),
+                     ("find", "original indexed phrase", "--json")):
+            stdout, stderr, code = self.run_convo(*args)
+            self.assertEqual(code, 0)
+            self.assertIn("1 source(s) changed since sync", stderr)
+            self.assertTrue(json.loads(stdout)["results"])
+        self.assertEqual(self.ledger().search("new longer phrase"), [])
+        self.run_convo("sync")
+        stdout, _, _ = self.run_convo("status", "--json")
+        self.assertFalse(json.loads(stdout)["stale"])
+
+    def test_a_full_disk_or_memory_error_is_tried_again_and_a_damaged_file_is_not(self):
+        self.write_claude(self.claude_path(), "read me later", "answer")
+        for error in (OSError(errno.ENOSPC, "No space left on device"), MemoryError()):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(convo, "_stream_jsonl_source", side_effect=error):
+                    stdout, _, code = self.run_convo("sync", "--json")
+                self.assertEqual((code, json.loads(stdout)["failed"]), (2, 1))
+                stdout, _, code = self.run_convo("sync", "--json")
+                self.assertEqual((code, json.loads(stdout)["failed"]), (0, 0))
+                self.ledger().close()
+                self._ledger = None
+                os.utime(self.claude_path())
+        with mock.patch.object(convo, "_stream_jsonl_source", side_effect=ValueError("damaged")):
+            self.run_convo("sync")
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["unchanged"]), (2, 1))
+
+    def test_a_full_disk_error_that_an_older_convo_cached_is_tried_again(self):
+        self.write_claude(self.claude_path(), "read me later", "answer")
+        cached = ValueError("[Errno 28] No space left on device")
+        with mock.patch.object(convo, "_stream_jsonl_source", side_effect=cached):
+            self.run_convo("sync")
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["imported"]), (0, 1))
+
+    def test_a_changed_reply_format_is_reported_not_skipped_in_silence(self):
+        def row(kind, content, **extra):
+            return {"type": kind, "uuid": "u", "isMeta": False, "timestamp": "2026-08-01T00:00:00Z",
+                    "message": {"role": kind, "content": content}, **extra}
+        renamed = [{"type": "model_text", "text": "the shed is green"}]
+        write_jsonl(self.claude_path("changed.jsonl"), [row("user", "what colour was the shed"), row("assistant", renamed)])
+        write_jsonl(self.claude_path("replies-only.jsonl"), [row("assistant", renamed)])
+        stdout, _, code = self.run_convo("sync", "--json")
+        self.assertEqual((code, json.loads(stdout)["partial"], json.loads(stdout)["skipped"]), (0, 2, 0))
+        for args in (("find", "colour of the shed"), ("search", "shed", "--json"), ("status",)):
+            stdout, stderr, _ = self.run_convo(*args)
+            self.assertIn("2 source(s) are in a format convo does not know", stdout + stderr, args)
+        json.loads(self.run_convo("search", "shed", "--json")[0])
+
+    def test_tool_turns_side_work_and_request_copies_are_not_a_changed_format(self):
+        def row(kind, content, **extra):
+            return {"type": kind, "uuid": "u", "isMeta": False, "message": {"role": "assistant", "content": content}, **extra}
+        write_jsonl(self.claude_path("quiet.jsonl"), [
+            row("assistant", [{"type": "tool_use", "name": "Bash", "input": {}}]),
+            row("assistant", [{"type": "thinking", "thinking": "hm"}]),
+            row("assistant", [{"type": "text", "text": "<system-reminder>x</system-reminder>"}]),
+            row("assistant", [{"type": "text", "text": "a side agent"}], isSidechain=True),
+            {"type": "api-request-blob", "hash": "h", "message": {"role": "assistant", "content": "a copy"}},
+        ])
+        stdout, _, _ = self.run_convo("sync", "--json")
+        self.assertEqual((json.loads(stdout)["partial"], json.loads(stdout)["skipped"]), (0, 1))
 
     def test_status_reports_fresh_when_every_disk_source_is_indexed(self):
         self.write_claude(self.claude_path(), "everything synced", "answer")

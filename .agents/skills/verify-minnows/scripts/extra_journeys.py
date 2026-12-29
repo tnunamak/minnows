@@ -115,7 +115,9 @@ def recovery(run, claim):
     rounds=[]
     for i in range(3):
         rounds.extend([message("user",f"question-{i}"),message("assistant",f"answer-{i}"),
-                       message("user","continued from a previous conversation summary")])
+                       {"sessionId":sid,"type":"system","subtype":"compact_boundary","cwd":project},
+                       {**message("user","This session is being continued from a previous conversation. Summary."),
+                        "isCompactSummary":True}])
     write_rows(source,rounds)
     stamp=1785585600
     os.utime(source,(stamp,stamp))
@@ -123,14 +125,15 @@ def recovery(run, claim):
     claim(name+"find",p.returncode==0 and p.stdout.strip()==sid,sid,p.stdout)
     p=run.call("uncompact",sid,"--list")
     claim(name+"list",p.returncode==0 and "Found 3 compaction" in p.stdout and list(folder.glob("*.jsonl"))==[source],"three boundaries, no generated file",p.stdout[:200])
-    for flags,label,cut in [((),"last",8),(("--go-back","2"),"middle",5),(("--go-back","99"),"clamped",2)]:
+    said=lambda r:(r["type"],r.get("message",{}).get("content"))  # a compaction record has no message
+    for flags,label,cut in [((),"last",10),(("--go-back","2"),"middle",6),(("--go-back","99"),"clamped",2)]:
         before=set(folder.glob("*.jsonl"))
         p=run.call("uncompact",sid,*flags)
         created=set(folder.glob("*.jsonl"))-before
         actual=[]
         if len(created)==1:
-            actual=[(r["type"],r["message"]["content"]) for r in map(json.loads,next(iter(created)).read_text().splitlines())]
-        expected=[(r["type"],r["message"]["content"]) for r in rounds[:cut]]
+            actual=[said(r) for r in map(json.loads,next(iter(created)).read_text().splitlines())]
+        expected=[said(r) for r in rounds[:cut]]
         claim(name+label,p.returncode==0 and actual==expected,f"exact prefix of {cut} rows",actual)
     p=run.call("uncompact","--go-back","0",sid)
     claim(name+"invalid-depth",p.returncode!=0 and "at least 1" in p.stderr,"reject zero depth",p.stderr[:180])

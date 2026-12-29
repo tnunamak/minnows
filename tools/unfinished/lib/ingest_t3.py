@@ -7,7 +7,8 @@ matching its final message text against the convo ledger (for dedup).
 import json, os, re, sqlite3, subprocess, sys
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
-from uf_config import CFG, CONVO_LEDGER, WORK_DB, since_default
+from uf_config import CFG, CONVO_LEDGER, STATE, WORK_DB, since_default
+from gaps import note_gap
 
 CONVO = str(CONVO_LEDGER)
 SINCE = sys.argv[1] if len(sys.argv) > 1 else since_default()
@@ -46,7 +47,9 @@ def read(tid):
 
 
 def main():
+    gap = STATE / "gap-t3.txt"  # what render.py tells the reader of LEDGER.md
     if not CFG["t3"]:
+        note_gap(gap, "")
         return
     # The shell snapshot is the data the old `threads list --status all` printed: every thread (archived ones in
     # their own list), plus the projects. It has no environment id; `inspect` reports it.
@@ -90,12 +93,14 @@ def main():
     for harn, sess, path, text in src.execute("""select s.harness, s.session_id, s.path, m.text from messages m
             join source_files s on s.id=m.source_id where m.message_ts>=? and m.role='assistant'""", (SINCE,)):
         idx.setdefault(norm(text), f"{harn}:{sess or path}")
-    mapped = 0
+    mapped, unread = 0, 0
     with ThreadPoolExecutor(8) as ex:
         for tid, th in ex.map(read, recent):
-            if not th:
+            msgs = th["messages"] if th else None
+            if (not th or not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs)
+                    or (msgs and not any("role" in m and "text" in m for m in msgs))):
+                unread += 1
                 continue
-            msgs = th.get("messages") or []
             finals = [m for m in msgs if m.get("role") == "assistant" and m.get("text")]
             users = [m for m in msgs if m.get("role") == "user" and m.get("text")]
             if not finals:
@@ -122,6 +127,14 @@ def main():
             db.commit()
     db.commit()
     print(f"mapped to native sessions: {mapped}", file=sys.stderr)
+    gaps = []
+    if unread:
+        gaps.append(f"{unread} of {len(recent)} recent T3 threads could not be read, "
+                    "so their latest state may be missing here.")
+    # T3 sends both times for every thread (null when there is none): a key that no thread has was renamed.
+    if not all(any(key in t for t in lst["threads"]) for key in ("latestUserMessageAt", "latestRunCompletedAt")):
+        gaps.append("T3 no longer reports when threads were last active, so new replies in T3 threads may be missed.")
+    note_gap(gap, " ".join(gaps))
 
 
 if __name__ == "__main__":
