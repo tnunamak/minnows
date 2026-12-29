@@ -53,13 +53,22 @@ def main():
         return
     # The shell snapshot is the data the old `threads list --status all` printed: every thread (archived ones in
     # their own list), plus the projects. It has no environment id; `inspect` reports it.
-    shell = json.loads(t3_out(T3_API, "get", "/api/orchestration/shell", timeout=180))
-    lst = {"threads": (shell.get("threads") or []) + (shell.get("archivedThreads") or []), "projects": shell["projects"]}
-    if not lst["threads"]:
-        raise SystemExit("ingest_t3: T3 returned no threads")
-    live = next((t for t in lst["threads"] if not t.get("deletedAt") and not t.get("archivedAt")), lst["threads"][0])
-    env_id = json.loads(t3_out(T3_THREADS, "inspect", live["id"], timeout=120))["runtime"]["environmentId"]
-    projects = {p["id"]: p for p in lst["projects"]}
+    # If that list cannot be fetched, the rest of the run still goes on and LEDGER.md says T3 is missing.
+    try:
+        shell = json.loads(t3_out(T3_API, "get", "/api/orchestration/shell", timeout=180))
+        lst = {"threads": (shell.get("threads") or []) + (shell.get("archivedThreads") or []),
+               "projects": shell["projects"]}
+        if not lst["threads"] or not all(isinstance(t, dict) and {"id", "projectId", "title", "status"} <= t.keys()
+                                         for t in lst["threads"]):
+            raise ValueError("T3 returned no readable threads")
+        live = next((t for t in lst["threads"] if not t.get("deletedAt") and not t.get("archivedAt")),
+                    lst["threads"][0])
+        env_id = json.loads(t3_out(T3_THREADS, "inspect", live["id"], timeout=120))["runtime"]["environmentId"]
+        projects = {p["id"]: p for p in lst["projects"]}
+    except (SystemExit, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"ingest_t3: the list of T3 threads could not be fetched: {error}", file=sys.stderr)
+        note_gap(gap, "T3 threads could not be fetched in the last run, so T3 work may be missing here.")
+        return
     db = sqlite3.connect(str(WORK_DB), timeout=600)
     db.execute("""create table if not exists t3threads (thread_id text primary key, title text, status text,
                   settled_at text, settled_override text, auto_settle_disabled text, snoozed_until text, project text,
@@ -97,8 +106,11 @@ def main():
     with ThreadPoolExecutor(8) as ex:
         for tid, th in ex.map(read, recent):
             msgs = th["messages"] if th else None
-            if (not th or not isinstance(msgs, list) or not all(isinstance(m, dict) for m in msgs)
-                    or (msgs and not any("role" in m and "text" in m for m in msgs))):
+            # A message in a changed form (a role we do not know, no text field) makes the whole thread
+            # unread: the part we can still read may no longer be its latest state.
+            if (not th or not isinstance(msgs, list)
+                    or any(not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "system")
+                           or not isinstance(m.get("text"), str) for m in msgs)):
                 unread += 1
                 continue
             finals = [m for m in msgs if m.get("role") == "assistant" and m.get("text")]
@@ -131,9 +143,12 @@ def main():
     if unread:
         gaps.append(f"{unread} of {len(recent)} recent T3 threads could not be read, "
                     "so their latest state may be missing here.")
-    # T3 sends both times for every thread (null when there is none): a key that no thread has was renamed.
-    if not all(any(key in t for t in lst["threads"]) for key in ("latestUserMessageAt", "latestRunCompletedAt")):
-        gaps.append("T3 no longer reports when threads were last active, so new replies in T3 threads may be missed.")
+    # T3 sends both times for every thread (null when there is none): a thread without one was renamed or dropped.
+    kept = [t for t in lst["threads"] if not t.get("deletedAt")]
+    untimed = sum(1 for t in kept if "latestUserMessageAt" not in t or "latestRunCompletedAt" not in t)
+    if untimed:
+        gaps.append(f"T3 does not report when {untimed} of {len(kept)} threads were last active, "
+                    "so new replies in T3 threads may be missed.")
     note_gap(gap, " ".join(gaps))
 
 

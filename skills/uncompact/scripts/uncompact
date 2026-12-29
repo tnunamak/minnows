@@ -97,9 +97,12 @@ def trim_trailing_noise(lines: list, cutoff: int) -> int:
             d = json.loads(lines[j])
         except (json.JSONDecodeError, TypeError):
             continue
+        if not isinstance(d, dict) or d.get("isSidechain"):
+            continue
         if d.get("type") not in ("user", "assistant"):
             continue
-        if d.get("message", {}).get("content", ""):
+        message = d.get("message")
+        if isinstance(message, dict) and message.get("content", ""):
             return j + 1
     return cutoff
 

@@ -285,14 +285,14 @@ def _typed_command(text: str, is_meta: Optional[bool]) -> Optional[str]:
 
 
 # --------------------------------------------------------------------------------------
-# Compressed logs: X.jsonl.zst stands in for X.jsonl
+# Compressed logs: X.jsonl.zst (or X.jsonl.zstd) stands in for X.jsonl
 # --------------------------------------------------------------------------------------
 # session-log-zstd (dotfiles) compresses cold session logs in place. A session keeps its identity: the
-# logical path is the .zst path without the suffix, the session id comes from the logical name, and every
-# reader goes through _open_text/_open_binary, so nothing downstream needs to know a file is compressed.
+# logical path is the compressed path without the suffix, the session id comes from the logical name, and
+# every reader goes through _open_text/_open_binary, so nothing downstream needs to know a file is compressed.
 
 def _is_zst_log(path: Path) -> bool:
-    return str(path).endswith(".jsonl.zst")
+    return str(path).endswith((".jsonl.zst", ".jsonl.zstd"))
 
 
 def _is_compressed_log(path: Path) -> bool:
@@ -311,8 +311,11 @@ def _final_row_may_still_grow(path: Path) -> bool:
 
 
 def _logical(path: Path) -> Path:
-    """X.jsonl.zst -> X.jsonl; any other path is returned unchanged."""
-    return Path(str(path)[:-4]) if _is_zst_log(path) else path
+    """X.jsonl.zst / X.jsonl.zstd -> X.jsonl; any other path is returned unchanged."""
+    text = str(path)
+    if text.endswith(".jsonl.zstd"):
+        return Path(text[:-5])
+    return Path(text[:-4]) if _is_zst_log(path) else path
 
 
 def _stem(path: Path) -> str:
@@ -377,7 +380,7 @@ class _ZstdPipe(io.RawIOBase):
 
 
 def _zstd_decoder_error() -> Optional[str]:
-    """Why .jsonl.zst logs cannot be read here, or None when a decoder exists."""
+    """Why compressed logs cannot be read here, or None when a decoder exists."""
     try:
         from compression import zstd  # noqa: F401  (Python 3.14+ stdlib)
         return None
@@ -385,7 +388,7 @@ def _zstd_decoder_error() -> Optional[str]:
         pass
     if shutil.which("zstd"):
         return None
-    return ("compressed session logs (.jsonl.zst) need the zstd CLI or Python 3.14+: "
+    return ("compressed session logs (.jsonl.zst/.jsonl.zstd) need the zstd CLI or Python 3.14+: "
             "install zstd or run convo with Python 3.14+")
 
 
@@ -400,7 +403,7 @@ def _warn_zstd_unavailable_once(message: str) -> None:
 
 
 def _open_binary(path: Path):
-    """Binary stream of the log's bytes, decompressing `.jsonl.zst` transparently."""
+    """Binary stream of the log's bytes, decompressing `.jsonl.zst`/`.jsonl.zstd` transparently."""
     if not _is_zst_log(path):
         return open(path, "rb")
     try:
@@ -414,24 +417,43 @@ def _open_binary(path: Path):
 
 
 def _open_text(path: Path):
-    """Text stream of the log (utf-8, undecodable bytes replaced), decompressing `.jsonl.zst` transparently."""
+    """Text stream of the log (utf-8, undecodable bytes replaced), decompressing compressed logs transparently."""
     if not _is_zst_log(path):
         return open(path, "r", encoding="utf-8", errors="replace")
     return io.TextIOWrapper(io.BufferedReader(_open_binary(path), buffer_size=1024 * 1024),
                             encoding="utf-8", errors="replace")
 
 
-def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[Path]:
-    """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its .zst.
+def _is_empty(path: Path) -> bool:
+    try:
+        return path.stat().st_size == 0
+    except OSError:
+        return False
 
-    Without a zstd decoder, every compressed match (twins, and the `.zst`/`.zstd` files a wildcard
-    pattern such as dsh's `session.jsonl*` picks up) is skipped with a one-time warning.  The ledger
-    sync passes keep_unreadable so such sources stay "seen" (not marked missing) and are recorded
-    as access failures."""
+
+def _glob_logs(root: Path, pattern: str, keep_unreadable: bool = False) -> list[Path]:
+    """root.glob(pattern), plus the compressed twin of every `*.jsonl` match; a plain file wins over its twin.
+
+    A `.jsonl.zstd` twin is matched to its plain file exactly like `.jsonl.zst`, and a wildcard
+    pattern that picks up both (dsh's `session.jsonl*`) likewise yields the session once, so its
+    messages are never imported twice.  Without a zstd decoder, every compressed match is skipped
+    with a one-time warning.  The ledger sync passes keep_unreadable so such sources stay "seen"
+    (not marked missing) and are recorded as access failures."""
     found = list(root.glob(pattern))
     if pattern.endswith(".jsonl"):
-        plain = set(found)
-        found.extend(z for z in root.glob(pattern + ".zst") if _logical(z) not in plain)
+        for suffix in (".zst", ".zstd"):
+            found.extend(root.glob(pattern + suffix))
+    # One session, one path: plain first, then .zst, then .zstd. An empty plain file (a write that was
+    # cut off) comes last, so it never hides the messages of its compressed twin.
+    chosen: dict[Path, tuple[int, Path]] = {}
+    for path in found:
+        rank = 0 if not _is_zst_log(path) else 1 if str(path).endswith(".zst") else 2
+        logical = _logical(path)
+        if rank == 0 and _is_empty(path):
+            rank = 3
+        if logical not in chosen or rank < chosen[logical][0]:
+            chosen[logical] = (rank, path)
+    found = [path for _rank, path in chosen.values()]
     if not keep_unreadable and any(_is_compressed_log(p) for p in found):
         problem = _zstd_decoder_error()
         if problem:
@@ -448,7 +470,8 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
     """Parse JSONL, tolerating isolated malformed rows.
 
     A malformed COMPLETE row (a full line that isn't valid JSON — e.g. two interleaved
-    writes torn together mid-file) is skipped rather than aborting the whole source: one
+    writes torn together mid-file), and a line that is valid JSON but not an object
+    (`[1,2]`, `42`, `"text"`, `null`), is skipped rather than aborting the whole source: one
     bad line must not make an otherwise-good multi-thousand-line session unreadable. When
     `parse_errors` is given, each skip is recorded there as "line N: <reason>" so the
     caller can report the loss honestly instead of hiding it.
@@ -466,11 +489,18 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
                 prior = prior.strip()
                 if prior:
                     try:
-                        yield json.loads(prior)
+                        row = json.loads(prior)
                     except json.JSONDecodeError as exc:
                         if parse_errors is None:
                             raise ValueError(f"corrupt JSONL at {path}:{prior_no}: {exc.msg}") from exc
                         parse_errors.append(f"line {prior_no}: {exc.msg}")
+                    else:
+                        if isinstance(row, dict):
+                            yield row
+                        elif parse_errors is None:
+                            raise ValueError(f"corrupt JSONL at {path}:{prior_no}: expected an object")
+                        else:
+                            parse_errors.append(f"line {prior_no}: expected an object")
             pending = (line_no, line)
         if pending is not None:
             prior_no, line = pending
@@ -479,13 +509,20 @@ def _read_jsonl(path: Path, *, parse_errors: Optional[list] = None) -> Iterable[
             if not line:
                 return
             try:
-                yield json.loads(line)
+                row = json.loads(line)
             except json.JSONDecodeError as exc:
                 if not terminated and _final_row_may_still_grow(path):
                     return
                 if parse_errors is None:
                     raise ValueError(f"corrupt JSONL at {path}:{prior_no}: {exc.msg}") from exc
                 parse_errors.append(f"line {prior_no}: {exc.msg}")
+            else:
+                if isinstance(row, dict):
+                    yield row
+                elif parse_errors is None:
+                    raise ValueError(f"corrupt JSONL at {path}:{prior_no}: expected an object")
+                else:
+                    parse_errors.append(f"line {prior_no}: expected an object")
 
 
 def _queued_prompt(row: dict) -> str:
@@ -1002,6 +1039,8 @@ def _dsh_rows(path: Path, parse_errors: list) -> Iterable[dict]:
             continue
         if isinstance(row, dict):
             yield row
+        else:
+            parse_errors.append(f"line {line_no}: expected an object")
 
 
 _DSH_TEXT_CHUNKS = frozenset({"text", "text-delta", "text_delta", "text-chunk", "content"})
@@ -1180,7 +1219,10 @@ def _stringify_tool_result(content: Any, limit: int = 2000) -> str:
         parts = []
         for it in content:
             if isinstance(it, dict) and it.get("type") == "text":
-                parts.append(it.get("text", ""))
+                text = it.get("text", "")
+                # A tool result that is not text is shown in its JSON form, like a
+                # non-text result at the top level, instead of aborting the read.
+                parts.append(text if isinstance(text, str) else json.dumps(text, ensure_ascii=False))
             elif isinstance(it, dict):
                 parts.append(json.dumps(it, ensure_ascii=False))
             else:
@@ -2256,25 +2298,59 @@ def _normalized_jsonl_row(harness: str, row: dict, cwd: Optional[str],
     return cwd, out
 
 
+# Fields a reply row carries beside its words. When a field convo reads is renamed, the
+# words sit under a name that is none of these; the fields themselves are never the words.
+_NOT_WORDS = frozenset({"id", "type", "role", "model", "provider", "api", "timestamp",
+                        "stop_reason", "stopReason", "stop_sequence", "errorMessage", "usage",
+                        "thought", "name", "call_id", "toolCallId", "toolName"})
+
+
+def _holds_words(value) -> bool:
+    """Text in a content-shaped value, whatever the fields inside it are called now."""
+    if isinstance(value, str):
+        return bool(clean_text(value))
+    if not isinstance(value, list):
+        return False
+    for block in value:
+        if isinstance(block, str):
+            if clean_text(block):
+                return True
+            continue
+        if not isinstance(block, dict) or block.get("thought"):
+            continue
+        if block.get("type") in ("thinking", "reasoning", "tool_use", "toolCall", "tool_result"):
+            continue
+        if clean_text(block.get("text")):
+            return True
+        # The text field renamed: a text block (a Qwen part has no type) whose words sit
+        # under another name. Only when "text" itself is gone, so an ordinary block that
+        # convo already read, or deliberately left, is never counted here.
+        if "text" not in block and block.get("type") in (None, "text", "output_text", "input_text") and any(
+                key not in _NOT_WORDS and clean_text(field) for key, field in block.items()):
+            return True
+    return False
+
+
 def _unread_reply(harness: str, row: dict) -> bool:
     """A row that says it is the assistant's and holds text, whatever it calls that text.
 
     Looked at only when the row gave no reply: a sign that the harness has changed its format.
+    A renamed field is recognised only when the old name is gone: "role" renamed still says
+    "assistant" under its new name, and a renamed "content"/"parts" still holds the words
+    under its new name, beside the fields a reply row always carries.
     """
     if row.get("isSidechain"):
         return False
     message = next((row[key] for key in ("message", "payload") if isinstance(row.get(key), dict)), row)
+    renamed_role = "role" not in message and "assistant" in message.values()
     # Claude also files copies of requests, with their roles; its conversation rows have a uuid.
     if row.get("type") != "assistant" and not (
-            message.get("role") == "assistant" and (harness != "claude" or row.get("uuid"))):
+            (message.get("role") == "assistant" or renamed_role)
+            and (harness != "claude" or row.get("uuid"))):
         return False
-    content = message.get("content", message.get("parts"))
-    if isinstance(content, str):
-        return bool(clean_text(content))
-    return isinstance(content, list) and any(
-        isinstance(block, dict) and not block.get("thought")
-        and block.get("type") not in ("thinking", "reasoning", "tool_use", "toolCall", "tool_result")
-        and bool(clean_text(block.get("text"))) for block in content)
+    if "content" in message or "parts" in message:
+        return _holds_words(message.get("content", message.get("parts")))
+    return any(key not in _NOT_WORDS and _holds_words(value) for key, value in message.items())
 
 
 def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) -> _StreamParse:
@@ -2286,7 +2362,7 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
     partial_error_samples: list[str] = []
     pending_error: Optional[str] = None
     message_bytes = 0
-    read_replies = unread_replies = 0
+    read_replies = unread_replies = newest_unread = 0
     read_metrics = _JsonlReadMetrics()
     temp_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     spool_path: Optional[Path] = None
@@ -2374,8 +2450,10 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
                 marks.channel(row)
                 if any(role == "assistant" for role, _text, _timestamp in messages):
                     read_replies += 1
+                    newest_unread = 0
                 elif _unread_reply(harness, row):
                     unread_replies += 1
+                    newest_unread += 1
                 for role, text, timestamp in messages:
                     if role == "assistant":
                         append_assistant(spool, text, timestamp)
@@ -2394,7 +2472,11 @@ def _stream_jsonl_source(harness: str, path: Path, stat_result, temp_dir: Path) 
             spool_path.unlink(missing_ok=True)
         raise
     partial_error_count = malformed_error_count + other_partial_count
-    unknown_format = unread_replies > read_replies
+    # Most replies unreadable, or the newest ones are: a format that changed part-way
+    # through a long readable history leaves only its tail unread. One newest unread
+    # reply can be a single odd row at the end of an ordinary conversation, so the
+    # tail alone warns from two in a row with no readable reply since.
+    unknown_format = unread_replies > read_replies or newest_unread >= 2
     partial_error_count += unknown_format
     status = "partial" if partial_error_count else ("pending" if pending_error else "present")
     if partial_error_count:
@@ -3166,7 +3248,6 @@ def _show_from_user(args, session: Session) -> None:
     else:
         messages = [(t.text, t.ts, _turn_channel(session.harness, t))
                     for t, _ in _turns_with_held(session) if t.role == "user" and t.text.strip()]
-    _report_partial_session(session, recovered=len(messages))
     noted = [ts for text, ts, channel in messages if ts and sender_lib.has_agent_note(text, channel)]
     marks_since = min([ts for ts in (_machine_marks_since(), *noted) if ts], default=None)
     shown = []
@@ -3195,6 +3276,7 @@ def _show_from_user(args, session: Session) -> None:
             print()
     if tally.counts[sender_lib.PERSON] != len(messages):
         tally.report("message(s)")
+    _report_partial_session(session, recovered=len(messages))
 
 
 def _grep_from_user(args, pattern) -> None:
@@ -3584,7 +3666,6 @@ def cmd_show(args):
     if getattr(args, "from_user", False):
         _show_from_user(args, s)
         return
-    _report_partial_session(s)
     if args.json:
         pairs = _tail(build_pairs(s), args.n)
         data = {
@@ -3598,11 +3679,13 @@ def cmd_show(args):
             } for ex in pairs],
         }
         print(json.dumps(data, indent=2))
+        _report_partial_session(s)
         return
     color = sys.stdout.isatty() and not args.no_color
     header = _terminal_safe(f"# {s.harness}:{s.session_id}  ({s.project or '?'})")
     print(header)
     print(render_session(s, args.mode, args.n, color))
+    _report_partial_session(s)
 
 
 def cmd_grep(args):

@@ -1241,9 +1241,10 @@ export async function laneSelfTest({ verbose = false } = {}) {
   return fail === 0 ? 0 : 1;
 }
 
-// Compare real paths: a URL escapes spaces and accents, and a link names another folder.
+// Compare real paths on both sides: a URL escapes spaces and accents, a link names another
+// folder, and --preserve-symlinks-main keeps the link as this module's own path.
 let isMain = false;
-try { isMain = !!process.argv[1] && fileURLToPath(import.meta.url) === realpathSync(process.argv[1]); } catch {}
+try { isMain = !!process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]); } catch {}
 if (isMain) {
   process.exitCode = await laneSelfTest({ verbose: process.argv.includes('--verbose') });
 }

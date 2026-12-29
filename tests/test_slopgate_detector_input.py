@@ -79,7 +79,7 @@ def test_one_very_long_word_does_not_leave_the_draft_unchecked(tmp_path):
 def test_paths_are_left_out_as_before(tmp_path):
     script = """
     import { stripNonProse } from %s;
-    const before = /(?:[\\w.-]+\\/)+[\\w.-]+(?:\\.\\w+)?/g;  // the search that took square time
+    const before = /(?:[\\p{L}\\p{M}\\p{N}_.-]+\\/)+[\\p{L}\\p{M}\\p{N}_.-]+/gu;  // the plain search, letters of every language
     const letters = ['a', 'b', '.', '/', '/', '-', '_', ' ', '\\n', 'é'];
     let seed = 7, differ = [];
     for (let run = 0; run < 20000; run++) {
@@ -93,3 +93,16 @@ def test_paths_are_left_out_as_before(tmp_path):
     result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
 
     assert json.loads(result.stdout or "null") == [], result.stderr
+
+
+def test_paths_with_letters_of_every_language_are_left_out(tmp_path):
+    script = """
+    import { stripNonProse } from %s;
+    const paths = ['café/menu', 'naïve/path.js', 'cafe\u0301/menu', '日本語/パス.js', 'العربية/ملف'];
+    console.log(JSON.stringify(paths.map((path) => stripNonProse('see ' + path + ' now'))));
+    """ % json.dumps((DETECTOR / "strip.mjs").as_uri())
+    result = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=60)
+
+    stripped = json.loads(result.stdout or "null")
+    assert stripped == ["see " + " " * len(path) + " now" for path in
+                        ["café/menu", "naïve/path.js", "cafe\u0301/menu", "日本語/パス.js", "العربية/ملف"]], result.stderr
