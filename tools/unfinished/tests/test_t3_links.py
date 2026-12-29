@@ -40,11 +40,15 @@ class LinkTest(unittest.TestCase):
                       'latestRunCompletedAt': '2026-10-09'}
             reads = []
             def execute(argv, **kwargs):
-                if 'read' in argv:
+                if argv[1] == 'show':
                     reads.append('read')
-                    payload = {'data': {'thread': {'messages': [{'role': 'assistant', 'text': 'matching final response',
-                                                               'createdAt': '2026-10-09'}]}}}
-                else: payload = {'data': {'runtime': {'environmentId': 'fixture'}, 'projects': [], 'threads': [thread]}}
+                    payload = {'thread': {'id': thread['id']}, 'messages': [
+                        {'role': 'assistant', 'text': 'matching final response', 'createdAt': '2026-10-09'}]}
+                elif argv[1] == 'inspect':
+                    payload = {'runtime': {'environmentId': 'fixture'}}
+                else:
+                    assert argv[1:] == ('get', '/api/orchestration/shell')
+                    payload = {'projects': [], 'threads': [thread]}
                 return subprocess.CompletedProcess(argv, 0, json.dumps(payload), '')
             with patch.object(ingestion.subprocess, 'run', execute):
                 ingestion.main()

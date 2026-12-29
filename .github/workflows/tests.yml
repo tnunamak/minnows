@@ -1,5 +1,4 @@
-# Runs the Python regression suite in tests/. data-packs.yml is path-filtered and
-# release.yml only validates data, so without this job no change runs tests/.
+# Runs the shared regression suite and the unfinished tool tests.
 name: tests
 on:
   pull_request:
@@ -23,11 +22,11 @@ jobs:
           python-version: "3.12"
       - name: Install test dependencies
         run: pip install pytest "jsonschema>=4.0"
-      - name: Run tests/
+      - name: Run Python regression tests
         env:
           # Fail rather than skip the baseline checks if history is missing.
           MODEL_POLICY_REQUIRE_BASELINE: "1"
-        run: python3 -m pytest tests -q -p no:cacheprovider
+        run: python3 -m pytest tests tools/unfinished/tests -q -p no:cacheprovider
 
       - name: Hone planning and agenda regressions
         run: node --test tools/hone/lib/plan-orders.test.mjs tools/hone/lib/test-agenda.mjs tools/hone/lib/commit-trailer.test.mjs tools/hone/providers/current-model.test.mjs tools/hone/collectors/biome.test.mjs

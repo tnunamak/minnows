@@ -165,6 +165,20 @@ def _reads_as_summary(row: dict) -> bool:
             and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
 
 
+def malformed_log_rows(lines: list[str]) -> int:
+    """Count invalid rows ignored by boundary detection, without interpreting their text."""
+    count = 0
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except (json.JSONDecodeError, TypeError):
+            count += 1
+            continue
+        if not isinstance(row, dict) or (row.get("type") in ("user", "assistant") and row.get("message") is None):
+            count += 1
+    return count
+
+
 def _content(row: dict):
     """The content of a row's message, or None when the message is missing or not an object."""
     message = row.get("message")
@@ -174,11 +188,9 @@ def _content(row: dict):
 def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
     """Find all compaction boundaries in a session's JSONL lines.
 
-    A boundary is the `user` row that Claude Code flags `isCompactSummary`; the wording
-    and the shape of its content do not matter. Claude Code also files a `compact_boundary`
-    system record before each summary. A record that no flagged summary follows, and a row
-    that opens like a summary but has no flag, are counted and not listed, so that a changed
-    format is not mistaken for a session that never compacted.
+    A boundary is a `user` row with boolean `isCompactSummary` true. Adjacent
+    system records describe one pending boundary. Summary-like rows without that
+    flag and records without a recognized summary are counted, not listed.
     A single file may contain several (the session compacted multiple times).
 
     Returns (boundaries, unmatched count). The boundaries are dicts, in file order:
@@ -199,15 +211,18 @@ def parse_boundaries(lines: list[str]) -> tuple[list[dict], int]:
         if not isinstance(d, dict) or d.get("isSidechain"):
             continue
         if d.get("type") == "system" and d.get("subtype") == "compact_boundary":
-            unmatched += open_record
             open_record = True
             continue
-        if d.get("type") != "user":
+        if d.get("type") not in ("user", "assistant") or d.get("message") is None:
             continue
-        if not d.get("isCompactSummary"):
-            if _reads_as_summary(d):
+        summary = d.get("type") == "user" and d.get("isCompactSummary") is True
+        if not summary:
+            if d.get("type") == "user" and _reads_as_summary(d):
                 unmatched += 1
-                open_record = False  # its record, if any, is the same compaction
+                open_record = False  # a pending record and its uncertain summary count once
+            elif open_record and _content(d):
+                unmatched += 1  # ordinary conversation resumed without a recognized summary
+                open_record = False
             continue
         open_record = False
 
