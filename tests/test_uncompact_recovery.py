@@ -350,6 +350,7 @@ def test_malformed_rows_do_not_end_recovery_with_a_traceback(tmp_path, monkeypat
 
     out, err = capsys.readouterr()
     assert 'Last context: "main answer"' in out, out + err
+    assert "3 malformed log row(s)" in err
     new_id = out.split("Recovered session created: ")[1].split()[0]
     recovered = [json.loads(line) for line in (project / f"{new_id}.jsonl").read_text().splitlines()]
     assert recovered[-1]["message"]["content"] == [{"type": "text", "text": "main answer"}]
@@ -384,3 +385,39 @@ def test_trimming_trailing_noise_skips_malformed_and_side_rows():
     ]]
 
     assert uncompact.trim_trailing_noise(lines, len(lines)) == 1
+
+
+def test_boundary_without_summary_is_not_consumed_by_a_later_summary():
+    cs = load_cli(SCRIPT, "uncompact_unmatched_first").cs
+    rows = [said("user", "first"), RECORD, said("assistant", "ordinary later answer"),
+            said("user", OPENING, isCompactSummary=True)]
+    boundaries, unmatched = cs.parse_boundaries([json.dumps(row) for row in rows])
+    assert len(boundaries) == 1 and unmatched == 1
+
+
+def test_adjacent_boundary_records_with_one_summary_count_once():
+    cs = load_cli(SCRIPT, "uncompact_adjacent_boundaries").cs
+    rows = [said("assistant", "answer"), RECORD, RECORD,
+            said("user", OPENING, isCompactSummary=True)]
+    boundaries, unmatched = cs.parse_boundaries([json.dumps(row) for row in rows])
+    assert len(boundaries) == 1 and unmatched == 0
+
+
+def test_string_false_is_not_a_compaction_flag():
+    cs = load_cli(SCRIPT, "uncompact_flag_type").cs
+    rows = [said("user", "ordinary text", isCompactSummary="false")]
+    assert cs.parse_boundaries([json.dumps(row) for row in rows]) == ([], 0)
+
+
+def test_quoted_opening_is_not_a_summary_after_a_record():
+    cs = load_cli(SCRIPT, "uncompact_quoted_opening").cs
+    rows = [said("assistant", "answer"), RECORD, said("user", '"' + OPENING + '"')]
+    assert cs.parse_boundaries([json.dumps(row) for row in rows]) == ([], 1)
+
+
+def test_malformed_row_count_includes_syntax_nonobject_and_null_message():
+    cs = load_cli(SCRIPT, "uncompact_malformed_count").cs
+    lines = ["not json", "[]", json.dumps({"type": "user", "message": None, "isCompactSummary": True}),
+             json.dumps(said("assistant", "ordinary"))]
+    assert cs.malformed_log_rows(lines) == 3
+    assert cs.parse_boundaries(lines) == ([], 0)

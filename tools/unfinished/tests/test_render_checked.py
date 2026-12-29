@@ -12,8 +12,11 @@ import types
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(sys.argv[1])
-sys.argv = [sys.argv[0]]
+ROOT = Path(__file__).resolve().parents[3]
+if __name__ == "__main__" and len(sys.argv) > 1:
+    # Legacy standalone launch passes the checkout before unittest arguments.
+    ROOT = Path(sys.argv[1])
+    sys.argv = [sys.argv[0], *sys.argv[2:]]
 sys.path.insert(0, str(ROOT / "tools/unfinished/lib"))
 
 class RenderTest(unittest.TestCase):

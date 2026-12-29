@@ -173,6 +173,9 @@ def main():
 
     lines = read_session_lines(src_path)
     boundaries, unmatched = cs.parse_boundaries(lines)
+    malformed = cs.malformed_log_rows(lines)
+    if malformed:
+        print(f"uncompact: {malformed} malformed log row(s) skipped while looking for compactions.", file=sys.stderr)
 
     if unmatched:
         print(f"uncompact: {unmatched} compaction(s) in this session are in a form that this tool does not "

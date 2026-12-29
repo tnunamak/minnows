@@ -22,11 +22,12 @@ class TimeoutTest(unittest.TestCase):
         for failure in [subprocess.TimeoutExpired('fixture', 120), OSError('fixture unavailable')]:
             with self.subTest(failure=type(failure).__name__):
                 def execute(argv, **kwargs):
-                    tid = argv[argv.index('--thread') + 1]
+                    self.assertEqual(argv[1], 'show')
+                    tid = argv[2]
                     if tid == 'failed': raise failure
-                    return subprocess.CompletedProcess(argv, 0, json.dumps({'data': {'thread': {'id': tid}}}), '')
+                    return subprocess.CompletedProcess(argv, 0, json.dumps({'thread': {'id': tid}, 'messages': []}), '')
                 with patch.object(ingestion.subprocess, 'run', execute), ThreadPoolExecutor(2) as executor:
                     results = list(executor.map(ingestion.read, ['failed', 'good']))
-                self.assertEqual(results, [('failed', None), ('good', {'id': 'good'})])
+                self.assertEqual(results, [('failed', None), ('good', {'id': 'good', 'messages': []})])
 
 if __name__ == '__main__': unittest.main()

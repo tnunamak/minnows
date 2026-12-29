@@ -37,16 +37,23 @@ class RefreshTest(unittest.TestCase):
             cfg.since_default = lambda: '2026-10-01'
             spec = importlib.util.spec_from_file_location('ingest_t3', ROOT / 'tools/unfinished/lib/ingest_t3.py')
             ingestion = importlib.util.module_from_spec(spec)
-            with patch.dict(sys.modules, {'uf_config': cfg}): spec.loader.exec_module(ingestion)
+            # Use the importer's default cutoff regardless of how pytest was invoked.
+            with patch.dict(sys.modules, {'uf_config': cfg}), patch.object(sys, 'argv', ['ingest_t3.py']):
+                spec.loader.exec_module(ingestion)
             tid = 'fixture-thread'
             thread = {'id': tid, 'projectId': 'project', 'title': 'fixture', 'status': 'active',
                       'createdAt': '2026-10-01', 'latestUserMessageAt': '2026-10-10',
                       'latestRunCompletedAt': '2026-10-10'}
-            tail = {'messages': [{'role': 'user', 'text': 'next request'},
+            tail = {'thread': {'id': tid}, 'messages': [{'role': 'user', 'text': 'next request'},
                                  {'role': 'assistant', 'text': 'new unresolved blocker', 'createdAt': '2026-10-09'}]}
             def execute(argv, **kwargs):
-                payload = {'data': {'thread': tail}} if 'read' in argv else {'data': {
-                    'runtime': {'environmentId': 'fixture'}, 'projects': [], 'threads': [thread]}}
+                if argv[1] == 'show':
+                    payload = tail
+                elif argv[1] == 'inspect':
+                    payload = {'runtime': {'environmentId': 'fixture'}}
+                else:
+                    assert argv[1:] == ('get', '/api/orchestration/shell')
+                    payload = {'projects': [], 'threads': [thread]}
                 return subprocess.CompletedProcess(argv, 0, json.dumps(payload), '')
             segment = 't3-' + tid
             db.execute('insert into segments values (?,?,?,?,?,?,?,?,?,?,?,?,?)',
