@@ -301,9 +301,10 @@ OPENING = "This session is being continued from a previous conversation that ran
     ([], "continued from a previous conversation summary"),
     ([], [{"type": "text", "text": OPENING}]),
     ([], [{"type": "text", "text": ""}, {"type": "text", "text": OPENING}]),
+    ([], [{"type": "text", "text": " \n"}, {"type": "text", "text": OPENING}]),
     ([], [{"type": "tool_result", "content": "done"}, {"type": "text", "text": OPENING}]),
     ([RECORD], OPENING),  # one compaction, so counted once
-], ids=["full-opening", "short-opening", "list-of-blocks", "after-empty-text", "after-tool-result", "with-record"])
+], ids=["full-opening", "short-opening", "list-of-blocks", "after-empty-text", "after-blank-text", "after-tool-result", "with-record"])
 def test_a_summary_without_the_flag_is_reported_and_not_listed(tmp_path, monkeypatch, capsys, before, summary):
     uncompact = load_cli(SCRIPT, "uncompact_unflagged")
     project = tmp_path / "projects" / "-fixture"

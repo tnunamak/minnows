@@ -160,7 +160,7 @@ def _reads_as_summary(row: dict) -> bool:
     content = message.get("content") if isinstance(message, dict) else message
     if isinstance(content, list):
         texts = [block.get("text") for block in content if isinstance(block, dict)]
-        content = next((text for text in texts if text and isinstance(text, str)), "")
+        content = next((text for text in texts if isinstance(text, str) and text.strip()), "")
     return (isinstance(content, str)
             and content.lstrip().removeprefix("This session is being ").startswith(COMPACTION_MARKER))
 
